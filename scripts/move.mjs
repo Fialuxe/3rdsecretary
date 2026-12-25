@@ -8,8 +8,11 @@ const get = async (name, url, key, body) => {
   if (r.status === 401 || r.status === 403) return stop(`${name}の鍵が違います。何も入れていません。`); if (!r.ok) return stop(`${name}が ${r.status} を返しました。何も入れていません。`); return r.json();
 };
 console.log('鍵は画面に出ません。無いものは、何も入れずに Enter を押すと飛ばします。');
-const k1 = await secret('地図の合言葉: '), k2 = await secret('Airoの画面用の鍵: '), k3 = await secret('新しい通帳の鍵: ');
-if (!k3) stop('新しい通帳の鍵が要ります。'); if (!k1 && !k2) stop('取り込み元がありません。');
+// 新しい鍵はクリップボードにあるので、ほかの鍵を写して消える前に聞く
+const k3 = await secret('新しい通帳の鍵: '); if (!k3) stop('新しい通帳の鍵が要ります。');
+await get('新しい通帳', `${to}/api/state`, k3);
+const k1 = await secret('地図の合言葉: '), k2 = await secret('Airoの画面用の鍵: ');
+if (!k1 && !k2) stop('取り込み元がありません。');
 const m = k1 ? (await get('地図', `${MAP}/api/map`, k1)).state : null, g = k2 ? (await get('Airo', `${AIRO}/api/graph`, k2)).graph : null;
 if (k1 && !m?.nodes?.length) stop('地図が空か、形が違います。何も入れていません。'); if (k2 && !g?.nodes) stop('Airoの形が違います。何も入れていません。');
 const map = fromMap(m), airo = fromAiro(g), { sure, ask: maybe } = match(map, airo), same = [...sure];
