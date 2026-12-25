@@ -9,12 +9,20 @@ class Stop extends Error {}
 const halt = m => { throw new Stop(m); };
 const call = (url, key, body) => fetch(url, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${key}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body && JSON.stringify(body) }).catch(() => ({ status: 0 }));
 // 取り込み元を読む。だめなら、入れ直すか飛ばすかを選べる
-async function source(name, url, key) {
+async function source(name, read, key) {
   for (;;) {
     key ||= await secret(`${name}（入れなければ飛ばす）: `); if (!key) return null;
-    const r = await call(url, /^[\x21-\x7e]+$/.test(key) ? key : 'x'); if (r.ok) return r.json();
-    console.log(r.status === 401 || r.status === 403 ? '鍵が違います。' : `読めませんでした（${r.status || '届かない'}）。`); key = '';
+    const r = await read(/^[\x21-\x7e]+$/.test(key) ? key : 'x'); if (r.data) return r.data;
+    console.log(r.status === 401 ? `受け付けられませんでした（受け取ったのは${key.length}文字）。作り直す前の古い鍵か、途中で切れています。` : `読めませんでした（${r.status || '届かない'}）。`); key = '';
   }
+}
+const readMap = async key => { const r = await call(`${MAP}/api/map`, key); return r.ok ? { data: (await r.json()).state } : r; };
+// 画面用の鍵でも、Museに渡した鍵でも読める。Museの鍵では、道具の「graph」から同じ中身が届く
+async function readAiro(key) {
+  let r = await call(`${AIRO}/api/graph`, key); if (r.ok) return { data: (await r.json()).graph };
+  if (r.status !== 403) return r;
+  r = await call(`${AIRO}/v1/look?view=graph`, key); if (!r.ok) return r;
+  const { text } = await r.json(); try { return { data: JSON.parse(text.slice(text.indexOf('\n') + 1)) }; } catch { return { status: '形が違う' }; }
 }
 const send = async (to, key, body) => { const r = await call(`${to}/api/import`, key, body); return r.ok ? r.json() : halt(`新しい通帳が ${r.status} を返しました。`); };
 
@@ -25,8 +33,8 @@ async function run(to, k3) {
 const state = await call(`${to}/api/state`, k3); if (!state.ok) halt('新しい通帳に届きませんでした。');
 if ((await state.json()).events.some(e => e.source.type === 'import')) return console.log('移行はもう済んでいます。');
 console.log('\n前の2つから取り込みます。読むだけで、元は変えません。入れた文字は画面に出ません。');
-const old = existsSync(NOTE) ? /^AIRO_KEY=(.+)$/m.exec(readFileSync(NOTE, 'utf8'))?.[1].trim() : ''; if (old) console.log('Airoの鍵は、このMacにあるもの（.airo.env）を使います。');
-const g = (await source('Airoの画面用の鍵', `${AIRO}/api/graph`, old))?.graph ?? null, m = (await source('地図の合言葉', `${MAP}/api/map`))?.state ?? null;
+const old = existsSync(NOTE) ? /^AIRO_KEY=(.+)$/m.exec(readFileSync(NOTE, 'utf8'))?.[1].trim() : ''; if (old) console.log('Airoの鍵は、このMacにあるもの（.airo.env）を試します。');
+const g = await source('Airoの鍵（airo_ で始まるもの）', readAiro, old), m = await source('地図の合言葉', readMap);
 if (!g && !m) return console.log('取り込むものがないので、空のまま始めます。');
 if (m && !m.nodes?.length) halt('地図が空か、形が違います。'); if (g && !g.nodes) halt('Airoの形が違います。');
 const map = fromMap(m), airo = fromAiro(g), { sure, ask: maybe } = match(map, airo), same = [...sure];

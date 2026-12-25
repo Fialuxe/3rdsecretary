@@ -18,7 +18,7 @@ npm run setup
 ```
 
 1. Cloudflareに置く
-2. 前の2つから取り込む。Airoの鍵は `~/Developer/Airo/.airo.env` にあれば自動で使い、地図の合言葉だけ聞く。飛ばしてもよい
+2. 前の2つから取り込む。Airoの鍵は `~/Developer/Airo/.airo.env` にあれば自動で使い、地図の合言葉だけ聞く。無ければAiroの鍵も聞く（画面用でもMuse用でもよい）
 3. ブラウザに、スマホ用のQRと、Museに渡すリンクが出る
 
 置き場所は `https://third-secretary.secretary-muse.workers.dev`。合言葉やログインはない。**リンクそのものが鍵**で、知っている人は中身を読んで変えられる。リンクは後から画面の「記録」で写せる。漏れた時は `npm run setup` をもう一度動かすと、記録はそのままで、前のリンクが全部切れる。
