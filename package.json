@@ -10,6 +10,7 @@
     "setup": "node scripts/setup.mjs",
     "deploy": "wrangler deploy",
     "key": "node scripts/key.mjs",
+    "qr": "node scripts/qr.mjs",
     "move": "node scripts/move.mjs"
   },
   "dependencies": {
