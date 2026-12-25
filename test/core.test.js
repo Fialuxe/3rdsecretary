@@ -45,7 +45,7 @@ test('受け入れ8: 200件でも、別に書いた単純な計算と3つの答�
   const on = {}; for (const o of all) if (o.on && !o.done) (on[o.on] ??= []).push(o.title);
   assert.deepEqual(v.clash.map(c => [c.date, c.items.map(n => n.title).sort()]), Object.entries(on).filter(([, l]) => l.length > 1).map(([d, l]) => [d, l.sort()]).sort((a, b) => (a[0] < b[0] ? -1 : 1)));
   const due = k => { let best; const go = k => { const o = M[k]; if (o.done || ['habit', 'wish'].includes(o.kind)) return; for (const d of [o.on, o.by]) if (d && (!best || d < best)) best = d; o.next.forEach(go); }; go(k); return best; };
-  const want = Object.keys(M).filter(k => M[k].kind === 'task' && !M[k].done && !held(M[k]) && !(M[k].on > T)).map(k => { const d = due(k), left = d ? C.gap(T, d) : 1e6; return [left <= 3 ? 0 : M[k].in === 'a0' ? 1 : d ? 2 : 3, left]; }).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const want = Object.keys(M).filter(k => M[k].kind === 'task' && !M[k].done && !held(M[k]) && !(M[k].on > T)).map(k => { const d = due(k), left = d ? C.gap(T, d) : 1e6; return [left <= 3 ? 0 : d ? 2 : 3, left]; }).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   assert.equal(v.now.length, want.length); assert.deepEqual(v.now.map(x => [x.rank, x.d?.left ?? 1e6]), want);
   const size = look(s, {}, NOW).text.length; console.log(`# 200件の look: ${size}字`); assert.ok(size < 12000);
 });
@@ -61,7 +61,6 @@ test('推測は状態を変えず、確かめることに並ぶ。そうなら�
   assert.equal(C.status(s, C.find(s, 'x'), T), 'ready'); assert.equal(C.view(s, T).asks.length, 1); const of = s.guesses[0].id, ev = [...b.ev, ...r.save];
   const yes = C.add(ev, [{ kind: 'settle', item: 'x', data: { of, ok: true } }], screen, { now: NOW }).state; assert.deepEqual([C.find(yes, 'x').done, yes.guesses.length], [true, 0]);
   const no = C.add(ev, [{ kind: 'settle', item: 'x', data: { of, ok: false } }], screen, { now: NOW }).state; assert.deepEqual([C.find(no, 'x').done, no.guesses.length], [false, 0]);
-  assert.equal(said(b, { certainty: 'guess', events: [{ what: 'make', title: '言っていない' }] }).ok, false);
 });
 test('間違いは消さずに打ち消す。打ち消しも打ち消せる。履歴には全部残る', () => {
   const b = book([['x', { done: true }]]), id = b.ev.at(-1).id; b.put([{ kind: 'void', item: 'x', data: { ids: [id] } }]); assert.equal(b.st('x'), 'ready');
@@ -89,6 +88,48 @@ test('look の絞り込み: 1件の履歴に出典と後から届いた印が出
   for (const part of ['now', 'wait', 'items', 'recent']) assert.ok(look(b.s, { part }, NOW).ok);
 });
 
+/* ---------- 使ってみて足したもの（2026-12-26） ---------- */
+const go = (b, a) => { const r = said(b, a); assert.ok(r.ok, r.text); const ev = [...b.ev, ...(r.save ?? [])]; return { ev, s: C.build(ev), r }; };
+test('送り直し: 同じ中身は2度積まない。番号を付ければ seen が変わっても見分け、別の中身なら断る', () => {
+  const b = book([['x']]), a = { events: [{ what: 'make', title: '新しい' }], seen: b.s.seq }, one = go(b, a), two = said(one, a); assert.ok(two.ok); assert.equal(two.save, undefined); assert.match(two.text, /もう積んであります/);
+  const k = { events: [{ what: 'done', item: 'x' }], batch: 'muse-0001' }, c = go(one, k), again = said(c, k); assert.equal(again.save, undefined); assert.ok(again.ok); assert.equal(said(c, { ...k, events: [{ what: 'check', item: 'x' }] }).ok, false);
+  const u = undo(c.ev, c.s, { batch: 'muse-0001' }, NOW); assert.ok(u.ok, u.text); const after = [...c.ev, ...u.save]; assert.match(said({ ev: after, s: C.build(after) }, k).text, /その後に取り消して/); assert.equal(said(b, { ...k, batch: 'あ' }).ok, false);
+});
+test('推測の項目: 確かめることに並び、項目にはならない。そうなら項目になり、違えば消える', () => {
+  const b = book([['p']]), g = go(b, { certainty: 'guess', events: [{ what: 'make', title: '宮沢の候補', in: 'p' }] }), of = g.s.guesses[0].id; assert.equal(g.s.nodes.length, 1); assert.match(look(g.s, {}, NOW).text, /「宮沢の候補」という項目を作る/); assert.equal(C.view(g.s, T, 'p').asks.length, 1);
+  assert.equal(said(g, { events: [{ what: 'make', title: '宮沢の候補' }] }).ok, false); assert.equal(said(g, { certainty: 'guess', events: [{ what: 'settle', of, ok: true }] }).ok, false);
+  const yes = go(g, { events: [{ what: 'settle', of, ok: true }] }).s; assert.deepEqual([yes.nodes.at(-1).title, yes.nodes.at(-1).in, yes.guesses.length], ['宮沢の候補', 'p', 0]); const no = go(g, { events: [{ what: 'settle', of, ok: false }] }).s; assert.deepEqual([no.nodes.length, no.guesses.length], [1, 0]);
+  const m = go(b, { events: [{ what: 'make', item: 't', title: '撮影' }, { what: 'on', item: 't', day: day(9), certainty: 'guess' }] }).s; assert.equal(C.status(m, m.nodes.at(-1), T), 'ready'); assert.equal(m.guesses.length, 1);
+});
+test('締切の時刻: 日本時間で持ち、時差付きは直す。残り日数や重なりは日で見る', () => {
+  const b = book([['x'], ['y', { by: { day: '2027-01-11' } }]]), { s } = go(b, { events: [{ what: 'by', item: 'x', day: '2027-01-10T23:59+01:00' }] }); assert.equal(C.find(s, 'x').by, '2027-01-11T07:59'); assert.match(look(s, {}, NOW).text, /x［x］ 1\/11 07:59まで/); assert.equal(C.view(s, T).dues[0].items.length, 2); assert.equal(C.due(s, C.find(s, 'x'), T).left, 16);
+  const t = go(b, { events: [{ what: 'on', item: 'x', day: `${T}T16:00` }] }).s; assert.equal(C.status(t, C.find(t, 'x'), T), 'ready'); for (const d of ['2027-01-11T25:00', '2027-01-11T10:00-09:00x']) assert.equal(said(b, { events: [{ what: 'by', item: 'x', day: d }] }).ok, false); assert.equal(said(b, { events: [{ what: 'on', item: 'x', day: '2027-01-11T17:00-16:00' }] }).ok, false);
+});
+test('使えない時間: やることに並ばず、次を止めず、重なる予定だけを知らせる', () => {
+  const b = book([['x', { on: { days: ['2027-02-03'] } }], ['y', { on: { days: ['2027-01-02T11:00'] } }], ['z', { on: { days: ['2027-01-02T13:00'] } }], ['w']]), { s } = go(b, { events: [{ what: 'make', item: 'a', title: '不在', kind: 'block' }, { what: 'on', item: 'a', days: ['2027-02-01..2027-02-07'] }, { what: 'link', item: 'a', to: 'w' }, { what: 'make', item: 'c', title: '買い物', kind: 'block' }, { what: 'weekly', item: 'c', week: '土', time: '10:00-12:00' }] }), v = C.view(s, T);
+  assert.ok(!v.now.some(x => x.n.kind === 'block')); assert.ok(v.now.some(x => x.n.id === 'w')); assert.deepEqual(v.found.filter(f => f.title === '使えない時間に予定').map(f => f.n.id), ['x', 'y']); assert.match(look(s, {}, NOW).text, /不在［[\w-]+］ 2\/1〜2\/7/); assert.match(look(s, {}, NOW).text, /毎週土 10:00-12:00/);
+  assert.equal(said(b, { events: [{ what: 'weekly', item: 'w', week: '土' }] }).ok, false); assert.equal(said(b, { events: [{ what: 'make', item: 'c', title: 'c', kind: 'block' }, { what: 'weekly', item: 'c', week: 'x' }] }).ok, false);
+});
+test('入れ物の最優先は、中の並びを変えず、理由にだけ出る', () => {
+  const v = C.view(book([['p', { top: { yes: true } }], ['a', { in: 'p' }], ['b', { by: { day: day(20) } }], ['c', { top: { yes: true } }]]).s, T); assert.deepEqual(v.now.map(x => x.n.id), ['c', 'b', 'a']); assert.match(v.now[2].why, /最優先の「p」の中/);
+});
+test('間に作業がない: 2日以内の隣り合う予定では出さない', () => {
+  const n = d => C.view(book([['a', { by: { day: day(1) } }], ['b', { on: { days: [day(1 + d)] } }]], [['a', 'b']]).s, T).found.filter(f => f.title === '間に作業がない').length; assert.deepEqual([1, 2, 3, 8].map(n), [0, 0, 1, 1]);
+});
+test('待ち: いつまで待つか、来なければどうするか、担当が見える。その日が来たら知らせる', () => {
+  const b = book([['w', { kind: 'wait', who: '甲さん', at: ago(9), owner: { who: '乙さん' } }], ['x']]), at = d => go(b, { events: [{ what: 'until', item: 'w', day: d, then: '電話する' }] }).s; assert.match(look(at(day(2)), { part: 'wait' }, NOW).text, /甲さん 9日 w［w］（担当 乙さん）。12\/28まで待つ、来なければ「電話する」/);
+  assert.deepEqual([day(2), T].map(d => C.view(at(d), T).found.filter(f => /待/.test(f.title)).map(f => f.title)), [[], ['待つのを決め直す日']]); assert.equal(said(b, { events: [{ what: 'until', item: 'x', day: T }] }).ok, false);
+});
+test('名前の一部と、前の束の仮の番号で指せる。2つ以上当たれば選ばず聞き返す', () => {
+  const b = go(book([]), { events: [{ what: 'make', item: 'amaze', title: 'A MAZE. に提出する' }, { what: 'make', item: 't2', title: '提出の動画' }] }); const n = C.find(go(b, { events: [{ what: 'done', item: 'amaze' }] }).s, b.s.nodes[0].id); assert.equal(n.done, true);
+  assert.ok(go(b, { events: [{ what: 'done', item: '動画' }] }).s.nodes[1].done); const no = said(b, { events: [{ what: 'done', item: '提出' }] }); assert.equal(no.ok, false); assert.match(no.text, /2件あります/); assert.equal(said(b, { events: [{ what: 'done', item: '画' }] }).ok, false);
+});
+test('今日と7日の枠: 重なり、待ち、決めることだけが、その枠の分だけ出る', () => {
+  const b = go(book([['meet', { on: { days: [`${T}T16:00-17:00`] } }], ['talk', { on: { days: [`${T}T16:30`] } }], ['noon', { on: { days: [`${T}T12:00`] } }], ['send', { by: { day: day(5) } }], ['far', { by: { day: day(30) } }], ['maybe1', { maybe: { spans: [[day(3), day(3)]] } }], ['reply', { kind: 'wait', who: '甲さん', until: { day: day(4), then: '電話' } }], ['idle', { kind: 'wait', who: '丁さん' }]]), { events: [{ what: 'make', item: 'r', title: '休憩', kind: 'block' }, { what: 'weekly', item: 'r', week: '日月火水木金土', time: '16:00-16:15' }] });
+  const d = C.frame(b.s, T, 1), w = C.frame(b.s, T, 7), names = xs => xs.map(p => p.map(n => n.title).sort().join()).sort(); assert.deepEqual(names(d.days[0].over), ['meet,休憩', 'meet,talk'].sort()); assert.deepEqual([d.waits.length, d.decide.length, d.work.map(x => x.n.id)], [0, 0, ['noon', 'meet', 'talk']]); assert.deepEqual(w.decide.map(x => x.n.id).sort(), ['maybe1', 'reply'].sort()); assert.deepEqual([w.waits.map(x => x.n.id), w.rest.waits], [['reply'], 1]); assert.ok(w.work.some(x => x.n.id === 'send') && !w.work.some(x => x.n.id === 'far'));
+  assert.match(look(b.s, { part: 'today' }, NOW).text, /16:00-17:00 予定 meet/); assert.ok(!look(b.s, { part: 'today' }, NOW).text.includes('send')); assert.match(look(b.s, { part: 'week' }, NOW).text, /12\/31 締切 send/);
+});
+
 /* ---------- 地図から引き継いだ判断 ---------- */
 test('順番、入れ子、待ちの日数', () => {
   const b = book([['send', { at: ago(9) }], ['back', { kind: 'wait', at: ago(9) }], ['work', { at: ago(9) }]], [['send', 'back'], ['back', 'work']]);
@@ -113,7 +154,7 @@ test('予定、候補、締切の重なりは別々。包みと中身は重な�
   assert.deepEqual(v.clash.map(c => c.items.map(n => n.id)), [['a', 'b']]); assert.deepEqual(v.soft.map(c => c.maybe.map(n => n.id)), [['c']]); assert.deepEqual(v.dues.map(c => c.items.map(n => n.id)), [['q', 'r']]); assert.deepEqual([b.st('a'), b.st('c')], ['rest', 'ready']);
 });
 test('点検: 間に作業がない、長い待ち、古い、分かれ道の先の締切', () => {
-  const b = book([['review', { by: { day: day(5) } }], ['submit', { by: { day: day(8) } }], ['w', { kind: 'wait', at: ago(7), who: '甲さん' }], ['old', { at: ago(14) }], ['j'], ['k', { by: { day: day(6) } }]], [['review', 'submit'], ['j', 'k', '続ける']]);
+  const b = book([['review', { by: { day: day(4) } }], ['submit', { by: { day: day(8) } }], ['w', { kind: 'wait', at: ago(7), who: '甲さん' }], ['old', { at: ago(14) }], ['j'], ['k', { by: { day: day(6) } }]], [['review', 'submit'], ['j', 'k', '続ける']]);
   assert.deepEqual(C.view(b.s, T).found.map(f => f.title).sort(), ['分かれ道の先の締切が近い', '待ちが長い', '最後の出来事が古い', '間に作業がない'].sort());
   b.put([{ kind: 'check', item: 'old' }]); assert.ok(!C.view(b.s, T).stale.length);
 });
@@ -122,7 +163,7 @@ test('でたらめな出来事でも止まらず、どの順で届いても同�
   for (let k = 0; k < 60; k++) {
     let ev = []; const now = NOW; for (let i = 0; i < 40; i++) {
       const s = C.build(ev), any = () => s.nodes[R(s.nodes.length || 1)]?.id ?? 'x', kind = ['make', 'make', 'make', 'link', 'move', 'done', 'reopen', 'drop', 'ask', 'reply', 'decide', 'void', 'by', 'on', 'type', 'unlink', 'did'][R(17)];
-      const data = { make: { title: 't' + i, in: R(2) ? any() : null, kind: ['task', 'wait', 'wish', 'habit'][R(4)] }, link: { to: any(), when: ['', 'A', 'B'][R(3)] }, move: { in: R(3) ? any() : null }, decide: { result: 'AB'[R(2)] }, void: { ids: [ev[R(ev.length || 1)]?.id ?? 'x'] }, by: { day: day(R(20)) }, on: { days: [day(R(9))] }, type: { kind: ['task', 'wait', 'wish', 'habit'][R(4)] }, unlink: { to: any() }, ask: { who: '甲' } }[kind] ?? {};
+      const data = { make: { title: 't' + i, in: R(2) ? any() : null, kind: ['task', 'wait', 'wish', 'habit', 'block'][R(5)] }, link: { to: any(), when: ['', 'A', 'B'][R(3)] }, move: { in: R(3) ? any() : null }, decide: { result: 'AB'[R(2)] }, void: { ids: [ev[R(ev.length || 1)]?.id ?? 'x'] }, by: { day: day(R(20)) }, on: { days: [day(R(9))] }, type: { kind: ['task', 'wait', 'wish', 'habit', 'block'][R(5)] }, unlink: { to: any() }, ask: { who: '甲' } }[kind] ?? {};
       const r = C.add(ev, [{ kind, item: kind === 'make' ? 'i' + i : any(), data, happened: ago(R(9)) }], SRC, { now, start: s }); if (r.ok) ev = [...ev, ...r.events];
     }
     const s = C.build(ev), t = look(s, {}, NOW).text; assert.ok(t.length); C.view(s, T); assert.equal(look(C.build([...ev].reverse()), {}, NOW).text, t);

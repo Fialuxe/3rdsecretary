@@ -47,6 +47,10 @@ try {
     const op = [{ kind: 'did', item: 'k1', data: {}, by: '甲さん', certainty: 'guess' }], a = await tap(op, 'same-batch'), b = await tap(op, 'same-batch'); assert.deepEqual(a.events, b.events); assert.deepEqual([a.events[0].by, a.events[0].certainty, a.events[0].source.type], ['本人', 'said', 'screen']);
     assert.equal((await tap([{ kind: 'done', item: 'nai' }])).ok, false); assert.equal((await api('/add', { batch: 'xxxxxx', ops: 'x' })).ok, false); assert.equal((await api('/import', {})).ok, false);
   });
+  await ok('返事が切れたつもりで、同じ変更を同時に5回送っても1度だけ積む', async () => {
+    const l = seen((await call(c, 'look')).text), args = { events: [{ what: 'make', title: '送り直し' }], source: { type: 'chat', ref: 'x' }, certainty: 'said', happened: T, seen: l }, all = await Promise.all([...Array(5)].map(() => call(c, 'change', args))); assert.ok(all.every(r => !r.error)); assert.equal((await api('/state')).seq, l + 1);
+    const k = { ...args, events: [{ what: 'make', title: '番号付き' }], batch: 'muse-1' }; await call(c, 'change', k); assert.match((await call(c, 'change', { ...k, seen: l + 2 })).text, /もう積んであります/); assert.equal((await api('/state')).seq, l + 2); assert.match((await call(c, 'look', { part: 'week' })).text, /枠の外/);
+  });
   await ok('続きだけを読める。配置は出来事にならない', async () => {
     const s = await api('/state'); await api('/layout', { items: { k1: { x: 5, y: 6 }, 'bad id': { x: 1, y: 1 }, k2: { x: 'a', y: 1 } } }); const t = await api(`/state?after=${s.seq}&moved=${s.moved}`); assert.deepEqual([t.events, t.layout], [[], [{ item: 'k1', x: 5, y: 6 }]]);
     assert.equal((await api('/state?after=99999')).reset, true); await api('/recall', { id: 'recall-1', ms: 5 }); assert.equal((await api('/recall')).list.length, 1);

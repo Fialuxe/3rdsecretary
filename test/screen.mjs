@@ -13,7 +13,7 @@ const snap = (p, n) => shots && p.screenshot({ path: `${shots}/${n}.png` });
 try {
   const p = await open(devices['Pixel 7']), cdp = await p.context().newCDPSession(p), T = (type, ...touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints }), wait = ms => p.waitForTimeout(ms);
   const tap = async (x, y) => { await T('touchStart', { x, y }); await T('touchEnd'); }, twice = async (x, y) => { await tap(x, y); await wait(90); await tap(x, y); await wait(80); };
-  const spot = async (sel, text) => { const b = await p.locator(sel, text ? { hasText: text } : {}).first().boundingBox(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
+  const spot = async (sel, text) => { let b; for (let i = 0; !b && i < 10; i++) b = await p.locator(sel, text ? { hasText: text } : {}).first().boundingBox(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
   const pull = async (a, b, hold = 0) => { await T('touchStart', a); await wait(hold); for (let i = 1; i <= 6; i++) await T('touchMove', { x: a.x + (b.x - a.x) * i / 6, y: a.y + (b.y - a.y) * i / 6 }); await T('touchEnd'); await wait(100); };
   const until = async (f, what) => { for (let i = 0; i < 30; i++) { if (await f()) return; await wait(100); } assert.fail(what); }, saved = async () => C.build((await api('/state')).events);
   await ok('リンクを貼る欄があり、違えば断り、合えば開く', async () => {
@@ -40,6 +40,13 @@ try {
     await p.context().setOffline(true); await twice(300, 160); await p.keyboard.type('圏外で置いた'); await p.keyboard.press('Enter'); await until(async () => /つながったら送ります/.test(await p.textContent('#net')), '知らせない'); await p.context().setOffline(false);
     await until(async () => (await saved()).nodes.some(n => n.title === '圏外で置いた'), '送られない'); await p.reload({ waitUntil: 'domcontentloaded' }); await p.waitForSelector('.n >> text=圏外で置いた'); assert.match(await p.textContent('#back'), /前に触ったのは「圏外で置いた」/);
   });
+  await ok('今日と7日の枠が開き、推測の項目に答えられ、締切の時刻を書ける', async () => {
+    const near = C.addDays(C.today(), 3); await muse([{ what: 'make', item: 'm1', title: '会議' }, { what: 'on', item: 'm1', day: `${C.today()}T16:00-17:00` }, { what: 'make', item: 'm2', title: '休憩', kind: 'block' }, { what: 'weekly', item: 'm2', week: '日月火水木金土', time: '16:30-16:45' }]); await muse([{ what: 'make', title: '推測の項目' }], { certainty: 'guess' });
+    await until(async () => { await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); return /休憩/.test(await p.textContent('#world')); }, '届かない'); await p.click('#b-day'); assert.match(await p.textContent('#body'), /16:00-17:00会議予定.*重なり: 会議と休憩/s); await snap(p, 'day'); await p.click('[data-a="span:7"]'); assert.match(await p.textContent('#title'), /7日/); await snap(p, 'week');
+    await p.click('.pick >> text=会議'); await p.fill('#f-byt', '07:59'); await p.fill('#f-by', near); await p.locator('#f-by').blur(); await until(async () => (await saved()).nodes.find(n => n.title === '会議').by === `${near}T07:59`, '時刻が残らない'); await p.click('#close');
+    await p.click('#b-list'); await p.click('[data-a=skip]'); await p.click('[data-a^="yes:"]'); await until(async () => (await saved()).nodes.some(n => n.title === '推測の項目'), '「そう」で項目にならない'); await p.click('#close'); for (let i = 0; i < 2; i++) { const s = await saved(); await p.click('#b-undo'); await until(async () => (await saved()).seq > s.seq, '戻らない'); }
+    await p.reload({ waitUntil: 'domcontentloaded' }); await p.waitForSelector('.n');
+  });
   await ok('一覧は、先に思い出してから。飛ばせる。戻すと直前だけ消える', async () => {
     await p.click('#b-list'); await p.fill('#q0', '一つ目'); await p.click('[data-a=answer]'); await p.click('[data-a="judge:0:合っていた"]'); await until(async () => (await api('/recall')).list[0]?.verdicts[0] === '合っていた', '残らない'); await p.click('[data-a=list]'); assert.match(await p.textContent('#body'), /今できること/); await snap(p, 'list'); await p.click('#close');
     await p.click('#b-out'); await until(async () => /合っていた1/.test(await p.textContent('#measure')), '測れない'); const [f] = await Promise.all([p.waitForEvent('download'), p.click('[data-a=o-json]')]); assert.match(f.suggestedFilename(), /\.json$/); await snap(p, 'out'); await p.click('#close');
@@ -48,5 +55,5 @@ try {
   await ok('リンクで開くだけで使え、鍵は住所には残らない。パソコンの幅でも開く', async () => {
     const q = await open({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark' }); await q.goto(`${at}/#key=${KEY}`, { waitUntil: 'domcontentloaded' }); await q.waitForSelector('.n'); assert.equal(q.url(), `${at}/`); await snap(q, 'wide');
   });
-  await ok('幅360でも横にはみ出さず、画面に誤りは出ていない', async () => { await p.setViewportSize({ width: 360, height: 700 }); for (const b of ['#b-list', '#b-out']) { await p.click(b); assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('#body').scrollWidth <= document.querySelector('#body').clientWidth)); } assert.deepEqual(errors, []); });
+  await ok('幅360でも横にはみ出さず、画面に誤りは出ていない', async () => { await p.setViewportSize({ width: 360, height: 700 }); for (const b of ['#b-day', '#b-list', '#b-out']) { await p.click(b); assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('#body').scrollWidth <= document.querySelector('#body').clientWidth)); } assert.deepEqual(errors, []); });
 } finally { await browser.close(); stop(); }

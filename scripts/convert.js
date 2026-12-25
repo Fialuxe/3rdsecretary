@@ -50,7 +50,7 @@ export function match(map, airo) {
 }
 
 const FIELD = { kind: '種類', who: '待つ相手', by: '締切', on: '決まった日', maybe: '候補', done: '終わったか', result: '決まった道', owner: '担当者', size: '所要の幅' };
-const show = (k, v) => (k === 'done' ? (v ? '終わった' : 'まだ') : k === 'kind' ? C.TYPE[v] : k === 'on' ? v.map(C.md).join('と') : k === 'maybe' ? v.map(C.spanText).join('か') : k === 'by' ? C.md(v) : k === 'size' ? v.join('〜') + '日' : v);
+const show = (k, v) => (k === 'done' ? (v ? '終わった' : 'まだ') : k === 'kind' ? C.TYPE[v] : k === 'on' ? C.daysText(v) : k === 'maybe' ? v.map(C.spanText).join('か') : k === 'by' ? C.wt(v) : k === 'size' ? v.join('〜') + '日' : v);
 const none = v => v === '' || v === null || (Array.isArray(v) && !v.length);
 function merge(m, a) {
   const [neu, old] = !a.dated || (m.dated && m.at.slice(0, 10) >= a.at.slice(0, 10)) ? [m, a] : [a, m], out = { ...m, at: neu.at, from: neu.from, dated: neu.dated, guess: new Set(), notes: [], raw: { 地図: m.raw, Airo: a.raw } };
