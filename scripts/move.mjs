@@ -28,7 +28,8 @@ if (waits.length) {
 }
 const w = C.view(s); console.log(`\n入れるもの: 項目${s.nodes.length}件、出来事${r.events.length}件\n今できること ${w.now.length}件、待ち ${w.waits.length}件、確かめること ${w.asks.length}件`);
 w.waits.forEach(x => console.log(`- 待ち: ${x.who} ${x.days}日 ${x.n.title}`)); r.notes.forEach(t => console.log(`- ${t}`));
-if (airo.lost) console.log(`- Airoの細かな情報（動けない日、完了の判定方法、メモなど）がある${airo.lost}件は、元の形のまま記録に残し、画面には出ません。`);
+if (airo.lost) console.log(`- Airoの細かな情報（完了の判定方法、メモなど）がある${airo.lost}件は、元の形のまま記録に残し、画面には出ません。`);
+if (airo.off) console.log(`- 人ごとの動けない日（${airo.off}人分）は、置き場がないので移りません。Airoには残ります。`);
 const body = { events: r.events }, t = await get('新しい通帳', `${to}/api/import`, k3, { ...body, dry: true }); if (!t.ok) stop(t.message);
 if (!/^y/i.test(await ask('\nこれで入れますか？ 入れられるのは1度だけです [y/N] '))) stop('入れていません。');
 const done = await get('新しい通帳', `${to}/api/import`, k3, body); console.log(done.ok ? `入れました（出来事${done.count}件）。元の2つは変えていません。` : done.message); if (!done.ok) process.exitCode = 1;

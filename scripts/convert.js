@@ -31,7 +31,7 @@ export function fromAiro(g, now = Date.now()) {
           guess: new Set(Object.keys(LABEL).filter(mark)) };
       })],
     links: (g?.edges ?? []).map(e => { const from = nodes.find(n => n.id === e.from); return { from: safe('a', e.from), to: safe('a', e.to), when: e.option && from?.branch ? side(from, e.option) : '', guess: !!e.assumed, ref }; }),
-    lost: nodes.filter(n => n.cond?.from || n.doneWhen || n.branch?.mixed?.length || n.materials?.length || n.note || n.deadline?.time).length + (g?.people ?? []).filter(p => p.off?.length).length,
+    lost: nodes.filter(n => n.cond?.from || n.doneWhen || n.branch?.mixed?.length || n.materials?.length || n.note || n.deadline?.time).length, off: (g?.people ?? []).filter(p => p.off?.length).length,
   };
 }
 
