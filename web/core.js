@@ -162,7 +162,7 @@ export function view(s, day = today(), root = null) {
     const d = due(s, n, day), t = n.top, box = around(s, n.id).find(p => p.top), rank = d && d.left <= LIMIT.near ? 0 : t ? 1 : d ? 2 : 3;
     const why = [d && (d.left < 0 ? `「${d.node.title}」の日（${wt(d.date)}）を過ぎている` : `${d.node === n ? '' : `先の「${d.node.title}」が`}${wt(d.date)}${d.node.by === d.date ? 'まで' : ''}`), t && '最優先の印', box && `最優先の「${box.title}」の中`].filter(Boolean).join('、') || '日付も印もない';
     return { n, d, rank, why };
-  }).sort((a, b) => a.rank - b.rank || (a.d?.left ?? 1e6) - (b.d?.left ?? 1e6) || a.n.made.seq - b.n.made.seq);
+  }).sort((a, b) => a.rank - b.rank || (a.d?.left ?? 1e6) - (b.d?.left ?? 1e6) || (a.d?.date ?? '').localeCompare(b.d?.date ?? '') || a.n.made.seq - b.n.made.seq);
   const waits = of('wait').map(n => ({ n, who: n.who || '相手は未記入', days: waited(s, n, day) })).sort((a, b) => b.days - a.days);
   const open = ns.filter(n => ends(n) && !isClosed(s, n));
   const nested = (a, b) => ups(s.byId, a.id).includes(b.id) || ups(s.byId, b.id).includes(a.id);
