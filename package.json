@@ -2,7 +2,7 @@
   "name": "third-secretary",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22" },
+  "engines": { "node": ">=22.19" },
   "scripts": {
     "test": "node --test test/*.test.js",
     "test:worker": "node test/worker.mjs",
