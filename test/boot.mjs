@@ -1,0 +1,14 @@
+// 手元で本物の workerd を立てる。鍵は試験用
+import { spawn } from 'node:child_process';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+export async function boot(port) {
+  const at = `http://localhost:${port}`, dir = mkdtempSync(`${tmpdir()}/book-`), KEY = 'test-key-for-local-only-0123456789'; let dev;
+  const start = async key => {
+    let log = ''; dev = spawn('npx', ['wrangler', 'dev', '--port', String(port), '--inspector-port', '0', '--var', `KEY:${key}`, '--persist-to', dir], { detached: true, env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } }); for (const s of [dev.stdout, dev.stderr]) s.on('data', d => { log += d; });
+    for (let i = 0; ; i++) { try { await fetch(`${at}/api/state`); return key; } catch { if (i > 200) throw new Error(`起動しない\n${log}`); await new Promise(r => setTimeout(r, 200)); } }
+  };
+  const stop = () => { try { process.kill(-dev.pid); } catch { /* もう終わっている */ } };
+  await start(KEY);
+  return { at, KEY, stop, restart: async key => { const gone = new Promise(r => dev.on('exit', r)); stop(); await gone; await new Promise(r => setTimeout(r, 800)); return start(key); } };
+}

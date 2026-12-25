@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "third-secretary",
+  "main": "worker/index.js",
+  "workers_dev": true,
+  "preview_urls": false,
+  "send_metrics": false,
+  // 記録は worker/index.js が書く1行だけ。要求の見出しなどは残さない
+  "observability": { "enabled": true, "redact_query_string": true, "logs": { "enabled": true, "invocation_logs": false } },
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "build": { "command": "node worker/pack.mjs", "watch_dir": "web" },
+  "durable_objects": { "bindings": [{ "name": "BOOK", "class_name": "Book" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Book"] }],
+  "kv_namespaces": [{ "binding": "OAUTH_KV" }],
+  // 鍵の間違いは、同じ所から1分に10回まで
+  "ratelimits": [{ "name": "TRIES", "namespace_id": "3001", "simple": { "limit": 10, "period": 60 } }]
+  // 鍵 KEY は、ここに書かず `npm run key` で入れる
+}

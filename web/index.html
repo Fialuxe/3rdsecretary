@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>頭の中の通帳</title>
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;500;700;900&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0f1322);--ink:light-dark(#181b2b,#edeffa);--soft:light-dark(#565b73,#aab0cc);--ai:light-dark(#24408f,#9db4ff);--band:light-dark(#24408f,#1b2f6d);--fill:light-dark(#24408f,#a9bcff);--on:light-dark(#fff,#0f1322);--box:light-dark(#edf1fb,#181e36);--box2:light-dark(#dfe6f7,#222a49);--rest:light-dark(#fff,#262e4d);--line:light-dark(#8d99bd,#6875a3);--wait:light-dark(#8a2f7e,#f0a3e4);--gold:light-dark(#f2b705,#f2b705);--old:light-dark(#d9d6cf,#4a4a4d);--oldink:light-dark(#4b483f,#dedbd2);--teal:light-dark(#cdeceb,#1d4a4c)}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 'Zen Kaku Gothic New','Hiragino Sans','Noto Sans JP',sans-serif;overflow:hidden;display:flex;flex-direction:column}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;min-height:44px;padding:0 14px;border:1.5px solid var(--line);border-radius:10px;background:var(--bg);font-weight:700}
+button.main{background:var(--fill);color:var(--on);border-color:var(--fill)}
+button:focus-visible,input:focus-visible,select:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+input,select{width:100%;min-height:44px;padding:8px 10px;border:1.5px solid var(--line);border-radius:10px;background:var(--bg)}
+header{background:var(--band);color:#fff;display:flex;align-items:center;gap:8px;padding:6px 12px;flex:none}
+h1{font-size:17px;font-weight:900;margin:0;white-space:nowrap}
+#net{margin-left:auto;font-size:13px}
+header{min-height:48px}
+main{flex:1;display:flex;position:relative;overflow:hidden}
+#board{flex:1;position:relative;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:grab}
+#world{position:absolute;left:0;top:0;transform-origin:0 0}
+#world svg{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
+#world path.l{fill:none;stroke:var(--line);stroke-width:2.5}
+#world path.hit{fill:none;stroke:transparent;stroke-width:26;pointer-events:stroke;cursor:pointer}
+#world path.off{opacity:.35}
+.tag{position:absolute;transform:translate(-50%,-50%);background:var(--ai);color:var(--on);border-radius:8px;padding:1px 9px;font-size:13px;font-weight:700;pointer-events:none;white-space:nowrap}
+.box{position:absolute;background:var(--box);border-radius:18px}
+.box.deep{background:var(--box2)}
+.box>div{height:44px;display:flex;align-items:center;gap:4px;padding-left:14px;font-weight:900;font-size:17px}
+.box b{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.box small{font-size:13px;font-weight:500;color:var(--soft);white-space:nowrap;flex:1}
+.box button{border:0;background:none;font-size:13px;color:var(--ai);padding:0 12px}
+.n{position:absolute;width:168px;height:76px;border-radius:14px;padding:8px 12px;background:var(--rest);border:1.5px solid var(--line);cursor:pointer;display:flex;flex-direction:column;justify-content:space-between}
+.n b{font-size:15px;line-height:1.3;font-weight:700;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.n small{font-size:13px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.n.ready{background:var(--fill);color:var(--on);border-color:var(--fill)}
+.n.wait{border:3px solid var(--wait);padding:7px 10px}.n.wait small{color:var(--wait);font-weight:700}
+.n.habit{background:var(--teal);border-color:transparent}
+.n.wish{border-color:transparent;background:none;color:var(--soft)}
+.n.done,.n.off{background:none;border-color:transparent;color:var(--soft)}.n.done b,.n.off b{text-decoration:line-through}
+.n.old{background:var(--old);color:var(--oldink);border-color:transparent}.n.old.wait{border-color:var(--wait)}.n.old.wait small{color:var(--oldink)}
+.n.top::before{content:'';position:absolute;right:10px;top:-5px;width:12px;height:22px;background:var(--gold);clip-path:polygon(0 0,100% 0,100% 100%,50% 75%,0 100%)}
+.n.sel,.box.sel{outline:3px solid var(--gold);outline-offset:3px}
+.n.over,.box.over{outline:4px dashed var(--gold);outline-offset:3px}
+.n.held{opacity:.85;box-shadow:0 10px 26px #0005;z-index:9;pointer-events:none}
+.dot{position:absolute;width:44px;height:36px;display:grid;place-items:center;cursor:crosshair;touch-action:none}
+.dot::after{content:'';width:15px;height:15px;border-radius:50%;background:var(--bg);border:3px solid var(--ai)}
+#naming{position:absolute;z-index:20;width:210px;display:none;gap:6px}
+#naming input{font-weight:700;border:3px solid var(--gold);box-shadow:0 8px 26px #0004}
+#hint{position:absolute;left:16px;right:16px;top:30%;text-align:center;font-size:19px;font-weight:700;pointer-events:none}
+#hint small{display:block;font-size:15px;font-weight:500;color:var(--soft);margin-top:6px}
+#tools{position:absolute;right:12px;bottom:12px;display:flex;flex-direction:column;gap:8px}
+#tools button{width:48px;height:48px;padding:0;font-size:20px}
+#back{position:absolute;left:12px;bottom:12px;max-width:calc(100% - 90px);text-align:left;line-height:1.3;padding:8px 14px;font-size:14px;font-weight:500}
+nav{flex:none;display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:8px 12px max(8px,env(safe-area-inset-bottom));background:var(--box)}
+nav button{padding:0 4px;border-color:transparent;font-size:15px}
+aside{display:none;flex-direction:column;background:var(--bg);position:absolute;inset:auto 0 0 0;max-height:72%;border-radius:20px 20px 0 0;box-shadow:0 -8px 40px #0004;z-index:30}
+aside.on{display:flex}
+#head{display:flex;align-items:start;gap:8px;padding:14px 12px 6px 20px}
+#head h2{flex:1;margin:4px 0 0;font-size:22px;line-height:1.25;font-weight:900;overflow-wrap:anywhere}
+#body{overflow-y:auto;padding:4px 20px 24px;overscroll-behavior:contain}
+#body h3{font-size:16px;font-weight:900;margin:22px 0 6px}
+#body p{margin:6px 0}.soft{color:var(--soft);font-size:14px}
+.last{background:var(--box);border-radius:14px;padding:12px 14px}.last b{font-size:18px;display:block}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.book{border-top:2px solid var(--ai)}
+.book>div{display:grid;grid-template-columns:52px minmax(0,1fr) auto;gap:10px;padding:9px 0;border-bottom:1px solid var(--box2);align-items:start}
+.book time{font-weight:700;font-variant-numeric:tabular-nums}.book small{display:block;color:var(--soft);font-size:13px}
+.book .dead span{text-decoration:line-through;color:var(--soft)}.book button{min-height:36px;font-size:13px;padding:0 8px;border:0;color:var(--ai)}
+.pick{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--box2);border-radius:0;padding:9px 0;line-height:1.4}
+.pick small{display:block;font-weight:400;color:var(--soft);font-size:14px}
+label{display:block;font-weight:700;font-size:14px;margin:10px 0}label input,label select{margin-top:4px;font-weight:400}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 10px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--box);border-radius:12px;padding:12px;font:13px/1.55 inherit;font-family:inherit;max-height:300px;overflow:auto;user-select:text}
+.ans{border-top:1px solid var(--box2);padding:10px 0}.ans button{min-height:40px;font-size:14px}.ans button[aria-pressed=true]{background:var(--fill);color:var(--on)}
+#toast{position:absolute;left:12px;right:12px;bottom:72px;margin:auto;width:fit-content;max-width:520px;background:var(--ink);color:var(--bg);border-radius:14px;padding:10px 16px;z-index:40;display:none;align-items:center;gap:10px;font-size:15px}
+#toast button{background:none;color:inherit;border-color:currentColor;min-height:38px;flex:none}
+@media(min-width:860px){aside{position:static;width:400px;max-height:none;border-radius:0;box-shadow:none;border-left:1px solid var(--box2)}nav{grid-template-columns:repeat(3,150px)}}
+</style>
+</head>
+<body>
+<header><h1>頭の中の通帳</h1><span id="net" role="status"></span></header>
+<main>
+  <div id="board"><div id="world"></div><div id="hint" hidden></div><button id="back" hidden></button><div id="tools"><button id="fit" aria-label="全体を見る">全</button><button id="plus" aria-label="大きく">＋</button><button id="minus" aria-label="小さく">−</button></div><form id="naming"><input id="newname" aria-label="項目の名前" placeholder="名前" autocomplete="off" enterkeyhint="done" maxlength="80"></form></div>
+  <aside id="side" aria-live="polite"><div id="head"><h2 id="title"></h2><button id="close">閉じる</button></div><div id="body"></div></aside>
+  <div id="toast" role="status"></div>
+</main>
+<nav><button id="b-list">一覧</button><button id="b-out">記録</button><button id="b-undo">戻す</button></nav>
+<script type="module" src="app.js"></script>
+</body>
+</html>

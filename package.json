@@ -1,0 +1,24 @@
+{
+  "name": "third-secretary",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "test:worker": "node test/worker.mjs",
+    "test:screen": "node test/screen.mjs",
+    "setup": "node scripts/setup.mjs",
+    "deploy": "wrangler deploy",
+    "key": "node scripts/key.mjs",
+    "move": "node scripts/move.mjs"
+  },
+  "dependencies": {
+    "@cloudflare/workers-oauth-provider": "^1.5.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "qrcode": "^1.5.4",
+    "wrangler": "^4.177.0"
+  }
+}

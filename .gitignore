@@ -1,0 +1,9 @@
+node_modules/
+.wrangler/
+.dev.vars*
+.env*
+worker/page.js
+# 本人のデータと、その写し
+data/
+*.export.json
+tsucho-*

@@ -1,0 +1,122 @@
+// Museの3つの道具の中身。Cloudflareに依存しない
+import * as C from '../web/core.js';
+const { find, md, say, spanText } = C;
+
+const place = (s, n) => C.around(s, n.id).slice(0, 1).map(p => `（${p.title}の中）`).join(''), id = n => `［${n.id}］`;
+const from = e => `${e.by}・${C.SURE[e.certainty]}・${C.SOURCE[e.source.type]}「${e.source.ref}」`;
+export const PARTS = { now: '今できること', wait: '待ち', clash: '予定の重なり', due: '締切の重なり', fork: '分かれ目', habit: '習慣', stale: '古い項目', ask: '確かめること', check: '点検', recent: '最近の出来事', items: '項目の一覧' };
+function sections(s, v, scope) {
+  const seen = new Set(['最後の出来事が古い', '待ちが長い', '決まった予定が同じ日', '候補と予定が同じ日']); // 別の欄に同じ内容がある
+  const rows = [
+    ['now', '今できること（3日以内、最優先、締切の近い順。順番は情報で、勧めではない）', v.now, x => `${x.n.title}${place(s, x.n)}${id(x.n)} ${x.why}`, 10],
+    ['wait', `待ち（相手、日数。${C.LIMIT.wait}日以上は長い）`, v.waits, x => `${x.who} ${x.days}日 ${x.n.title}${id(x.n)}`, 40],
+    ['clash', '決まった予定が同じ日', v.clash, x => `${x.date} ${x.items.map(n => n.title).join('／')}`, 20],
+    ['clash', '予定と候補が同じ日', v.soft, x => `${x.date} 予定 ${x.on.map(n => n.title).join('／')}　候補 ${x.maybe.map(n => n.title).join('／')}`, 10],
+    ['due', '締切が同じ日', v.dues, x => `${x.date} ${x.items.map(n => n.title).join('／')}`, 10],
+    ['fork', '分かれ目（決めるのは本人）', v.forks, x => `${x.n.title}${id(x.n)} ${x.options.map(o => `${o.name}→${o.to.join('、')}`).join(' ／ ')}`, 10],
+    ['habit', '習慣', v.habits, x => `${x.n.title}${id(x.n)} ${x.did ? '今日やった' : '今日はまだ'}`, 15],
+    ['stale', `古い項目（${C.LIMIT.stale}日以上）`, v.stale, x => `${x.days}日 ${x.n.title}${id(x.n)} 最後は${say(s, x.n.last)}（${from(x.n.last)}）`, 10],
+    ['ask', '確かめること（推測。状態には入っていない）', v.asks, e => `${find(s, e.item).title}: ${say(s, e)}（${from(e)}）［推測 ${e.id}］`, 10],
+    ['ask', '中が全部終わった。これで終わりか本人に聞く', v.check, n => `${n.title}${id(n)}`, 10],
+    ['check', '点検', v.found.filter(f => !seen.has(f.title)), f => `${f.title}: ${f.text}`, 12],
+    ['recent', '最近積んだ出来事', [...s.all].reverse().filter(e => !scope || scope.has(e.item)), e => `${e.happened} ${find(s, e.item)?.title ?? ''} ${say(s, e)}（${from(e)}）${s.dead.has(e.id) ? '※打ち消した' : ''}`, 8],
+  ];
+  return rows;
+}
+const brief = (s, v, n) => [C.STATE[v.st.get(n.id)], n.kind === 'wait' && !n.done && `${n.who || '相手は未記入'} ${C.waited(s, n, v.day)}日`, n.by && `${md(n.by)}まで`, n.on.length && `${n.on.map(md).join('と')}に決まり`, n.maybe.length && `候補 ${n.maybe.map(spanText).join('か')}`, n.top && '最優先', n.result && `${n.result}に決まった`].filter(Boolean).join('、');
+const outline = (s, v, root) => { const out = [], walk = (n, d) => { out.push(`${'  '.repeat(d)}- ${n.title}${id(n)} ${brief(s, v, n)}`); C.inside(s, n.id).forEach(k => walk(k, d + 1)); }; (root ? [root] : s.nodes.filter(n => !n.in)).forEach(n => walk(n, 0)); return out; };
+const cut = (xs, max) => (xs.length > max ? [...xs.slice(0, max), `ほか${xs.length - max}件は省いた。within（入れ物）か find（名前）で絞る`] : xs);
+
+// 番号でも、ちょうど同じ名前でも指せる
+function point(s, v) {
+  if (typeof v !== 'string') return { bad: '項目を指定してください。' };
+  const n = find(s, v); if (n) return { n };
+  const same = s.nodes.filter(n => n.title === v.trim());
+  return same.length === 1 ? { n: same[0] } : { bad: same.length ? `「${v}」は${same.length}件あります。番号で指してください: ${same.map(n => `${n.title}${place(s, n)}${id(n)}`).join('、')}` : `「${v}」が見つかりません。look の find で探してください。` };
+}
+
+export function look(s, a = {}, now = Date.now()) {
+  const day = C.today(now), head = `${day}（${'日月火水木金土'[new Date(day).getUTCDay()]}）　seen ${s.seq}　項目${s.nodes.length}件`, no = m => ({ ok: false, text: m });
+  if (a.item) {
+    const p = point(s, a.item); if (p.bad) return no(p.bad);
+    const n = p.n, v = C.view(s, day), names = xs => xs.map(x => `${x.title}${id(x)}`).join('、');
+    const links = f => s.links.filter(l => l[f] === n.id).map(l => `${find(s, l[f === 'from' ? 'to' : 'from']).title}${l.when ? `（${l.when}の時）` : ''}`).join('、');
+    const own = C.due(s, n, day), hist = s.all.filter(e => e.item === n.id).reverse();
+    return { ok: true, text: [head, `■${n.title}${id(n)}`, brief(s, v, n), C.around(s, n.id).length && `入っている所: ${names(C.around(s, n.id))}`, C.inside(s, n.id).length && `中: ${names(C.inside(s, n.id))}`, links('to') && `手前: ${links('to')}`, links('from') && `次: ${links('from')}`,
+      own && own.node !== n && `先の締切: ${own.node.title} ${own.date}`, n.owner && `担当: ${n.owner}`, n.size && `所要: ${n.size[0]}〜${n.size[1]}日`, `最後に確かめた日: ${n.checked ? `${n.checked.happened.slice(0, 10)}（${from(n.checked)}）` : '記録なし'}`,
+      `■出来事 ${hist.length}件（新しく積んだ順）`, ...cut(hist.map(e => `- ${e.happened} ${say(s, e)}（${from(e)}${e.source.quote ? `「${e.source.quote}」` : ''}）［${e.id}］${s.dead.has(e.id) ? '※打ち消した' : s.late.has(e.id) ? '※もっと新しい出来事があり、今の状態は変えていない' : e.certainty === 'guess' ? '※推測' : ''}`), 60)].filter(Boolean).join('\n') };
+  }
+  if (a.find) {
+    const q = String(a.find).toLowerCase(), v = C.view(s, day), hit = s.nodes.filter(n => [n.title, n.who, n.owner].some(t => t.toLowerCase().includes(q)));
+    return { ok: true, text: [head, `■「${a.find}」 ${hit.length}件`, ...cut(hit.map(n => `- ${n.title}${place(s, n)}${id(n)} ${brief(s, v, n)}`), 40)].join('\n') };
+  }
+  let root = null; if (a.within) { const p = point(s, a.within); if (p.bad) return no(p.bad); root = p.n; }
+  if (a.part && !Object.hasOwn(PARTS, a.part)) return no(`part は ${Object.keys(PARTS).join('、')} のどれかです。`);
+  const v = C.view(s, day, root?.id), scope = root && new Set([root.id, ...C.below(s, root.id).map(n => n.id)]), out = [head];
+  if (a.part === 'items' || (root && !a.part)) out.push(`■${root ? `「${root.title}」の中` : '項目の一覧'}`, ...cut(outline(s, v, root), 250));
+  for (const [key, name, xs, f, max] of sections(s, v, scope)) if (a.part ? a.part === key : xs.length) {
+    const most = a.part ? 200 : max; out.push(`■${name} ${xs.length}件`, ...xs.slice(0, most).map(x => `- ${f(x)}`));
+    if (xs.length > most) out.push(`- ほか${xs.length - most}件は省いた。${a.part ? 'within で絞る' : `part: "${key}" で全部読める`}`);
+  }
+  return { ok: true, text: out.join('\n') };
+}
+
+const span = t => { const m = /^(\d{4}-\d\d-\d\d)?(\.\.)?(\d{4}-\d\d-\d\d)?$/.exec(t); return !m || (m[1] && m[3] && !m[2]) ? ['x', 'x'] : m[2] ? [m[1] ?? '', m[3] ?? ''] : [m[1] ?? 'x', m[1] ?? 'x']; };
+// Museの書き方を、出来事の形へ
+function read(s, list) {
+  const made = new Map(), ops = [];
+  for (const [i, x] of list.entries()) if (x?.what === 'make') {
+    const twin = s.nodes.find(n => n.title === String(x.title ?? '').trim() && !C.isClosed(s, n) && (n.in ?? null) === (x.in ? point(s, x.in).n?.id ?? null : null));
+    if (twin && !(x.in && list.some(y => y.what === 'make' && y.item === x.in))) return { bad: `${i + 1}件目: 同じ場所に「${twin.title}」${id(twin)}がもうあります。同じものなら、それを変えてください。別のものなら、違いの分かる名前にしてください。` };
+    const nid = C.newId('m'); made.set(nid, x); if (x.item) { if (made.has(x.item)) return { bad: `${i + 1}件目: 仮の番号「${x.item}」が2回使われています。` }; made.set(x.item, nid); } x.nid = nid;
+  }
+  const ref = v => (typeof made.get(v) === 'string' ? { id: made.get(v) } : (p => (p.n ? { id: p.n.id } : p))(point(s, v)));
+  for (const [i, x] of list.entries()) {
+    const o = { kind: x.what, happened: x.happened, by: x.by, certainty: x.certainty, data: {} }, d = o.data, miss = m => ({ bad: `${i + 1}件目: ${m}` });
+    if (x.what === 'make') o.item = x.nid; else if (x.what !== 'void' && x.what !== 'settle') { const r = ref(x.item); if (r.bad) return miss(r.bad); o.item = r.id; }
+    if (x.what === 'move' || x.what === 'make') { d.in = null; if (x.in) { const r = ref(x.in); if (r.bad) return miss(r.bad); d.in = r.id; } }
+    if (x.what === 'link' || x.what === 'unlink') { const r = ref(x.to); if (r.bad) return miss(r.bad); d.to = r.id; if (x.when) d.when = x.when; }
+    if (x.what === 'make' || x.what === 'name') d.title = typeof x.title === 'string' ? x.title.replace(/\s+/g, ' ').trim() : '';
+    if (x.what === 'make' || x.what === 'type') { d.kind = x.kind ?? (x.what === 'make' ? 'task' : undefined); }
+    if (['make', 'type', 'owner', 'ask'].includes(x.what) && x.who !== undefined) d.who = x.who;
+    if (x.what === 'by') d.day = x.day ?? '';
+    if (x.what === 'on') d.days = x.days ?? (x.day ? [x.day] : []);
+    if (x.what === 'maybe') d.spans = (x.spans ?? []).map(t => span(String(t)));
+    if (x.what === 'top') d.yes = x.yes ?? true;
+    if (x.what === 'size') d.days = x.range ?? null;
+    if (x.what === 'decide') d.result = x.result;
+    if (x.what === 'drop' && x.deep) d.deep = true;
+    if (x.what === 'settle') { d.of = x.of; d.ok = x.ok; o.item = s.guesses.find(e => e.id === x.of)?.item ?? null; }
+    if (x.what === 'void') {
+      d.ids = x.ids; const es = s.all.filter(e => (x.ids ?? []).includes(e.id)); o.item = es[0]?.item ?? null;
+      if (es.some(e => e.source.type === 'screen')) return miss('本人が画面でしたことは、打ち消せません。新しい出来事を積んでください。');
+    }
+    ops.push(o);
+  }
+  return { ops };
+}
+
+export function change(events, s, a, now = Date.now(), batch = C.newId('b')) {
+  const no = m => ({ ok: false, text: m }), day = C.today(now);
+  if (!Number.isInteger(a.seen)) return no('積んでいません。seen がありません。look の1行目にある番号を付けてください。');
+  if (a.seen > s.seq) return no('積んでいません。seen が今の番号より先です。look を読み直してください。');
+  if (a.source?.type === 'screen' || a.source?.type === 'import') return no('積んでいません。画面操作と取り込みの出典は、Museからは付けられません。');
+  const r = read(s, (a.events ?? []).map(x => ({ ...x }))); if (r.bad) return no(`積んでいません。${r.bad}`);
+  const got = C.add(events, r.ops, { by: 'Muse', certainty: a.certainty, happened: a.happened, source: { type: a.source?.type, ref: a.source?.ref, ...(a.source?.quote ? { quote: a.source.quote } : {}) } }, { now, batch, start: s });
+  if (!got.ok) return no(got.message);
+  const hit = C.clashed(s, got.events, a.seen);
+  if (hit.length) return no(`積んでいません。読んだ後に、本人が画面で同じ所を変えています: ${hit.map(e => `${find(s, e.item)?.title ?? '項目'}（${say(s, e)}、${e.happened}）`).join('、')}。look で読み直してから、必要な分だけ積んでください。今の番号は ${s.seq} です。`);
+  const t = got.state, was = C.view(s, day).st, is = C.view(t, day).st, name = i => find(t, i)?.title ?? find(s, i)?.title ?? '項目';
+  const lines = got.events.map(e => `- ${name(e.item)}: ${say(t, e)}${e.certainty === 'guess' ? '（推測なので状態は変えず、「確かめること」に入る）' : t.late.has(e.id) ? '（もっと新しい出来事が既にあるので、記録には残るが、今の状態は変わらない）' : ''}`);
+  const moved = t.nodes.filter(n => was.get(n.id) !== is.get(n.id)).map(n => `- ${n.title}${id(n)}: ${was.has(n.id) ? `${C.STATE[was.get(n.id)]} → ` : '新しい項目、'}${C.STATE[is.get(n.id)]}`);
+  const text = [a.try ? '試しただけで、保存していません。' : `積みました（${got.events.length}件）。取り消すなら undo に batch: "${batch}"。`, ...cut(lines, 30), ...(moved.length ? ['状態が変わる項目', ...cut(moved, 30)] : ['状態が変わる項目はありません。']), `seen ${a.try ? s.seq : t.seq}`].join('\n');
+  return { ok: true, text, save: a.try ? null : got.events };
+}
+
+export function undo(events, s, a = {}, now = Date.now()) {
+  if (a.batch) { const es = s.all.filter(e => e.batch === a.batch); if (es.length && es.every(e => s.dead.has(e.id))) return { ok: true, text: 'その変更は、もう取り消してあります。' }; }
+  const u = C.undoable(s, 'muse'); if (!u.ok) return { ok: false, text: u.message };
+  if (a.batch && a.batch !== u.batch) return { ok: false, text: `戻していません。直前の変更は "${u.batch}"（${say(s, u.last)}）で、指定と違います。` };
+  const got = C.add(events, [{ kind: 'void', item: u.last.item, data: { ids: u.ids } }], { by: 'Muse', certainty: 'record', happened: C.stamp(now), source: { type: 'chat', ref: 'undo' } }, { now, start: s });
+  return got.ok ? { ok: true, save: got.events, text: `直前の変更（${u.ids.length}件）を打ち消しました。記録には両方残ります。\n${s.all.filter(e => u.ids.includes(e.id)).slice(0, 20).map(e => `- ${find(s, e.item)?.title ?? '項目'}: ${say(s, e)}`).join('\n')}\nseen ${got.state.seq}` } : { ok: false, text: got.message };
+}
