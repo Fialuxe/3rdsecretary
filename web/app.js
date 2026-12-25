@@ -259,7 +259,7 @@ function outPage() {
   return ['記録', `<p>全項目と全出来事を書き出せます。道具がなくても読めます。</p><div class="row">${btn('o-text', '文章で保存', 'main')}${btn('o-json', 'JSONで保存')}${btn('o-copy', '文章を写す')}</div>
   <div id="measure">${measured()}</div>
   <h3>通帳（新しい順）</h3><div class="book">${[...S.all].reverse().slice(0, 60).map(e => `<div class="${S.dead.has(e.id) ? 'dead' : ''}"><time>${C.md(e.happened)}</time><span>${esc(C.find(S, e.item)?.title ?? '')} ${esc(C.say(S, e))}<small>${src(e)}</small></span></div>`).join('')}</div>${S.all.length > 60 ? `<p class="soft">ほか${S.all.length - 60}件は、書き出しに入ります。</p>` : ''}
-  <h3>この端末の鍵</h3><div class="row">${btn('forget', 'この端末から鍵を消す')}</div>`];
+  <h3>つなぐ</h3><p class="soft">リンクを知っている人は、中身を読んで変えられます。</p><div class="row">${btn('l-muse', 'Museに渡すリンクを写す')}${btn('l-screen', '別の端末で開くリンクを写す')}${btn('forget', 'この端末から消す')}</div>`];
 }
 // 思い出した答えの記録。道具が想起を弱めていないかを、自分で見るための数
 let past = null;
@@ -270,7 +270,7 @@ function measured() {
   return `<h3>思い出した記録</h3>${[...weeks].slice(-8).reverse().map(([w, ps]) => { const v = ps.flatMap(p => p.verdicts).filter(Boolean), ms = ps.map(p => p.ms).sort((a, b) => a - b)[ps.length >> 1]; return `<p>${C.md(w)}の週: ${ps.length}回。合っていた${v.filter(x => x === '合っていた').length}、違った${v.filter(x => x === '違った').length}、記録の方が古い${v.filter(x => x === '記録の方が古い').length}。真ん中の時間は${Math.round(ms / 1000)}秒</p>`; }).join('')}<p class="soft">これまでに打ち消した出来事は${S.dead.size}件。</p>`;
 }
 function save(name, data, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); }
-function askKey() { return ['鍵を入れる', `<p>作った鍵を貼ってください。鍵はこの端末だけに残ります。</p><form id="keyform"><label>鍵<input id="f-key" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" required></label><div class="row"><button class="main">開く</button></div></form>`]; }
+function askKey() { return ['リンクで開く', `<p>Macに出たリンクかQRで開くと、すぐ使えます。リンクを写してある時は、ここに貼っても開きます。</p><form id="keyform"><label>リンク<input id="f-key" autocomplete="off" autocapitalize="off" spellcheck="false" required></label><div class="row"><button class="main">開く</button></div></form>`]; }
 const copy = t => navigator.clipboard.writeText(t).then(() => toast('写しました。'), () => toast('写せませんでした。'));
 
 $('body').addEventListener('click', e => {
@@ -295,9 +295,10 @@ $('body').addEventListener('click', e => {
   else if (k === 'judge') { const j = +x[0]; recall.verdicts[j] = x.slice(2); saveRecall(); show(); }
   else if (k === 'o-copy') copy(text());
   else if (k === 'o-text') save(`tsucho-${V.day}.txt`, text(), 'text/plain;charset=utf-8'); else if (k === 'o-json') save(`tsucho-${V.day}.json`, JSON.stringify({ v: 1, events: sp.ev, layout: sp.pos }, null, 1), 'application/json');
+  else if (k === 'l-muse') copy(book.links().muse); else if (k === 'l-screen') copy(book.links().screen);
   else if (k === 'forget') { if (book.waiting()) toast(`まだ送れていない変更が${book.waiting()}件あります。つながってから消してください。`); else { book.forget(); location.reload(); } }
 });
-$('body').addEventListener('submit', e => { e.preventDefault(); const k = $('f-key').value.trim(); if (k) { panel = null; $('side').classList.remove('on'); book.use(k); } });
+$('body').addEventListener('submit', e => { e.preventDefault(); const k = $('f-key').value.trim(); if (k) { $('toast').style.display = 'none'; panel = null; $('side').classList.remove('on'); book.use(k); } });
 $('body').addEventListener('change', e => {
   const i = e.target.id, v = e.target.value.trim(); if (i === 'f-cond') { const [f, to] = sel.split('|'); return mine([{ kind: 'link', item: f, data: { to, when: v } }]); }
   if (panel !== 'item') return; const one = (kind, data) => mine([{ kind, item: sel, data }]);

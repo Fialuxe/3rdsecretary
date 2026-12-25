@@ -1,12 +1,12 @@
 // 通帳とのやりとり。鍵、手元の写し、まだ送れていない変更は、この端末だけに置く
 const get = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 入り切らなければ、次に全部読む */ } };
 export function remote({ got, key: ask, state, refused }) {
-  // QRから開いた時は、鍵が # の後に付いてくる。サーバーには送られない。すぐ住所から消す
+  // リンクで開くと、鍵が # の後に付いてくる。サーバーには送られない。すぐ住所から消す
   const hash = /^#key=([\w-]{20,200})$/.exec(location.hash); if (hash) { set('key', hash[1]); history.replaceState(null, '', location.pathname); }
   let key = get('key'), have = get('have') ?? { events: [], pos: {}, seq: 0, moved: 0 }, queue = get('queue') ?? [], moves = get('moves') ?? {}, busy = false, again = false, halted = false;
   const call = async (path, body) => {
     const r = await fetch(`api${path}`, { method: body ? 'POST' : 'GET', cache: 'no-store', headers: { authorization: `Bearer ${key}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body && JSON.stringify(body) });
-    if (r.status === 401) { halted = true; ask(key ? '鍵が違います。もう一度入れてください。' : ''); throw new Error('key'); }
+    if (r.status === 401) { halted = true; ask(key ? 'このリンクはもう使えません。新しいリンクで開いてください。' : ''); throw new Error('key'); }
     if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status, message: (await r.json().catch(() => ({}))).message ?? '' }); return r.json();
   };
   // 送っている間に手元で積んだ分は、届いた出来事の後ろに重ねて見せる
@@ -36,10 +36,11 @@ export function remote({ got, key: ask, state, refused }) {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); }); addEventListener('online', sync);
   return {
     start() { if (have.events.length || queue.length) tell(); sync(); },
-    use(k) { if (/[^\x21-\x7e]/.test(k)) return ask('鍵の形が違います。もう一度貼ってください。'); key = k; halted = false; set('key', k); sync(); },
+    use(t) { const k = /(?:^|#key=|\/m\/)([\w-]{20,200})\/?$/.exec(t)?.[1]; if (!k) return ask('リンクの形が違います。もう一度貼ってください。'); key = k; halted = false; set('key', k); sync(); },
     add(q) { queue.push(q); store(); sync(); },
     place(id, p) { moves[id] = p; store(); sync(); },
     recall: r => call('/recall', r).catch(() => {}), recalls: () => call('/recall').then(r => r.list, () => null),
+    links: () => ({ screen: `${location.origin}/#key=${key}`, muse: `${location.origin}/m/${key}` }),
     waiting: () => queue.length,
     forget() { for (const k of ['key', 'have', 'queue', 'moves', 'shut']) localStorage.removeItem(k); },
   };

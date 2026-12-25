@@ -28,7 +28,6 @@ try {
     c = await connect({ requestInit: { headers: { authorization: `Bearer ${KEY}` } } }); assert.match(c.getInstructions(), /決めるのは本人/);
     assert.deepEqual((await c.listTools()).tools.map(t => t.name), ['look', 'change', 'undo']); const t = (await call(c, 'look')).text; assert.match(t, /乙さん 8日 待つもの/); assert.ok(!/甲さん \d+日 返事/.test(t));
     const r = await fetch(`${at}/mcp`, { method: 'POST', headers: { ...bearer, accept: 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) }); assert.equal((await r.json()).result.tools.length, 3);
-    assert.match((await (await fetch(`${at}/.well-known/oauth-protected-resource`)).json()).resource, /\/mcp$/);
   });
   await ok('Museが積み、試し、戻す', async () => {
     const events = [{ what: 'make', item: 'a', title: '決める' }, { what: 'make', item: 'b', title: '行く' }, { what: 'link', item: 'a', to: 'b' }, { what: 'maybe', item: 'b', spans: ['2027-12-28..'] }];
@@ -52,14 +51,9 @@ try {
     const s = await api('/state'); await api('/layout', { items: { k1: { x: 5, y: 6 }, 'bad id': { x: 1, y: 1 }, k2: { x: 'a', y: 1 } } }); const t = await api(`/state?after=${s.seq}&moved=${s.moved}`); assert.deepEqual([t.events, t.layout], [[], [{ item: 'k1', x: 5, y: 6 }]]);
     assert.equal((await api('/state?after=99999')).reset, true); await api('/recall', { id: 'recall-1', ms: 5 }); assert.equal((await api('/recall')).list.length, 1);
   });
-  await ok('OAuthでつながり、鍵を作り直すと切れる', async () => {
-    const reg = await (await fetch(`${at}/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: '試し<b>', redirect_uris: ['http://localhost:9/cb'], token_endpoint_auth_method: 'none' }) })).json();
-    const verifier = 'v'.repeat(50), challenge = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))).toString('base64url'), q = new URLSearchParams({ response_type: 'code', client_id: reg.client_id, redirect_uri: 'http://localhost:9/cb', code_challenge: challenge, code_challenge_method: 'S256', state: 'z', resource: `${at}/mcp` });
-    const enter = async key => { const p = await fetch(`${at}/authorize?${q}`), html = await p.text(); assert.ok(!html.includes('試し<b>')); const handle = /name="handle" value="([^"]*)"/.exec(html)[1]; return fetch(`${at}/authorize`, { method: 'POST', redirect: 'manual', headers: { cookie: p.headers.getSetCookie().map(x => x.split(';')[0]).join('; '), origin: at }, body: new URLSearchParams({ handle, key }) }); };
-    assert.equal((await enter('wrong')).status, 403); const r = await enter(KEY); assert.equal(r.status, 302); const code = new URL(r.headers.get('location')).searchParams.get('code');
-    const tok = await (await fetch(`${at}/token`, { method: 'POST', body: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: reg.client_id, redirect_uri: 'http://localhost:9/cb', code_verifier: verifier, resource: `${at}/mcp` }) })).json(), opt = { requestInit: { headers: { authorization: `Bearer ${tok.access_token}` } } };
-    assert.match((await call(await connect(opt), 'look')).text, /seen/); const before = (await api('/state')).seq; const next = await restart('another-key-for-local-only-9876543210');
-    await assert.rejects(connect(opt)); assert.equal((await api('/state')).status, 401); assert.equal((await api('/state', null, { authorization: `Bearer ${next}` })).seq, before); // 記録は残る
+  await ok('Museはリンクだけでつながり、リンクを作り直すと前のは切れて、記録は残る', async () => {
+    const via = async key => { const m = new Client({ name: 'link', version: '1' }); await m.connect(new StreamableHTTPClientTransport(new URL(`${at}/m/${key}`))); return m; };
+    assert.match((await call(await via(KEY), 'look')).text, /seen/); for (const p of ['/m/', '/m/chigau', '/register', '/authorize', '/.well-known/oauth-protected-resource']) assert.equal((await fetch(at + p)).status, 404, p);
+    const before = (await api('/state')).seq, next = await restart('another-key-for-local-only-9876543210'); await assert.rejects(via(KEY)); assert.equal((await api('/state')).status, 401); assert.equal((await api('/state', null, { authorization: `Bearer ${next}` })).seq, before);
   });
-  await ok('間違いが続くと、しばらく断る', async () => { let last; for (let i = 0; i < 14; i++) last = (await api('/state', null, { authorization: 'Bearer bad' })).status; assert.equal(last, 429); });
 } finally { stop(); }

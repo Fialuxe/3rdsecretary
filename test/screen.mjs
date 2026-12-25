@@ -16,9 +16,9 @@ try {
   const spot = async (sel, text) => { const b = await p.locator(sel, text ? { hasText: text } : {}).first().boundingBox(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
   const pull = async (a, b, hold = 0) => { await T('touchStart', a); await wait(hold); for (let i = 1; i <= 6; i++) await T('touchMove', { x: a.x + (b.x - a.x) * i / 6, y: a.y + (b.y - a.y) * i / 6 }); await T('touchEnd'); await wait(100); };
   const until = async (f, what) => { for (let i = 0; i < 30; i++) { if (await f()) return; await wait(100); } assert.fail(what); }, saved = async () => C.build((await api('/state')).events);
-  await ok('鍵を入れる欄があり、違えば断り、合えば開く', async () => {
-    await p.goto(at, { waitUntil: 'domcontentloaded' }); await p.waitForSelector('#f-key'); await snap(p, 'key'); await p.fill('#f-key', 'chigau-kagi-chigau-kagi'); await p.click('#keyform button'); await until(async () => /鍵が違います/.test(await p.textContent('#toast')), '断らない');
-    await p.fill('#f-key', KEY); await p.click('#keyform button'); await until(async () => !(await p.isVisible('#side')), '開かない');
+  await ok('リンクを貼る欄があり、違えば断り、合えば開く', async () => {
+    await p.goto(at, { waitUntil: 'domcontentloaded' }); await p.waitForSelector('#f-key'); await snap(p, 'key'); await p.fill('#f-key', 'chigau-kagi-chigau-kagi'); await p.click('#keyform button'); await until(async () => /もう使えません/.test(await p.textContent('#toast')), '断らない');
+    await p.fill('#f-key', `${at}/#key=${KEY}`); await p.click('#keyform button'); await until(async () => !(await p.isVisible('#side')), '開かない');
   });
   await ok('ダブルタップした場所に項目が生え、名前を書ける', async () => {
     await twice(200, 280); assert.equal(await p.evaluate(() => document.activeElement.id), 'newname'); await p.keyboard.type('一つ目'); await p.keyboard.press('Enter'); await wait(100);
@@ -45,7 +45,7 @@ try {
     await p.click('#b-out'); await until(async () => /合っていた1/.test(await p.textContent('#measure')), '測れない'); const [f] = await Promise.all([p.waitForEvent('download'), p.click('[data-a=o-json]')]); assert.match(f.suggestedFilename(), /\.json$/); await snap(p, 'out'); await p.click('#close');
     await p.click('#b-undo'); await until(async () => !(await saved()).nodes.some(n => n.title === '圏外で置いた'), '戻らない');
   });
-  await ok('QRの住所から開くと鍵が入り、住所には残らない。パソコンの幅でも開く', async () => {
+  await ok('リンクで開くだけで使え、鍵は住所には残らない。パソコンの幅でも開く', async () => {
     const q = await open({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark' }); await q.goto(`${at}/#key=${KEY}`, { waitUntil: 'domcontentloaded' }); await q.waitForSelector('.n'); assert.equal(q.url(), `${at}/`); await snap(q, 'wide');
   });
   await ok('幅360でも横にはみ出さず、画面に誤りは出ていない', async () => { await p.setViewportSize({ width: 360, height: 700 }); for (const b of ['#b-list', '#b-out']) { await p.click(b); assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('#body').scrollWidth <= document.querySelector('#body').clientWidth)); } assert.deepEqual(errors, []); });

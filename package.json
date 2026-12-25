@@ -8,13 +8,9 @@
     "test:worker": "node test/worker.mjs",
     "test:screen": "node test/screen.mjs",
     "setup": "node scripts/setup.mjs",
-    "deploy": "wrangler deploy",
-    "key": "node scripts/key.mjs",
-    "qr": "node scripts/qr.mjs",
-    "move": "node scripts/move.mjs"
+    "deploy": "wrangler deploy"
   },
   "dependencies": {
-    "@cloudflare/workers-oauth-provider": "^1.5.0",
     "@modelcontextprotocol/sdk": "^1.32.3",
     "zod": "^4.6.7"
   },

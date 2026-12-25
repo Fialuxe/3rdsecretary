@@ -1,5 +1,4 @@
 import { DurableObject } from 'cloudflare:workers';
-import OAuthProvider from '@cloudflare/workers-oauth-provider';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { z } from 'zod';
@@ -63,13 +62,9 @@ export class Book extends DurableObject {
 }
 const book = env => env.BOOK.get(env.BOOK.idFromName('main'));
 
-/* ---------- 鍵。画面もMuseも同じ1つ ---------- */
+/* ---------- 鍵。リンクに入っている長い乱数だけ。画面もMuseも同じ1つ ---------- */
 const hash = async t => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)));
-async function same(a, b) { const [x, y] = [await hash(a), await hash(b)]; let d = 0; for (let i = 0; i < 32; i++) d |= x[i] ^ y[i]; return d === 0; }
-const isKey = async (t, env) => typeof t === 'string' && t !== '' && same(t, env.KEY);
-// どの鍵でつないだかの印。鍵を作り直すと、前の鍵でつないだ相手も切れる
-const mark = async env => [...(await hash(`grant:${env.KEY}`)).slice(0, 12)].map(b => b.toString(16).padStart(2, '0')).join('');
-const tooMany = async (request, env) => env.TRIES && !(await env.TRIES.limit({ key: request.headers.get('cf-connecting-ip') ?? 'local' })).success;
+async function isKey(t, env) { if (typeof t !== 'string' || !t || !env.KEY) return false; const [x, y] = [await hash(t), await hash(env.KEY)]; let d = 0; for (let i = 0; i < 32; i++) d |= x[i] ^ y[i]; return d === 0; }
 
 /* ---------- MCP ---------- */
 const ABOUT = `本人が抱えていることの通帳です。起きたことを出典と一緒に積み、今の状態はそこから導きます。
@@ -113,38 +108,17 @@ function mcp(env) {
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false } }, async a => out(await book(env).undo(a)));
   return server;
 }
-const apiHandler = { async fetch(request, env, ctx) {
-  if (ctx.props?.mark !== await mark(env)) return json({ message: '鍵が新しくなりました。つなぎ直してください' }, 401, { 'www-authenticate': `Bearer error="invalid_token", resource_metadata="${new URL(request.url).origin}/.well-known/oauth-protected-resource/mcp"` });
+async function talk(request, env) {
   if (request.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } });
   const server = mcp(env), transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   await server.connect(transport);
   const headers = new Headers(request.headers); headers.set('accept', 'application/json, text/event-stream'); // 返事はいつもJSONなので、JSONだけを受け取る相手も断らない
   return transport.handleRequest(new Request(request, { headers }));
-} };
-
-/* ---------- 画面のAPIと、サインイン ---------- */
-const json = (v, status = 200, headers = {}) => Response.json(v, { status, headers: { 'cache-control': 'no-store', ...headers } });
-const esc = t => String(t ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-const sheet = (body, status = 200, headers = {}) => {
-  const h = new Headers(headers); h.set('content-type', 'text/html; charset=utf-8'); h.set('cache-control', 'no-store'); h.set('x-robots-tag', 'noindex'); h.set('content-security-policy', "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"); h.set('referrer-policy', 'no-referrer');
-  return new Response(`<!DOCTYPE html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>頭の中の通帳</title><style>:root{color-scheme:light dark}body{font:17px/1.6 sans-serif;max-width:26em;margin:15vh auto;padding:0 20px}input,button{font:inherit;width:100%;box-sizing:border-box;padding:12px;margin-top:12px;border-radius:12px;border:1.5px solid #888}button{background:#24408f;color:#fff;border:0;font-weight:700}</style>${body}</html>`, { status, headers: h });
-};
-async function authorize(request, env) {
-  const auth = env.OAUTH_PROVIDER;
-  if (request.method === 'GET') {
-    let req; try { req = await auth.parseAuthRequest(request); } catch { return sheet('<p>つなぐための情報が足りません。Museの画面からやり直してください。</p>', 400); }
-    const who = await auth.describeConsent(req), t = await auth.beginConsent(req);
-    return sheet(`<h1>通帳につなぎますか？</h1><p><b>${esc(who.clientName || '名前のない相手')}</b>（${esc(who.redirectHost)}）が、項目と出来事を読み、積めるようになります。</p><form method="post" action="/authorize"><input type="hidden" name="handle" value="${esc(t.handle)}"><input type="password" name="key" placeholder="鍵" aria-label="鍵" autocomplete="current-password" required autofocus><button>つなぐ</button></form>`, 200, t.headers);
-  }
-  if (request.method !== 'POST') return new Response(null, { status: 405 });
-  const f = await request.formData();
-  if (!await isKey(f.get('key'), env)) return await tooMany(request, env) ? sheet('<p>間違いが続いたので、1分ほど待ってください。</p>', 429) : sheet('<p>鍵が違います。前の画面に戻って、もう一度入れてください。</p>', 403);
-  let ok; try { ok = await auth.approveConsent(request, String(f.get('handle') ?? '')); } catch { return sheet('<p>時間が経ちすぎました。Museの画面からやり直してください。</p>', 400); }
-  const { redirectTo } = await auth.completeAuthorization({ request: ok.request, userId: 'me', metadata: {}, scope: ok.request.scope, props: { mark: await mark(env) } });
-  const h = new Headers(ok.headers); h.set('Location', redirectTo); return new Response(null, { status: 302, headers: h });
 }
+
+/* ---------- 画面のAPI ---------- */
+const json = (v, status = 200, headers = {}) => Response.json(v, { status, headers: { 'cache-control': 'no-store', ...headers } });
 async function api(request, env, url) {
-  if (!await isKey(request.headers.get('authorization')?.replace(/^Bearer\s+/i, '') ?? '', env)) return await tooMany(request, env) ? json({ message: '間違いが続いたので、1分ほど待ってください' }, 429) : json({ message: '鍵が違います' }, 401);
   const b = book(env), to = `${request.method} ${url.pathname.slice(4)}`, num = k => Math.max(0, Number(url.searchParams.get(k)) || 0);
   if (to === 'GET /state') return json(await b.read(num('after'), num('moved')));
   if (to === 'GET /recall') return json(await b.recall());
@@ -155,33 +129,21 @@ async function api(request, env, url) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return json({ message: 'JSONではありません' }, 400);
   return json(await run(body));
 }
-const defaultHandler = { async fetch(request, env) {
-  const url = new URL(request.url);
-  if (url.pathname === '/authorize') return authorize(request, env);
-  if (url.pathname.startsWith('/api/')) return api(request, env, url);
-  return new Response('ありません', { status: 404 });
-} };
-
 const TYPE = { html: 'text/html', css: 'text/css', js: 'text/javascript' };
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
-// つながらない時に原因を追えるように、要求の種類と結果だけを残す。鍵、中身、URLの ? より後は残さない
-export default { async fetch(request, env, ctx) {
-  const answer = await handle(request, env, ctx), path = new URL(request.url).pathname;
-  if (path !== '/api/state' || answer.status !== 200) console.log(JSON.stringify({ at: `${request.method} ${path}`, status: answer.status, client: (request.headers.get('user-agent') ?? '').slice(0, 80) }));
+// つながらない時に原因を追えるように、要求の種類と結果だけを残す。鍵と中身は残さない
+export default { async fetch(request, env) {
+  const url = new URL(request.url), answer = await handle(request, env, url), at = url.pathname.replace(/^\/m\/.*/, '/m/…');
+  if (at !== '/api/state' || answer.status !== 200) console.log(JSON.stringify({ at: `${request.method} ${at}`, status: answer.status, client: (request.headers.get('user-agent') ?? '').slice(0, 80) }));
   return answer;
 } };
-async function handle(request, env, ctx) {
-  // 画面そのものに秘密は無い。中身は鍵を入れてから届く
-  const path = new URL(request.url).pathname, file = path === '/' ? '/index.html' : path;
+async function handle(request, env, url) {
+  // 画面そのものに秘密は無い。中身は鍵が合ってから届く
+  const path = url.pathname, file = path === '/' ? '/index.html' : path;
   if (Object.hasOwn(page, file) && (request.method === 'GET' || request.method === 'HEAD')) return new Response(request.method === 'HEAD' ? null : page[file], { headers: { 'content-type': `${TYPE[file.split('.').pop()]}; charset=utf-8`, 'cache-control': 'no-cache', 'x-robots-tag': 'noindex', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'content-security-policy': CSP } });
-  if (!env.KEY || env.KEY.length < 20) return json({ message: '鍵がまだありません。npm run key で作ってください' }, 503);
-  // サインイン先の案内を、/mcp の付かない場所に探しに来る相手もいる
-  if (path === '/.well-known/oauth-protected-resource') request = new Request(`${request.url}/mcp`, request);
-  const resource = `${new URL(request.url).origin}/mcp`, now = await mark(env);
-  return new OAuthProvider({
-    apiRoute: '/mcp', apiHandler, defaultHandler, authorizeEndpoint: '/authorize', tokenEndpoint: '/token', clientRegistrationEndpoint: '/register',
-    resourceMetadata: { resource, resource_name: '頭の中の通帳' },
-    refreshTokenTTL: 90 * 86400, refreshTokenIdleTTL: 90 * 86400, clientRegistrationTTL: undefined, // 使っている間は、つなぎ直しを求めない
-    resolveExternalToken: async ({ token, env }) => (await isKey(token, env) ? { props: { mark: now }, audience: resource } : null), // OAuthの無い相手は、鍵をそのまま使える
-  }).fetch(request, env, ctx);
+  // Museのリンク /m/鍵 。見出しに鍵を付けられる相手は /mcp でもよい
+  const link = /^\/m\/([\w-]+)\/?$/.exec(path)?.[1], key = link ?? /^Bearer\s+(\S+)$/i.exec(request.headers.get('authorization') ?? '')?.[1];
+  if (!link && path !== '/mcp' && !path.startsWith('/api/')) return json({ message: 'ありません' }, 404);
+  if (!await isKey(key, env)) return link ? json({ message: 'このリンクは使えません' }, 404) : json({ message: '鍵が違います' }, 401);
+  return link || path === '/mcp' ? talk(request, env) : api(request, env, url);
 }
