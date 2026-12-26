@@ -222,7 +222,7 @@ try {
     async () => {
       const id = (await saved()).nodes.find((n) => n.title === '一つ目').id;
       await pull(
-        await spot(`.link-handle[data-link-from="${id}"]`),
+        await spot(`.port.is-out[data-port="${id}"]`),
         await spot('.node', '二つ目'),
       );
       await page.click('#toast button');
@@ -821,7 +821,7 @@ try {
       await page.click('#legend-button');
       assert.match(
         await page.textContent('#panel-body'),
-        /線を引くと、順番.*点線: ほかの人の番/s,
+        /線を引いて、次の札.*点線: ほかの人の番/s,
       );
       await snap(page, 'help');
       await page.click('#panel-close');

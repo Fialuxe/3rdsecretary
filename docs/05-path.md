@@ -30,7 +30,23 @@
 | 1つ押すと、前と先だけを濃く残す | 道をたどる仕事を、画面が肩代わりする。判断 | なし |
 | 見出しは大きさと太さの両方で本文と分ける | 強調を2つ組み合わせた見出しは、本文と見分けやすい [4] | 検索結果の要約だけ |
 
+## つなぎ方
+
+札の上に入る端子、下に出る端子がある。「順番」と「全体」で同じ。
+
+| 操作 | 起きること | 根拠 |
+|---|---|---|
+| 端子から引いて、札の近くで離す | つながる。端子を狙わなくても、札に吸い付く | ノードを使う道具の形。吸い付く距離は判断 |
+| 何もない所で離す | つながった新しい札ができる | マインドマップの道具は、札の横の＋を押すか引くかで次の札を作る [5] |
+| つながった線の先をつかんで捨てる | 外れる。別の札で離せば、つなぎ替わる | ノードを使う道具の形。文献は確かめていない |
+| 端子を押し、次に札を押す | つながる | 引く操作には、引かずに済む方法も要る [6] |
+| 引いている間、つなげない札が薄くなる | 輪になる線を、引く前に避けられる | 判断 |
+
+上を先、下を後にしたのは、縦に送るスマホに合わせたため。日本語の話者は時間を上から下へ並べたという実験がある [7]。
+
 ## 分からないこと
+
+- 小さい画面で、線を引くのと2回押すのを比べた試験は見つからなかった。図の編集の手ぶりを調べた研究 [8] は、机の大きさの画面、17人、ソフトウェアの経験者
 
 - ADHDや精神病のある人で、有向グラフの描き方を比べた研究は見つからなかった。上の根拠は、診断のない人の試験による
 - 本人に合うかは、使って確かめるまで仮説のまま。外れたと分かるしるし: 「地図」を開いても、次にやることが選べない。「自由に並べる」ばかり使う
@@ -41,3 +57,7 @@
 2. Ware ほか, Cognitive measurements of graph aesthetics, Information Visualization, 2002. [10.1057/palgrave.ivs.9500013](https://doi.org/10.1057/palgrave.ivs.9500013)
 3. Holten ほか, An extended evaluation of the readability of tapered, animated, and textured directed-edge representations, PacificVis 2011. [PDF](https://petra.isenberg.cc/publications/papers/Holten_2011_AEP.pdf)
 4. 見出しの強調の比較, ワイカト大学の学位論文. [Research Commons](https://researchcommons.waikato.ac.nz/bitstreams/dc9dbd0f-3338-4205-82c8-23ed9e2f0dca/download)
+5. [MindNode の手引き](https://www.mindnode.com/user-guide/step-by-step-guide/your-first-thoughts)、[Canvas Quick Mindmap](https://community.obsidian.md/plugins/canvas-quick-mindmap)（検索結果の要約だけ）
+6. W3C, [Understanding SC 2.5.7 Dragging Movements](https://www.w3.org/WAI/WCAG22/Understanding/dragging-movements)（検索結果の要約だけ）
+7. [Can mirror reading reverse the flow of time? Evidence from Japanese speakers](https://www.scielo.br/j/prc/a/WLSpPTCKbMmyQjtjQQXJZ4K/?lang=en)（検索結果の要約だけ）
+8. Frisch ほか, Investigating multi-touch and pen gestures for diagram editing on interactive surfaces, ITS 2009. [PDF](https://mt.inf.tu-dresden.de/cnt/uploads/2009-ITS-DiagramGestures.pdf)（検索結果の要約だけ）

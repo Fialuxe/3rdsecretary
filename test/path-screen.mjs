@@ -195,11 +195,11 @@ try {
     '数が多い時: 同じ向きのものは3件と「ほか9件」にまとまり、1手で全部開く。つながりのないものは分かれる',
     async () => {
       await phone.click('[data-goal=home]');
-      assert.equal(await phone.locator('.stop').count(), 5);
+      assert.equal(await phone.locator('.stop:not(.is-loose)').count(), 5);
       assert.match(await phone.innerText('.stop.more'), /ほか9件/);
       await snap(phone, 'path-more');
       await phone.click('.stop.more');
-      assert.equal(await phone.locator('.stop').count(), 13);
+      assert.equal(await phone.locator('.stop:not(.is-loose)').count(), 13);
       assert.match(await phone.innerText('#path'), /つながりのないもの 1件/);
       await phone.click('[data-map-mode=free]');
       await phone.waitForSelector('.ridge, .node');

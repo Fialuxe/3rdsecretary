@@ -369,13 +369,6 @@ export function layoutPath(path, width, measure) {
   const pairs = [...links].map((x) => x.split('\n'));
   const crossings = orderRows(rows, pairs);
   const spots = placeRows(path, rows, pairs, width, columns, measure);
-  // いちばん長い道は、同じ縦の線の上に通す
-  const mainSpots = path.steps
-    .filter((e) => e.isMain)
-    .flatMap((e) => [spots.get(e.from), spots.get(e.to)]);
-  const mainX = mainSpots.length
-    ? Math.min(...mainSpots.map((spot) => spot.x + spot.w / 2))
-    : null;
   const lines = [];
   const drawn = new Set();
   for (const {step, chain} of chains) {
@@ -394,7 +387,7 @@ export function layoutPath(path, width, measure) {
       drawn.add(key);
       const source = spots.get(from);
       const target = spots.get(to);
-      const [startX, endX] = findPorts(source, target, isMain ? mainX : null);
+      const [startX, endX] = findPorts(source, target);
       const endY = target.y - (isEnd ? 9 : 0);
       lines.push({
         step: {...step, isMain},
@@ -657,29 +650,15 @@ function placeRows(path, rows, pairs, width, columns, measure) {
   return spots;
 }
 /**
- * 線を出し入れする横の位置を決める。上下の札が重なる幅があれば、まっすぐ下ろす。
+ * 線を出し入れする横の位置。札の端子は真ん中にあるので、線もそこへそろえる。
  * @param {*} upper
  * @param {*} lower
- * @param {?number} wanted できればここに通す位置。
  * @return {!Array<number>} 出る位置と、入る位置。
  */
-function findPorts(upper, lower, wanted) {
-  const range = (spot) => {
-    const inset = Math.min(26, spot.w / 2);
-    return [spot.x + inset, spot.x + spot.w - inset];
-  };
-  const [upperLeft, upperRight] = range(upper);
-  const [lowerLeft, lowerRight] = range(lower);
-  const left = Math.max(upperLeft, lowerLeft);
-  const right = Math.min(upperRight, lowerRight);
-  if (left <= right) {
-    const x = Math.max(left, Math.min(right, wanted ?? (left + right) / 2));
-    return [x, x];
-  }
-  return upperRight < lowerLeft
-    ? [upperRight, lowerLeft]
-    : [upperLeft, lowerRight];
-}
+const findPorts = (upper, lower) => [
+  upper.x + upper.w / 2,
+  lower.x + lower.w / 2,
+];
 /**
  * 元が太く、先が細い線を描く。太さだけでも向きが分かる。
  * 曲がる所で痩せないように、線の向きに直角な幅を取る。

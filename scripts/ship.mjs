@@ -208,6 +208,7 @@ const isLive = async () => {
       'welcome.js',
       'care.js',
       'path.js',
+      'wire.js',
       'quick.js',
       'people.js',
       'overview.js',

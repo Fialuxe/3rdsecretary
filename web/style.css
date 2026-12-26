@@ -424,22 +424,63 @@ main {
   z-index: 9;
   pointer-events: none;
 }
-.link-handle {
+.port {
   position: absolute;
-  width: 44px;
-  height: 36px;
+  z-index: 3;
+  width: 56px;
+  height: 32px;
   display: grid;
   place-items: center;
   cursor: crosshair;
   touch-action: none;
 }
-.link-handle::after {
+.port::after {
   content: '';
-  width: 15px;
-  height: 15px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
   background: var(--bg);
   border: 3px solid var(--ai);
+}
+.port.is-out::after,
+.port.is-linked::after {
+  background: var(--ai);
+}
+.port:active::after {
+  scale: 1.5;
+}
+.is-wiring .is-unfit {
+  opacity: 0.25;
+}
+.is-wiring .is-drop-target {
+  outline: 4px solid var(--gold);
+  outline-offset: 2px;
+}
+.wire {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.wire path {
+  fill: none;
+  stroke: var(--gold);
+  stroke-width: 5;
+  stroke-linecap: round;
+}
+.sprout {
+  position: fixed;
+  z-index: 45;
+  width: 240px;
+}
+.sprout[hidden] {
+  display: none;
+}
+.sprout input {
+  width: 100%;
+  box-shadow: 0 10px 26px #0005;
 }
 .naming-form {
   position: absolute;
@@ -1246,7 +1287,7 @@ body[data-map='people'] .node small {
   display: none;
 }
 .is-farther .node,
-.is-farther .link-handle {
+.is-farther .port {
   display: none;
 }
 .is-far .node.is-more b {
@@ -1595,4 +1636,7 @@ body:not([data-map='people']) .map-tools #person-button + #legend-button {
 .source p {
   margin: 0 0 6px;
   overflow-wrap: anywhere;
+}
+.path-graph {
+  margin-top: 26px;
 }

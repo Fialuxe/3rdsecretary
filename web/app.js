@@ -37,6 +37,7 @@ import {
   toSpotId,
 } from './people.js';
 import {readLine} from './quick.js';
+import {renderPorts, startWires} from './wire.js';
 import {connectServer} from './remote.js';
 import {createWelcome} from './welcome.js';
 /**
@@ -390,6 +391,46 @@ function describeStop(stop) {
   };
 }
 /**
+ * その札に線で来ている、画面に見えている元。2つ以上ある時は、最後につないだもの。
+ * @param {string} id
+ * @param {function(string): boolean} isShown
+ * @return {string} なければ空。
+ */
+const findSource = (id, isShown) =>
+  state.links.findLast((link) => link.to === id && isShown(link.from))?.from ??
+  '';
+/**
+ * まだどこにもつながっていない札。ここからも線を引ける。
+ * @param {!Array<!core.Node>} nodes
+ * @return {string}
+ */
+function renderLoose(nodes) {
+  if (!nodes.length) {
+    return '';
+  }
+  const width = (Math.min(getElement('path').clientWidth - 32, 1040) - 14) / 2;
+  const height = 72;
+  const pitch = height + 46;
+  const cards = nodes
+    .map((node, index) => {
+      const box = {
+        x: (index % 2) * (width + 14),
+        y: Math.floor(index / 2) * pitch + 20,
+        w: width,
+        h: height,
+      };
+      const {title, sub} = describeStop({
+        id: node.id,
+        node,
+        status: view.statuses.get(node.id),
+        more: [],
+      });
+      return `<button class="stop is-loose ${selectedId && selectedId !== node.id ? 'is-dim' : ''} ${view.statuses.get(node.id)}" data-wire-card="${escapeHtml(node.id)}" data-item="${escapeHtml(node.id)}" style="left:${box.x}px;top:${box.y}px;width:${box.w}px;height:${box.h}px"><b>${escapeHtml(title)}</b>${sub ? `<small>${escapeHtml(sub)}</small>` : ''}</button>${renderPorts(escapeHtml(node.id), box)}`;
+    })
+    .join('');
+  return `<h3>つながりのないもの ${nodes.length}件</h3><div class="path-graph" style="height:${Math.ceil(nodes.length / 2) * pitch}px">${cards}</div>`;
+}
+/**
  * 道すじを描く。上が今、下が行き先。横幅に収め、縦にだけ送る。
  */
 function drawPath() {
@@ -397,7 +438,7 @@ function drawPath() {
   const goal = goals.find((g) => g.id === goalId) ?? goals[0];
   const page = getElement('path');
   if (!goal) {
-    page.innerHTML = `<h2>順番</h2><p>つながっている項目が、まだありません。</p><p class="muted">項目を開いて「中に足す」か、次にやることを選ぶと、ここに道ができます。</p>`;
+    page.innerHTML = `<h2>順番</h2><p>${alone.length ? '下の丸から、次の札まで線を引きます。' : 'まだ何もありません。'}</p>${renderLoose(alone)}`;
     return;
   }
   const path = buildPath(state, view, goal.roots, openedStops);
@@ -455,8 +496,18 @@ function drawPath() {
       ]
         .filter(Boolean)
         .join(' ');
-      return `<button class="${css}" ${stop.more.length ? `data-open-stop="${escapeHtml(stop.id)}"` : `data-item="${escapeHtml(stop.id)}"`} aria-label="${escapeHtml([over, title, sub, before && `前: ${before}`, after && `次: ${after}`].filter(Boolean).join('。'))}" style="left:${spot.x}px;top:${spot.y}px;width:${spot.w}px;height:${spot.h}px">${over ? `<em>${over}</em>` : ''}<b>${escapeHtml(title)}</b>${sub ? `<small>${escapeHtml(sub)}</small>` : ''}</button>`;
+      return `<button class="${css}" ${stop.more.length ? '' : `data-wire-card="${escapeHtml(stop.id)}"`} ${stop.more.length ? `data-open-stop="${escapeHtml(stop.id)}"` : `data-item="${escapeHtml(stop.id)}"`} aria-label="${escapeHtml([over, title, sub, before && `前: ${before}`, after && `次: ${after}`].filter(Boolean).join('。'))}" style="left:${spot.x}px;top:${spot.y}px;width:${spot.w}px;height:${spot.h}px">${over ? `<em>${over}</em>` : ''}<b>${escapeHtml(title)}</b>${sub ? `<small>${escapeHtml(sub)}</small>` : ''}</button>`;
     })
+    .join('');
+  const ports = [...path.stops.values()]
+    .filter((stop) => !stop.more.length)
+    .map((stop) =>
+      renderPorts(
+        escapeHtml(stop.id),
+        shape.spots.get(stop.id),
+        escapeHtml(findSource(stop.id, (from) => path.stops.has(from))),
+      ),
+    )
     .join('');
   const labels = shape.lines
     .filter((line) => line.isEnd && line.step.when)
@@ -470,15 +521,7 @@ function drawPath() {
     goals.length > 1
       ? `<div class="goal-list" role="group" aria-label="行き先">${goals.map((g) => `<button data-goal="${escapeHtml(g.id)}" aria-pressed="${g === goal}" class="${g === goal ? 'primary' : ''}">${escapeHtml(g.title)}</button>`).join('')}</div>`
       : ''
-  }<h2>今</h2><p class="muted">${path.done ? `ここまでに${path.done}件終わった。` : ''}${hasMain ? '濃い線は、残りの段がいちばん多い道。' : '上から下へ進みます。'}</p><div class="path-graph" data-crossings="${shape.crossings}" style="width:${width}px;height:${shape.height}px"><svg width="${width}" height="${shape.height}" aria-hidden="true">${lines}</svg>${cards}${labels}</div>${
-    alone.length
-      ? renderFold(
-          'alone',
-          `つながりのないもの ${alone.length}件`,
-          alone.map((n) => renderItemRow(n, describeItem(n))).join(''),
-        )
-      : ''
-  }`;
+  }<h2>今</h2><p class="muted">${path.done ? `ここまでに${path.done}件終わった。` : ''}${hasMain ? '濃い線は、残りの段がいちばん多い道。' : '上から下へ進みます。'}</p><div class="path-graph" data-crossings="${shape.crossings}" style="width:${width}px;height:${shape.height}px"><svg width="${width}" height="${shape.height}" aria-hidden="true">${lines}</svg>${cards}${ports}${labels}</div>${renderLoose(alone)}`;
   rememberFolds(page);
   // 選んだ行き先の名前が、横に隠れないようにする
   const chosen = page.querySelector('[data-goal].primary');
@@ -598,8 +641,12 @@ function drawMapMode() {
       .getChildren(state, id)
       .filter((n) => !core.isClosed(state, n)).length;
     const css = `left:${box.x}px;top:${box.y}px`;
-    cardsHtml += `<div class="node ${status} ${old ? 'is-stale' : ''} ${node.top ? 'is-top' : ''} ${count ? 'is-box' : ''} ${selectedId === id ? 'is-selected' : ''}" data-node-id="${escapeHtml(id)}" tabindex="0" role="button" style="${css}"><b>${escapeHtml(node.title)}</b><small>${escapeHtml(count ? '' : describeItem(node).replace(/^今できる・?/, ''))}</small>${count ? `<button class="enter" data-go="near|${escapeHtml(id)}|">中へ<br>${count}件</button>` : ''}</div>`;
-    dots += `<div class="link-handle" data-link-from="${escapeHtml(id)}" style="left:${box.x + CARD_WIDTH / 2 - 22}px;top:${box.y + CARD_HEIGHT - 16}px"></div>`;
+    cardsHtml += `<div class="node ${status} ${old ? 'is-stale' : ''} ${node.top ? 'is-top' : ''} ${count ? 'is-box' : ''} ${selectedId === id ? 'is-selected' : ''}" data-node-id="${escapeHtml(id)}" data-wire-card="${escapeHtml(id)}" tabindex="0" role="button" style="${css}"><b>${escapeHtml(node.title)}</b><small>${escapeHtml(count ? '' : describeItem(node).replace(/^今できる・?/, ''))}</small>${count ? `<button class="enter" data-go="near|${escapeHtml(id)}|">中へ<br>${count}件</button>` : ''}</div>`;
+    dots += renderPorts(
+      escapeHtml(id),
+      {...box, w: CARD_WIDTH, h: CARD_HEIGHT},
+      escapeHtml(findSource(id, (from) => positions.has(from))),
+    );
   }
   const done = new Set();
   for (const link of state.links) {
@@ -629,7 +676,7 @@ function drawMapMode() {
     }
   }
   getElement('world').innerHTML =
-    `<svg width="1" height="1"><defs><marker id="arrowhead" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L8 4L0 8Z" fill="var(--line)"/></marker></defs>${pathsHtml}<path id="pull" class="link-line"/></svg>${cardsHtml}${dots}${tags}`;
+    `<svg width="1" height="1"><defs><marker id="arrowhead" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L8 4L0 8Z" fill="var(--line)"/></marker></defs>${pathsHtml}</svg>${cardsHtml}${dots}${tags}`;
   applyCamera();
 }
 /* ---------- 全体の地図。引くと締切の山、寄ると次にやること、もっと寄ると項目 ---------- */
@@ -979,7 +1026,7 @@ function fitMap() {
   camera = {
     z: scale,
     x: Math.max(10, (board.clientWidth - width * scale) / 2) - left * scale,
-    y: (isPeople ? space / 2 : 12) - top * scale,
+    y: (isPeople ? space / 2 : 28) - top * scale,
   };
   applyCamera();
 }
@@ -1153,12 +1200,11 @@ getElement('board').addEventListener('pointerdown', (event) => {
   if (pointers.size > 2) {
     return;
   }
-  const dot = event.target.closest('[data-link-from]')?.dataset.linkFrom;
   const id = event.target.closest('[data-node-id]')?.dataset.nodeId;
   const link = event.target.closest('[data-link]')?.dataset.link;
   gesture = {
-    type: dot ? 'link' : 'press',
-    id: dot ?? id,
+    type: 'press',
+    id,
     link,
     go: event.target.closest('[data-go]')?.dataset.go,
     open: event.target.closest('[data-open]')?.dataset.open,
@@ -1169,7 +1215,7 @@ getElement('board').addEventListener('pointerdown', (event) => {
     moved: false,
   };
   // 指では、長押しで持ち上げる。すぐ動かした時は地図を動かす
-  if (!dot && id) {
+  if (id) {
     if (event.pointerType === 'mouse') {
       gesture.grab = true;
     } else {
@@ -1272,16 +1318,6 @@ getElement('board').addEventListener('pointermove', (event) => {
     highlightTarget(gesture.over);
     outer?.classList.add('is-drop-target');
   }
-  if (gesture.type === 'link') {
-    const p = positions.get(gesture.id);
-    const w = toMapPoint(event.clientX, event.clientY);
-    getElement('pull').setAttribute(
-      'd',
-      `M${p.x + p.w / 2} ${p.y + p.h}L${w.x} ${w.y}`,
-    );
-    gesture.over = findItemAt(event.clientX, event.clientY, gesture.id);
-    highlightTarget(gesture.over);
-  }
 });
 /**
  * 指を離した時に、移す、つなぐ、開く、追加のどれかを決める。
@@ -1335,20 +1371,6 @@ function handlePointerUp(event) {
     );
     place(node.id, moved.x + shift.x, moved.y + shift.y);
     noteMove(`「${node.title}」 動かした`, () => place(node.id, box.x, box.y));
-    return drawMap();
-  }
-  if (ended.type === 'link') {
-    if (ended.moved && ended.over) {
-      const key = `${ended.id}|${ended.over}`;
-      if (record([{kind: 'link', item: ended.id, data: {to: ended.over}}])) {
-        showToast(
-          `「${core.findItem(state, ended.id).title}」の次に「${core.findItem(state, ended.over).title}」`,
-          ['条件を書く', () => openPanel('link', key)],
-        );
-      }
-    } else if (!ended.moved) {
-      showToast('この丸から次の項目まで線を引くと、順番になります。');
-    }
     return drawMap();
   }
   if (needsRedraw) {
@@ -2061,6 +2083,178 @@ showMapMode();
 getElement('legend-button').onclick = () => openPanel('help');
 
 let naming = null;
+/** 線を何もない所で離した時に作る、つながった札。 */
+let sprout = null;
+const wires = startWires(
+  getElement('board').parentElement,
+  document.querySelector('#wire path'),
+  {
+    canLink: (from, to) =>
+      !state.links.some((link) => link.from === from && link.to === to) &&
+      !core.findCycle(state, {kind: 'link', item: from, data: {to}}),
+    connect: ({from, to}, cut) => {
+      const isDone = record([
+        ...(cut ? [{kind: 'unlink', item: cut.from, data: {to: cut.to}}] : []),
+        {kind: 'link', item: from, data: {to}},
+      ]);
+      if (isDone) {
+        revealOnPath(from);
+        settleBelow(from);
+        drawMap();
+        const names = [from, to].map((id) => core.findItem(state, id).title);
+        showToast(`「${names[0]}」の次に「${names[1]}」`, [
+          '条件を書く',
+          () => openPanel('link', `${from}|${to}`),
+        ]);
+      }
+    },
+    cut: ({from, to}) => record([{kind: 'unlink', item: from, data: {to}}]),
+    create: (id, isAfter, x, y) => {
+      sprout = {id, isAfter, x, y};
+      isNaming = true;
+      const form = getElement('sprout');
+      form.hidden = false;
+      form.style.left = `${Math.max(8, Math.min(innerWidth - 248, x - 120))}px`;
+      // スマホのキーボードに隠れない高さに出す
+      form.style.top = `${Math.min(y - 24, innerHeight * 0.4)}px`;
+      getElement('sprout-name').value = '';
+      getElement('sprout-name').focus({preventScroll: true});
+    },
+    pan: (x, y) => {
+      if (mapMode === 'path') {
+        getElement('path').scrollTop -= y;
+        return;
+      }
+      camera.x += x;
+      camera.y += y;
+      applyCamera();
+    },
+    setBusy: (isBusy) => {
+      gesture = isBusy ? {type: 'wire'} : null;
+      if (!isBusy && needsRedraw) {
+        needsRedraw = false;
+        drawMap();
+      }
+    },
+    say: showToast,
+  },
+);
+/**
+ * つないだ先が横か上にあると、線が札の裏に隠れる。本人が置いた札でなければ、元の下へ移す。
+ * @param {string} id 元の札。
+ * @param {!Set<string>=} seen
+ */
+function settleBelow(id, seen = new Set()) {
+  const box = positions.get(id);
+  if (mapMode !== 'free' || !box || seen.has(id)) {
+    return;
+  }
+  seen.add(id);
+  for (const {to} of state.links.filter((link) => link.from === id)) {
+    const next = positions.get(to);
+    if (!next || store.places[to] || next.y >= box.y + CARD_HEIGHT + 20) {
+      continue;
+    }
+    const findTaken = (y) =>
+      [...positions].find(
+        ([other, b]) =>
+          other !== to &&
+          Math.abs(b.x - box.x) < CARD_WIDTH &&
+          Math.abs(b.y - y) < CARD_HEIGHT + GAP / 2,
+      )?.[0];
+    const move = (other, x, y) => {
+      store.auto[other] = {in: spot.scope, x, y};
+      positions.set(other, {...positions.get(other), x, y});
+    };
+    let y = box.y + CARD_HEIGHT + GAP;
+    const below = findTaken(y);
+    const isLoose = (other) =>
+      !store.places[other] &&
+      !state.links.some((link) => link.from === other || link.to === other);
+    if (below && isLoose(below)) {
+      // すぐ下がどこにもつながっていない札なら、場所を入れ替える
+      ({y} = positions.get(below));
+      move(below, next.x, next.y);
+    } else {
+      while (findTaken(y)) {
+        y += CARD_HEIGHT + GAP;
+      }
+    }
+    move(to, box.x, y);
+    settleBelow(to, seen);
+  }
+}
+/**
+ * 線の先に作る札の、名前の欄を閉じる。
+ * @param {boolean} isAccepted
+ */
+function finishSprout(isAccepted) {
+  if (!sprout) {
+    return;
+  }
+  const {id: near, isAfter, x, y} = sprout;
+  const title = getElement('sprout-name').value.replace(/\s+/g, ' ').trim();
+  sprout = null;
+  isNaming = false;
+  getElement('sprout').hidden = true;
+  const partner = core.findItem(state, near);
+  let made = '';
+  if (isAccepted && title && partner) {
+    const id = core.createId('k');
+    if (mapMode === 'free') {
+      // 端で離しても、札が画面の外にはみ出さない
+      const rect = getElement('board').getBoundingClientRect();
+      const half = (CARD_WIDTH / 2) * camera.z + 8;
+      const point = toMapPoint(
+        Math.max(rect.left + half, Math.min(rect.right - half, x)),
+        y,
+      );
+      const box = {
+        x: point.x - CARD_WIDTH / 2,
+        y: isAfter ? point.y : point.y - CARD_HEIGHT,
+        w: CARD_WIDTH,
+        h: CARD_HEIGHT,
+      };
+      const shift = findFreeShift([box], [...positions.values()]);
+      store.places[id] = {
+        x: Math.round(box.x + shift.x),
+        y: Math.round(box.y + shift.y),
+      };
+    }
+    const isMade = record([
+      {kind: 'make', item: id, data: {title, in: partner.in, kind: 'task'}},
+      isAfter
+        ? {kind: 'link', item: near, data: {to: id}}
+        : {kind: 'link', item: id, data: {to: near}},
+    ]);
+    if (isMade && mapMode === 'free') {
+      server.place(id, store.places[id]);
+    }
+    if (isMade) {
+      revealOnPath(id);
+      made = id;
+    }
+  }
+  needsRedraw = false;
+  drawMap();
+  if (made && mapMode === 'path') {
+    getElement('path')
+      .querySelector(`[data-wire-card="${CSS.escape(made)}"]`)
+      ?.scrollIntoView({block: 'center'});
+  } else if (made) {
+    centerOn(made);
+  }
+}
+getElement('sprout').onsubmit = (event) => {
+  event.preventDefault();
+  finishSprout(true);
+};
+getElement('sprout-name').onblur = () => finishSprout(true);
+getElement('sprout-name').onkeydown = (event) => {
+  if (event.key === 'Escape') {
+    finishSprout(false);
+  }
+};
 /**
  * 押した場所に、新しい項目の名前の欄を出す。
  * @param {number} clientX
@@ -2203,6 +2397,7 @@ function openPanel(name, id) {
  * 横の紙を閉じる。
  */
 function closePanel() {
+  wires.cancel();
   const wasAdding = panel === 'add';
   panel = null;
   insideId = null;
@@ -3355,7 +3550,7 @@ function renderHelp() {
     `<div class="legend-row"><span class="node ${c}"></span><p>${t}</p></div>`;
   return [
     '使い方',
-    `${mapMode === 'people' ? '<p>真ん中が自分。待っているタスクは相手の近く、自分の番のタスクは自分の近くにあります。人を押すと、その人のタスクが出ます。</p><p>長く押すと動かせます。別の人の近くに置くと、その人とのタスクになります。</p>' : ''}${mapMode === 'free' ? '<p>つまむと、締切、次にやること、項目の順に近づきます。山は締切で、高い所ほど同じ日に重なっています。</p><p>長く押すと動かせます。別の項目に重ねるとその中に入り、上に出ている名前に重ねるとそこへ出ます。下の丸から線を引くと、順番になります。</p>' : ''}${mapMode === 'path' ? '<p>上が今、下が行き先。矢印の元が終わると、先へ進めます。項目を押すと、その前と先だけが残ります。金色の帯は、決める所。矢印の上の言葉は、その道に進む条件です。</p>' : '<p>2本の指で移動、つまんで拡大。空いている所を2回続けて押すと、そこに作れます。</p>'}<h3>札の色</h3>${renderLegendRow('ready', '塗りつぶし: 今できる')}${renderLegendRow('wait', '太い枠: 返事を待っている')}${renderLegendRow('theirs', '点線: ほかの人の番か、担当が決まっていない')}${renderLegendRow('rest', '細い枠: まだ先。前のものが終わると始められる')}${renderLegendRow('block', '破線: 使えない時間')}${renderLegendRow('is-stale ready', `灰色: ${core.LIMIT_DAYS.stale}日以上、動きがない`)}${renderLegendRow('rest is-top', '黄色い印: 最優先')}`,
+    `${mapMode === 'people' ? '<p>真ん中が自分。待っているタスクは相手の近く、自分の番のタスクは自分の近くにあります。人を押すと、その人のタスクが出ます。</p><p>長く押すと動かせます。別の人の近くに置くと、その人とのタスクになります。</p>' : ''}${mapMode === 'free' ? '<p>つまむと、締切、次にやること、項目の順に近づきます。山は締切で、高い所ほど同じ日に重なっています。</p><p>長く押すと動かせます。別の項目に重ねるとその中に入り、上に出ている名前に重ねるとそこへ出ます。</p><p>札の下の丸から線を引いて、次の札につなぎます。何もない所で離すと、次の札ができます。線の先をつかんで捨てると、外れます。</p>' : ''}${mapMode === 'path' ? '<p>上が今、下が行き先。矢印の元が終わると、先へ進めます。項目を押すと、その前と先だけが残ります。金色の帯は、決める所。矢印の上の言葉は、その道に進む条件です。</p><p>札の下の丸から線を引いて、次の札につなぎます。何もない所で離すと、次の札ができます。線の先をつかんで捨てると、外れます。</p>' : '<p>2本の指で移動、つまんで拡大。空いている所を2回続けて押すと、そこに作れます。</p>'}<h3>札の色</h3>${renderLegendRow('ready', '塗りつぶし: 今できる')}${renderLegendRow('wait', '太い枠: 返事を待っている')}${renderLegendRow('theirs', '点線: ほかの人の番か、担当が決まっていない')}${renderLegendRow('rest', '細い枠: まだ先。前のものが終わると始められる')}${renderLegendRow('block', '破線: 使えない時間')}${renderLegendRow('is-stale ready', `灰色: ${core.LIMIT_DAYS.stale}日以上、動きがない`)}${renderLegendRow('rest is-top', '黄色い印: 最優先')}`,
   ];
 }
 /**

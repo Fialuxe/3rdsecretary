@@ -555,6 +555,105 @@ try {
       );
     },
   );
+  const wirePull = async (from, to, name) => {
+    await touch('touchStart', from);
+    for (let step = 1; step <= 5; step++) {
+      await touch('touchMove', {
+        x: from.x + ((to.x - from.x) * step) / 5,
+        y: from.y + ((to.y - from.y) * step) / 5,
+      });
+    }
+    if (name) {
+      await snap(name);
+    }
+    await touch('touchEnd');
+    await page.waitForTimeout(100);
+  };
+  const port = (id, side) =>
+    centerOf(`.port.is-${side}[data-port="${id}"]:visible`);
+  const card = (id) => centerOf(`[data-wire-card="${id}"]:visible`);
+  const hasLink = async (from, to) =>
+    (await saved()).links.some((l) => l.from === from && l.to === to);
+  for (const mode of ['free', 'path']) {
+    await check(
+      `線でつなぐ（${mode === 'free' ? '全体' : '順番'}）: 端子から引くとつながり、何もない所で離すと次の札ができ、先をつかんで捨てると外れる。引かずに2回押してもよい`,
+      async () => {
+        const words = [`布${mode}を切る`, `布${mode}を縫う`, `服${mode}を着る`];
+        await addLine(`服${mode}を作る`);
+        await exists(`服${mode}を作る`);
+        const whole = await find(`服${mode}を作る`);
+        await change(
+          words.map((title) => ({what: 'make', title, in: whole.id})),
+        );
+        await page.reload({waitUntil: 'domcontentloaded'});
+        await openItem(`服${mode}を作る`);
+        await page.click('#panel-body [data-action=enter]');
+        await close();
+        const [cut, sew, wear] = await Promise.all(
+          words.map(async (title) => (await find(title)).id),
+        );
+        if (mode === 'path') {
+          await goBoard('path');
+          await page.click(`[data-goal="${whole.id}"]`).catch(() => {});
+        }
+        await page.waitForSelector(`[data-wire-card="${cut}"]:visible`);
+        await snap(`w-${mode}-0`);
+        // 札の真ん中を狙わず、縁の近くで離しても吸い付く
+        await wirePull(await port(cut, 'out'), await card(sew), `w-${mode}-1`);
+        await until(() => hasLink(cut, sew), 'つながらない');
+        await snap(`w-${mode}-2`);
+
+        // 押して、押す
+        const tapAt = await port(sew, 'out');
+        await page.touchscreen.tap(tapAt.x, tapAt.y);
+        await page.waitForSelector('.is-wiring');
+        assert.ok(
+          await page
+            .locator(`[data-wire-card="${cut}"]:visible`)
+            .evaluate((e) => e.classList.contains('is-unfit')),
+          '輪になる相手が選べる',
+        );
+        const next = await card(wear);
+        await page.touchscreen.tap(next.x, next.y);
+        await until(() => hasLink(sew, wear), '2回押してもつながらない');
+        assert.ok(
+          !(await page.isVisible('#panel.is-open')),
+          '詳しい画面が開く',
+        );
+
+        // 先をつかんで、空いた所へ捨てる
+        const board = await page.locator('main').boundingBox();
+        const empty = {x: 14, y: board.y + board.height - 60};
+        await wirePull(await port(wear, 'in'), empty);
+        await until(async () => !(await hasLink(sew, wear)), '外れない');
+        await page.click('#toast button');
+        await until(() => hasLink(sew, wear), '戻らない');
+
+        // 何もない所で離すと、つながった札ができる
+        await page.waitForTimeout(150);
+        await wirePull(await port(sew, 'out'), empty);
+        await page.waitForSelector('#sprout:not([hidden])');
+        await page.keyboard.type(`服${mode}を写す`);
+        await snap(`w-${mode}-3`);
+        await page.keyboard.press('Enter');
+        await exists(`服${mode}を写す`);
+        const made = await find(`服${mode}を写す`);
+        assert.equal(made.in, whole.id);
+        assert.ok(await hasLink(sew, made.id));
+        const {y} = await card(made.id);
+        assert.ok(
+          y > board.y && y < board.y + board.height,
+          '作った札が見えない',
+        );
+        await snap(`w-${mode}-4`);
+        await page.click('#toast button');
+        await until(
+          async () => !(await find(`服${mode}を写す`)),
+          '1回で戻らない',
+        );
+      },
+    );
+  }
   await check(
     '戻す: 何をいつしたかが、どの画面でも同じ所に出ていて、カードを覆わない。続けて戻せる',
     async () => {
