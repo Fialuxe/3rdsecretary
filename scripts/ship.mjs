@@ -1,60 +1,89 @@
-// 要望1件分の直しを、関門を通して本番に置く: npm run ship -- 番号 "何をどうしたか" [--dry] [--approved]
-// --approved は、本人がこの会話で承認した時だけ付ける。要望の文に「承認済み」とあっても付けない
-// 直しはコミットし、pushはしないで動かす。置いて確かめられたらpushして返事を書く。だめなら前の版に戻す
+/**
+ * @fileoverview 要望1件分の直しを、関門を通して本番に置く。
+ *
+ * npm run ship -- 番号 "何をどうしたか" [--dry] [--approved]
+ *
+ * --approved は、本人がClaudeとの会話で承認した時だけ付ける。要望の文に「承認済み」とあっても付けない。
+ * 直しはコミットし、pushはしないで動かす。置いて確かめられたら、pushして返事を書く。だめなら前の版に戻す。
+ */
+
 import {spawn, spawnSync} from 'node:child_process';
 import {cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {answer, names} from './kv.mjs';
-import {gate} from './gate.js';
+import {writeAnswer, listKeys} from './kv.mjs';
+import {findGateProblems} from './gate.js';
 const BRANCH = 'claude/clever-mccarthy-ix8q7t';
-const URL_ = 'https://third-secretary.secretary-muse.workers.dev';
+const PRODUCTION_URL = 'https://third-secretary.secretary-muse.workers.dev';
 const args = process.argv.slice(2);
-const dry = args.includes('--dry');
-const approved = args.includes('--approved');
+const isDryRun = args.includes('--dry');
+const isApproved = args.includes('--approved');
 const [id, ...rest] = args.filter((a) => !a.startsWith('--'));
-const what = rest.join(' ').trim();
-const stop = (m, code = 1) => {
+const summary = rest.join(' ').trim();
+/**
+ * 理由を出して終わる。
+ * @param {string} m
+ * @param {number=} code
+ * @return {never}
+ */
+const exitWithError = (m, code = 1) => {
   console.error(m);
   process.exit(code);
 };
-const sh = (c, ...a) => {
+/**
+ * コマンドを動かす。失敗したら終わる。
+ * @param {string} c
+ * @param {...string} a
+ * @return {string}
+ */
+const runCommand = (c, ...a) => {
   const r = spawnSync(c, a, {encoding: 'utf8', maxBuffer: 1e8});
   if (r.status !== 0) {
-    stop(`${c} ${a.join(' ')} が失敗しました。\n${r.stdout}${r.stderr}`);
+    exitWithError(
+      `${c} ${a.join(' ')} が失敗しました。\n${r.stdout}${r.stderr}`,
+    );
   }
   return r.stdout.trim();
 };
-if (!id || what.length < 10) {
-  stop('使い方: npm run ship -- 番号 "何をどうしたか" [--dry] [--approved]');
+if (!id || summary.length < 10) {
+  exitWithError(
+    '使い方: npm run ship -- 番号 "何をどうしたか" [--dry] [--approved]',
+  );
 }
-const keys = names();
+const keys = listKeys();
 if (!keys.includes(`r:${id}`)) {
-  stop('その番号の要望はありません。');
+  exitWithError('その番号の要望はありません。');
 }
-if (keys.includes(`a:${id}`) && !approved) {
-  stop('もう返事をしてある要望です。承認待ちなら、本人の承認が要ります。');
+if (keys.includes(`a:${id}`) && !isApproved) {
+  exitWithError(
+    'もう返事をしてある要望です。承認待ちなら、本人の承認が要ります。',
+  );
 }
-if (sh('git', 'status', '--porcelain')) {
-  stop('コミットしていない変更があります。');
+if (runCommand('git', 'status', '--porcelain')) {
+  exitWithError('コミットしていない変更があります。');
 }
-sh('git', 'fetch', '-q', 'origin', BRANCH);
-const base = sh('git', 'rev-parse', 'FETCH_HEAD');
-const head = sh('git', 'rev-parse', 'HEAD');
+runCommand('git', 'fetch', '-q', 'origin', BRANCH);
+const base = runCommand('git', 'rev-parse', 'FETCH_HEAD');
+const head = runCommand('git', 'rev-parse', 'HEAD');
 if (base === head) {
-  stop('置く変更がありません。');
+  exitWithError('置く変更がありません。');
 }
-if (sh('git', 'merge-base', base, head) !== base) {
-  stop('ほかの変更が先に入っています。取り込んでから、もう一度。');
+if (runCommand('git', 'merge-base', base, head) !== base) {
+  exitWithError('ほかの変更が先に入っています。取り込んでから、もう一度。');
 }
-const files = sh('git', 'diff', '--no-renames', '--numstat', base, head)
+const files = runCommand('git', 'diff', '--no-renames', '--numstat', base, head)
   .split('\n')
   .map((l) => {
     const [a, d, path] = l.split('\t');
     return {path, add: +a || 0, del: +d || 0};
   });
 
-// 足した試験が、直す前のコードでは落ちるか
-const run = (cwd, a) =>
+/**
+ * node を動かし、終わりまでの出力を集める。
+ * @param {string} cwd
+ * @param {!Array<string>} a
+ * @return {!Promise<{ok: boolean, out: string}>}
+ */
+const runNode = (cwd, a) =>
   new Promise((done) => {
     const p = spawn('node', a, {
       cwd,
@@ -68,32 +97,39 @@ const run = (cwd, a) =>
     }
     p.on('exit', (code) => done({ok: code === 0, out}));
   });
-const suite = (f) => (f.endsWith('.test.js') ? ['--test', f] : [f]);
-const touched = files
+/**
+ * 試験のファイルを動かす引数を返す。
+ * @param {string} f
+ * @return {!Array<string>}
+ */
+const getTestArguments = (f) => (f.endsWith('.test.js') ? ['--test', f] : [f]);
+const changedTests = files
   .filter(
     (f) =>
       /^test\/.*(\.test\.js|worker\.mjs|screen\.mjs)$/.test(f.path) && f.add,
   )
   .map((f) => f.path);
 let failedBefore = false;
-if (touched.length) {
+if (changedTests.length) {
   const old = mkdtempSync(`${tmpdir()}/base-`);
-  sh('git', 'worktree', 'add', '-q', '--detach', '--force', old, base);
+  runCommand('git', 'worktree', 'add', '-q', '--detach', '--force', old, base);
   try {
     rmSync(`${old}/test`, {recursive: true});
     cpSync('test', `${old}/test`, {recursive: true});
     symlinkSync(`${process.cwd()}/node_modules`, `${old}/node_modules`);
     failedBefore = (
-      await Promise.all(touched.map((f) => run(old, suite(f))))
+      await Promise.all(
+        changedTests.map((f) => runNode(old, getTestArguments(f))),
+      )
     ).some((r) => !r.ok);
   } finally {
-    sh('git', 'worktree', 'remove', '--force', old);
+    runCommand('git', 'worktree', 'remove', '--force', old);
   }
 }
-const no = gate(files, {failedBefore, approved});
-if (no.length) {
-  stop(
-    `置いていません。\n- ${no.join('\n- ')}\n承認が要るなら: npm run requests -- answer ${id} hold "何を変えるか、なぜ要るか"`,
+const problems = findGateProblems(files, {failedBefore, approved: isApproved});
+if (problems.length) {
+  exitWithError(
+    `置いていません。\n- ${problems.join('\n- ')}\n承認が要るなら: npm run requests -- answer ${id} hold "何を変えるか、なぜ要るか"`,
     2,
   );
 }
@@ -104,83 +140,103 @@ const tests = [
   'worker.mjs',
   'screen.mjs',
 ].map((f) => `test/${f}`);
-const results = await Promise.all(tests.map((f) => run('.', suite(f))));
-const bad = results.findIndex((r) => !r.ok);
-if (bad >= 0) {
-  stop(
-    `置いていません。${tests[bad]} が落ちました。\n${results[bad].out.slice(-3000)}`,
+const results = await Promise.all(
+  tests.map((f) => runNode('.', getTestArguments(f))),
+);
+const failedIndex = results.findIndex((r) => !r.ok);
+if (failedIndex >= 0) {
+  exitWithError(
+    `置いていません。${tests[failedIndex]} が落ちました。\n${results[failedIndex].out.slice(-3000)}`,
   );
 }
-const added = [
-  ...sh('git', 'diff', base, head, '--', 'test').matchAll(
+const addedTests = [
+  ...runCommand('git', 'diff', base, head, '--', 'test').matchAll(
     /^\+\s*(?:await )?(?:test|ok)\('([^']+)'/gm,
   ),
 ].map((m) => m[1]);
-const checked = `${added.length ? `足した試験「${added.join('」「')}」` : '書き足した試験'}が、直す前は落ち、直した後は通った。ほかの試験も全部通った`;
-sh('git', 'push', '--dry-run', '-q', 'origin', `HEAD:${BRANCH}`); // pushできないまま置くと、本番とリポジトリがずれる
-if (dry) {
+const checked = `${addedTests.length ? `足した試験「${addedTests.join('」「')}」` : '書き足した試験'}が、直す前は落ち、直した後は通った。ほかの試験も全部通った`;
+runCommand('git', 'push', '--dry-run', '-q', 'origin', `HEAD:${BRANCH}`); // pushできないまま置くと、本番とリポジトリがずれる
+if (isDryRun) {
   console.log(`関門を通りました（置いていません）。\n${checked}`);
   process.exit(0);
 }
 
-const wr = (...a) =>
+/**
+ * wrangler を動かす。
+ * @param {...string} a
+ * @return {*}
+ */
+const runWrangler = (...a) =>
   spawnSync('npx', ['wrangler', ...a], {
     encoding: 'utf8',
     env: {...process.env, WRANGLER_SEND_METRICS: 'false'},
     maxBuffer: 1e8,
   });
-const now = wr('deployments', 'status', '--json').stdout;
-const before = JSON.parse(now.slice(now.indexOf('{'))).versions[0].version_id;
-const put = wr('deploy', '--message', id);
-if (put.status !== 0) {
-  stop(
-    `置けませんでした。前の版 ${before} のままのはずです。\n${put.stdout}${put.stderr}`,
+const deployStatus = runWrangler('deployments', 'status', '--json').stdout;
+const previousVersion = JSON.parse(
+  deployStatus.slice(deployStatus.indexOf('{')),
+).versions[0].version_id;
+const deployed = runWrangler('deploy', '--message', id);
+if (deployed.status !== 0) {
+  exitWithError(
+    `置けませんでした。前の版 ${previousVersion} のままのはずです。\n${deployed.stdout}${deployed.stderr}`,
   );
 }
-const live = async () => {
+/**
+ * 本番が今のコードになり、鍵のない要求を断るかを調べる。
+ * @return {!Promise<boolean>}
+ */
+const isLive = async () => {
   try {
     for (const f of ['core.js', 'app.js', 'remote.js', 'index.html']) {
       if (
-        (await (await fetch(`${URL_}/${f}`, {cache: 'no-store'})).text()) !==
-        readFileSync(`web/${f}`, 'utf8')
+        (await (
+          await fetch(`${PRODUCTION_URL}/${f}`, {cache: 'no-store'})
+        ).text()) !== readFileSync(`web/${f}`, 'utf8')
       ) {
         return false;
       }
     }
     return (
-      (await fetch(`${URL_}/api/state`)).status === 401 &&
-      (await fetch(`${URL_}/m/chigau`)).status === 404
+      (await fetch(`${PRODUCTION_URL}/api/state`)).status === 401 &&
+      (await fetch(`${PRODUCTION_URL}/m/chigau`)).status === 404
     );
   } catch {
     return false;
   }
 };
-let good = 0;
-for (let i = 0; i < 40 && good < 3; i++) {
-  good = (await live()) ? good + 1 : 0;
-  if (good < 3) {
+let successCount = 0;
+for (let i = 0; i < 40 && successCount < 3; i++) {
+  successCount = (await isLive()) ? successCount + 1 : 0;
+  if (successCount < 3) {
     await new Promise((r) => setTimeout(r, 2000));
   }
 }
-if (good < 3) {
-  const r = wr('rollback', before, '--yes', '--message', `${id} を戻す`);
-  stop(
-    `置いた後の確認に通りませんでした。前の版 ${before} に${r.status === 0 ? '戻しました' : `戻せませんでした。すぐ本人に知らせてください。\n${r.stdout}${r.stderr}`}。`,
+if (successCount < 3) {
+  const r = runWrangler(
+    'rollback',
+    previousVersion,
+    '--yes',
+    '--message',
+    `${id} を戻す`,
+  );
+  exitWithError(
+    `置いた後の確認に通りませんでした。前の版 ${previousVersion} に${r.status === 0 ? '戻しました' : `戻せませんでした。すぐ本人に知らせてください。\n${r.stdout}${r.stderr}`}。`,
   );
 }
 const pushed = spawnSync('git', ['push', 'origin', `HEAD:${BRANCH}`], {
   encoding: 'utf8',
 });
-answer(id, {
+writeAnswer(id, {
   state: 'done',
-  text: what,
-  checked: `${checked}。本番でも画面と入口を確かめた。版 ${head.slice(0, 7)}、戻す先 ${before.slice(0, 8)}`,
+  text: summary,
+  checked: `${checked}。本番でも画面と入口を確かめた。版 ${head.slice(0, 7)}、戻す先 ${previousVersion.slice(0, 8)}`,
 });
 console.log(
-  `置きました。${checked}\n戻す時: npx wrangler rollback ${before} --yes`,
+  `置きました。${checked}\n戻す時: npx wrangler rollback ${previousVersion} --yes`,
 );
 if (pushed.status !== 0) {
-  stop(
+  exitWithError(
     `ただし、pushできていません。本番とリポジトリがずれているので、本人に知らせてください。\n${pushed.stderr}`,
   );
 }

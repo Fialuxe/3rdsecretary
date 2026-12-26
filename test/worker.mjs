@@ -3,16 +3,16 @@ import assert from 'node:assert/strict';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import {spawnSync} from 'node:child_process';
-import * as C from '../web/core.js';
-import {fromAiro, fromMap, toEvents} from '../scripts/convert.js';
-import {boot} from './boot.mjs';
-const {at, KEY, dir, stop, restart} = await boot(8787);
+import * as core from '../web/core.js';
+import {convertAiro, convertMap, toEvents} from '../scripts/convert.js';
+import {startServer} from './boot.mjs';
+const {at: baseUrl, KEY, dir, stop, restart} = await startServer(8787);
 const bearer = {
   authorization: `Bearer ${KEY}`,
   'content-type': 'application/json',
 };
-const T = C.today();
-const ok = async (name, fn) => {
+const TODAY = core.getToday();
+const check = async (name, fn) => {
   try {
     await fn();
     console.log('ok  ', name);
@@ -22,7 +22,7 @@ const ok = async (name, fn) => {
   }
 };
 const api = async (path, body, headers = bearer) => {
-  const r = await fetch(`${at}/api${path}`, {
+  const r = await fetch(`${baseUrl}/api${path}`, {
     method: body ? 'POST' : 'GET',
     headers,
     body: body && JSON.stringify(body),
@@ -31,7 +31,9 @@ const api = async (path, body, headers = bearer) => {
 };
 const connect = async (opt) => {
   const c = new Client({name: 'muse-test', version: '1'});
-  await c.connect(new StreamableHTTPClientTransport(new URL(`${at}/mcp`), opt));
+  await c.connect(
+    new StreamableHTTPClientTransport(new URL(`${baseUrl}/mcp`), opt),
+  );
   return c;
 };
 const call = async (c, name, args = {}) => {
@@ -45,30 +47,30 @@ const note = (c, events, o = {}) =>
       events,
       source: {type: 'mail', ref: '試験のメール'},
       certainty: 'record',
-      happened: T,
+      happened: TODAY,
       seen: seen(l.text),
       ...o,
     }),
   );
-let n = 0;
-const tap = (ops, batch = `test-${++n}`) =>
-  api('/add', {batch, ops, happened: C.stamp()});
+let batchCount = 0;
+const tap = (ops, batch = `test-${++batchCount}`) =>
+  api('/add', {batch, ops, happened: core.getTimestamp()});
 try {
   let c;
-  await ok('鍵が無い・違うと、読めも書けもしない', async () => {
+  await check('鍵が無い・違うと、読めも書けもしない', async () => {
     assert.equal((await api('/state', null, {})).status, 401);
     assert.equal(
       (await api('/add', {ops: []}, {authorization: 'Bearer x'})).status,
       401,
     );
     assert.equal(
-      (await fetch(`${at}/mcp`, {method: 'POST', body: '{}'})).status,
+      (await fetch(`${baseUrl}/mcp`, {method: 'POST', body: '{}'})).status,
       401,
     );
     await assert.rejects(
       connect({requestInit: {headers: {authorization: 'Bearer wrong'}}}),
     );
-    const r = await fetch(at);
+    const r = await fetch(baseUrl);
     assert.equal(r.status, 200);
     assert.ok(!(await r.text()).includes(KEY));
     assert.match(
@@ -76,8 +78,8 @@ try {
       /connect-src 'self'/,
     );
   });
-  await ok('移行: 1度だけ入り、返信済みは待ちに残らない', async () => {
-    const m = fromMap({
+  await check('移行: 1度だけ入り、返信済みは待ちに残らない', async () => {
+    const m = convertMap({
       nodes: [
         {
           id: 'w',
@@ -98,8 +100,8 @@ try {
       ],
       links: [],
     });
-    const r = toEvents(m, fromAiro(null), [], {
-      'g-w': {day: T, ref: 'Mainチャット'},
+    const r = toEvents(m, convertAiro(null), [], {
+      'g-w': {day: TODAY, ref: 'Mainチャット'},
     });
     const body = {events: r.events, layout: {'g-v': {x: 10, y: 20}}};
     assert.equal((await api('/import', {...body, dry: true})).ok, true);
@@ -110,7 +112,7 @@ try {
     assert.equal(s.events.length, r.events.length);
     assert.deepEqual(s.layout, [{item: 'g-v', x: 10, y: 20}]);
   });
-  await ok('鍵をそのまま使ってつながり、道具は4つ', async () => {
+  await check('鍵をそのまま使ってつながり、道具は4つ', async () => {
     c = await connect({
       requestInit: {headers: {authorization: `Bearer ${KEY}`}},
     });
@@ -122,14 +124,14 @@ try {
     const t = (await call(c, 'look')).text;
     assert.match(t, /乙さん 8日 待つもの/);
     assert.ok(!/甲さん \d+日 返事/.test(t));
-    const r = await fetch(`${at}/mcp`, {
+    const r = await fetch(`${baseUrl}/mcp`, {
       method: 'POST',
       headers: {...bearer, accept: 'application/json'},
       body: JSON.stringify({jsonrpc: '2.0', id: 1, method: 'tools/list'}),
     });
     assert.equal((await r.json()).result.tools.length, 4);
   });
-  await ok('Museが積み、試し、戻す', async () => {
+  await check('Museが積み、試し、戻す', async () => {
     const events = [
       {what: 'make', item: 'a', title: '決める'},
       {what: 'make', item: 'b', title: '行く'},
@@ -161,7 +163,7 @@ try {
       /終わった.*※打ち消した/,
     );
   });
-  await ok('本人とMuseが同時に積んでも、どちらも消えない', async () => {
+  await check('本人とMuseが同時に積んでも、どちらも消えない', async () => {
     await tap([
       {
         kind: 'make',
@@ -175,7 +177,7 @@ try {
         events,
         source: {type: 'chat', ref: 'x'},
         certainty: 'said',
-        happened: T,
+        happened: TODAY,
         seen: l,
         ...o,
       });
@@ -192,7 +194,7 @@ try {
       ]),
     );
     assert.ok(all.every((r) => r.ok || r.error === false));
-    const s = C.build((await api('/state')).events);
+    const s = core.buildState((await api('/state')).events);
     for (let i = 0; i < 10; i++) {
       for (const t of [`画面${i}`, `ミューズ${i}`]) {
         assert.ok(
@@ -212,7 +214,7 @@ try {
     await tap([{kind: 'top', item: 'k1', data: {yes: true}}]);
     assert.match((await call(c, 'undo')).text, /戻していません.*最優先/);
   });
-  await ok(
+  await check(
     '同じ変更が2度届いても1度だけ。画面はMuseや相手を名乗れない',
     async () => {
       const op = [
@@ -230,7 +232,7 @@ try {
       assert.equal((await api('/import', {})).ok, false);
     },
   );
-  await ok(
+  await check(
     '返事が切れたつもりで、同じ変更を同時に5回送っても1度だけ積む',
     async () => {
       const l = seen((await call(c, 'look')).text);
@@ -238,7 +240,7 @@ try {
         events: [{what: 'make', title: '送り直し'}],
         source: {type: 'chat', ref: 'x'},
         certainty: 'said',
-        happened: T,
+        happened: TODAY,
         seen: l,
       };
       const all = await Promise.all(
@@ -260,7 +262,7 @@ try {
       assert.match((await call(c, 'look', {part: 'week'})).text, /枠の外/);
     },
   );
-  await ok('続きだけを読める。配置は出来事にならない', async () => {
+  await check('続きだけを読める。配置は出来事にならない', async () => {
     const s = await api('/state');
     await api('/layout', {
       items: {k1: {x: 5, y: 6}, 'bad id': {x: 1, y: 1}, k2: {x: 'a', y: 1}},
@@ -271,7 +273,7 @@ try {
     await api('/recall', {id: 'recall-1', ms: 5});
     assert.equal((await api('/recall')).list.length, 1);
   });
-  await ok(
+  await check(
     'Museが要望を出すと、作る側が読め、返事がMuseに届く。同じ要望は増えず、項目にも入らない',
     async () => {
       const seq = (await api('/state')).seq;
@@ -308,13 +310,13 @@ try {
       assert.match(run(), /ありません/);
     },
   );
-  await ok(
+  await check(
     'Museはリンクだけでつながり、リンクを作り直すと前のは切れて、記録は残る',
     async () => {
       const via = async (key) => {
         const m = new Client({name: 'link', version: '1'});
         await m.connect(
-          new StreamableHTTPClientTransport(new URL(`${at}/m/${key}`)),
+          new StreamableHTTPClientTransport(new URL(`${baseUrl}/m/${key}`)),
         );
         return m;
       };
@@ -326,7 +328,7 @@ try {
         '/authorize',
         '/.well-known/oauth-protected-resource',
       ]) {
-        assert.equal((await fetch(at + p)).status, 404, p);
+        assert.equal((await fetch(baseUrl + p)).status, 404, p);
       }
       const before = (await api('/state')).seq;
       const next = await restart('another-key-for-local-only-9876543210');

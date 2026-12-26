@@ -1,11 +1,20 @@
+/**
+ * @fileoverview 改善の要望と返事を、wrangler で KV から読み書きする。
+ */
+
 import {spawnSync} from 'node:child_process';
-const where = process.env.REQUESTS_LOCAL
+const storageOptions = process.env.REQUESTS_LOCAL
   ? ['--local', '--persist-to', process.env.REQUESTS_LOCAL]
   : ['--remote'];
-const kv = (...a) => {
+/**
+ * wrangler の kv key を動かす。
+ * @param {...string} a
+ * @return {string}
+ */
+const runKv = (...a) => {
   const r = spawnSync(
     'npx',
-    ['wrangler', 'kv', 'key', ...a, '--binding', 'REQUESTS', ...where],
+    ['wrangler', 'kv', 'key', ...a, '--binding', 'REQUESTS', ...storageOptions],
     {
       encoding: 'utf8',
       env: {
@@ -22,7 +31,21 @@ const kv = (...a) => {
   }
   return r.stdout;
 };
-export const names = () => JSON.parse(kv('list')).map((k) => k.name);
-export const read = (k) => JSON.parse(kv('get', k, '--text'));
-export const answer = (id, a) =>
-  kv('put', `a:${id}`, JSON.stringify({...a, at: new Date().toISOString()}));
+/**
+ * 置いてあるものの番号を全部返す。
+ * @return {!Array<string>}
+ */
+export const listKeys = () => JSON.parse(runKv('list')).map((k) => k.name);
+/**
+ * 1件を読む。
+ * @param {string} k
+ * @return {*}
+ */
+export const readEntry = (k) => JSON.parse(runKv('get', k, '--text'));
+/**
+ * 要望に返事を書く。
+ * @param {string} id
+ * @param {*} a
+ */
+export const writeAnswer = (id, a) =>
+  runKv('put', `a:${id}`, JSON.stringify({...a, at: new Date().toISOString()}));

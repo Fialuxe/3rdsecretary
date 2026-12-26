@@ -1,14 +1,23 @@
+/**
+ * @fileoverview Cloudflare Workerの入口と、記録の保存。
+ * 画面、画面のAPI（/api）、MuseのMCP（/mcp と /m/鍵）を受け持つ。
+ */
+
 import {DurableObject} from 'cloudflare:workers';
 import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {WebStandardStreamableHTTPServerTransport} from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import {z} from 'zod';
-import * as C from '../web/core.js';
+import * as core from '../web/core.js';
 import {look, change, undo, PARTS} from './muse.js';
 import {ABOUT} from './about.js';
 import {ask} from './request.js';
 import page from './page.js';
 
 /* ---------- Acasic。1冊だけ。読み書きは1つずつ順番に行われる。出来事は足すだけで、書き換えも削除もしない ---------- */
+/**
+ * 記録の保管庫。1つだけあり、読み書きは1つずつ順番に行われる。
+ * 出来事は足すだけで、書き換えも削除もしない。
+ */
 export class Book extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -35,9 +44,14 @@ export class Book extends DurableObject {
         id: r.id,
         batch: r.batch,
       }));
-    this.state = C.build(this.events);
+    this.state = core.buildState(this.events);
     this.moved = this.sql.exec('SELECT MAX(n) AS n FROM layout').one().n ?? 0;
   }
+  /**
+   * 出来事を保存し、状態を導き直す。
+   * @param {!Array<!core.LedgerEvent>} list
+   * @param {function(): void=} extra 同じ取引の中で、一緒にすること。
+   */
   save(list, extra) {
     this.ctx.storage.transactionSync(() => {
       for (const {seq, id, batch, ...body} of list) {
@@ -52,11 +66,19 @@ export class Book extends DurableObject {
       extra?.();
     });
     this.events = [...this.events, ...list];
-    this.state = C.build(this.events);
+    this.state = core.buildState(this.events);
   }
+  /**
+   * Museに今の状態を返す。
+   * @param {*} a
+   */
   look(a) {
     return look(this.state, a);
   }
+  /**
+   * Museの変更を積む。
+   * @param {*} a
+   */
   change(a) {
     const {save, ...r} = change(this.events, this.state, a);
     if (save) {
@@ -64,6 +86,10 @@ export class Book extends DurableObject {
     }
     return r;
   }
+  /**
+   * Museの直前の変更を打ち消す。
+   * @param {*} a
+   */
   undo(a) {
     const {save, ...r} = undo(this.events, this.state, a);
     if (save) {
@@ -71,7 +97,11 @@ export class Book extends DurableObject {
     }
     return r;
   }
-  // 画面が、前に読んだ番号より後だけを受け取る
+  /**
+   * 画面が前に読んだ番号より後だけを返す。
+   * @param {number} after 前に読んだ出来事の番号。
+   * @param {number} moved 前に読んだ配置の番号。
+   */
   read(after, moved) {
     const reset = after > this.state.seq;
     return {
@@ -87,7 +117,10 @@ export class Book extends DurableObject {
         .toArray(),
     };
   }
-  // 画面からの変更。同じ batch が2度届いても、1度しか積まない
+  /**
+   * 画面からの変更を積む。同じ batch が2度届いても、1度しか積まない。
+   * @param {{batch: string, ops: !Array<*>, happened: string}} request
+   */
   add({batch, ops, happened}) {
     if (!/^[\w-]{6,40}$/.test(batch ?? '')) {
       return {ok: false, message: '積んでいません。番号が違います。'};
@@ -97,18 +130,18 @@ export class Book extends DurableObject {
       return {ok: true, events: old};
     }
     const now = Date.now();
-    const at = C.stamp(now);
+    const at = core.getTimestamp(now);
     const soon = (t) =>
       typeof t === 'string' &&
       t.length > 10 &&
       t > at &&
-      t <= C.stamp(now + 6e5)
+      t <= core.getTimestamp(now + 6e5)
         ? at
         : t; // 端末の時計の少しの進みは許す
     const mine = Array.isArray(ops)
       ? ops.map((o) => ({kind: o?.kind, item: o?.item, data: o?.data}))
       : [];
-    const r = C.add(
+    const r = core.addEvents(
       this.events,
       mine,
       {
@@ -124,6 +157,11 @@ export class Book extends DurableObject {
     }
     return {ok: r.ok, message: r.message, events: r.events};
   }
+  /**
+   * 地図の置き場所を保存する。
+   * @param {!Object<string, ?{x: number, y: number}>} items
+   * @return {{moved: number}}
+   */
   place(items) {
     const n = this.moved + 1;
     const all = Object.entries(items ?? {})
@@ -149,6 +187,10 @@ export class Book extends DurableObject {
     }
     return {moved: this.moved};
   }
+  /**
+   * 前の版の「思い出した記録」を読み書きする。今の画面は使わない。
+   * @param {*=} r
+   */
   recall(r) {
     if (r) {
       if (!/^[\w-]{6,40}$/.test(r.id ?? '')) {
@@ -168,7 +210,10 @@ export class Book extends DurableObject {
         .map((x) => JSON.parse(x.body)),
     };
   }
-  // 改善の要望。項目とは別の表
+  /**
+   * 改善の要望を保存する。項目とは別の表に入る。
+   * @param {*} r
+   */
   keep(r) {
     this.sql.exec(
       'INSERT INTO requests (id, body) VALUES (?, ?) ON CONFLICT (id) DO NOTHING',
@@ -176,19 +221,25 @@ export class Book extends DurableObject {
       JSON.stringify(r),
     );
   }
+  /**
+   * 改善の要望を全部返す。
+   */
   wanted() {
     return this.sql
       .exec('SELECT body FROM requests')
       .toArray()
       .map((x) => JSON.parse(x.body));
   }
-  // 移行。1度だけ
+  /**
+   * 前の道具の中身を取り込む。1度だけ。
+   * @param {{events: !Array<*>, layout: *, dry: boolean}} request
+   */
   take({events, layout, dry}) {
     if (this.events.some((e) => e.source.type === 'import')) {
       return {ok: false, message: 'もう取り込んであります。2度は入れません。'};
     }
     const now = Date.now();
-    const bad = C.intake(events, now);
+    const bad = core.validateImport(events, now);
     if (bad) {
       return {ok: false, message: `入れていません。${bad}`};
     }
@@ -207,7 +258,7 @@ export class Book extends DurableObject {
         id: e.id,
         batch: 'import',
         happened: e.happened,
-        recorded: C.stamp(now),
+        recorded: core.getTimestamp(now),
         kind: e.kind,
         item: e.item,
         data: e.data,
@@ -220,18 +271,33 @@ export class Book extends DurableObject {
     return {ok: true, count: events.length};
   }
 }
-const book = (env) => env.BOOK.get(env.BOOK.idFromName('main'));
+/**
+ * 保管庫を呼び出す。
+ * @param {*} env
+ */
+const getBook = (env) => env.BOOK.get(env.BOOK.idFromName('main'));
 
 /* ---------- 鍵。リンクに入っている長い乱数だけ。画面もMuseも同じ1つ ---------- */
-const hash = async (t) =>
+/**
+ * 文字のSHA-256を返す。
+ * @param {string} t
+ * @return {!Promise<!Uint8Array>}
+ */
+const digest = async (t) =>
   new Uint8Array(
     await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)),
   );
+/**
+ * 鍵が合っているかどうか。かかる時間から中身を推し量れないように、最後まで比べる。
+ * @param {*} t
+ * @param {*} env
+ * @return {!Promise<boolean>}
+ */
 async function isKey(t, env) {
   if (typeof t !== 'string' || !t || !env.KEY) {
     return false;
   }
-  const [x, y] = [await hash(t), await hash(env.KEY)];
+  const [x, y] = [await digest(t), await digest(env.KEY)];
   let d = 0;
   for (let i = 0; i < 32; i++) {
     d |= x[i] ^ y[i];
@@ -240,7 +306,10 @@ async function isKey(t, env) {
 }
 
 /* ---------- MCP ---------- */
-const EVENT = z.object({
+/**
+ * Museが積む出来事の形。説明は、Museがそのまま読む。
+ */
+const EVENT_SCHEMA = z.object({
   what: z
     .enum([
       'make',
@@ -342,13 +411,18 @@ const EVENT = z.object({
     .optional()
     .describe('この1件だけ違う時'),
 });
-function mcp(env) {
+/**
+ * MuseのMCPサーバーを作る。
+ * @param {*} env
+ * @return {!McpServer}
+ */
+function createMcpServer(env) {
   const server = new McpServer(
     {name: 'acasic', title: 'Acasic', version: '1.0.0'},
     {instructions: ABOUT},
   );
   const out = (r) => ({
-    content: [{type: 'text', text: r.text}],
+    content: [{type: /** @type {const} */ ('text'), text: r.text}],
     ...(r.ok ? {} : {isError: true}),
   });
   server.registerTool(
@@ -377,7 +451,7 @@ function mcp(env) {
       },
       annotations: {readOnlyHint: true, openWorldHint: false},
     },
-    async (a) => out(await book(env).look(a)),
+    async (a) => out(await getBook(env).look(a)),
   );
   server.registerTool(
     'change',
@@ -386,7 +460,7 @@ function mcp(env) {
       description:
         '起きたことを積んで、状態を変える。全部通るか、全部やめるかのどちらか。try: true なら保存せず、どうなるかだけを返す。',
       inputSchema: {
-        events: z.array(EVENT).min(1).max(80),
+        events: z.array(EVENT_SCHEMA).min(1).max(80),
         source: z.object({
           type: z.enum(['chat', 'mail', 'calendar']),
           ref: z
@@ -419,7 +493,7 @@ function mcp(env) {
         openWorldHint: false,
       },
     },
-    async (a) => out(await book(env).change(a)),
+    async (a) => out(await getBook(env).change(a)),
   );
   server.registerTool(
     'undo',
@@ -442,7 +516,7 @@ function mcp(env) {
         openWorldHint: false,
       },
     },
-    async (a) => out(await book(env).undo(a)),
+    async (a) => out(await getBook(env).undo(a)),
   );
   server.registerTool(
     'request',
@@ -475,18 +549,24 @@ function mcp(env) {
       out(
         await ask(
           env.REQUESTS,
-          {keep: (r) => book(env).keep(r), all: () => book(env).wanted()},
+          {keep: (r) => getBook(env).keep(r), all: () => getBook(env).wanted()},
           a,
         ),
       ),
   );
   return server;
 }
-async function talk(request, env) {
+/**
+ * MCPの要求に答える。
+ * @param {!Request} request
+ * @param {*} env
+ * @return {!Promise<!Response>}
+ */
+async function handleMcp(request, env) {
   if (request.method !== 'POST') {
     return new Response(null, {status: 405, headers: {Allow: 'POST'}});
   }
-  const server = mcp(env);
+  const server = createMcpServer(env);
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
@@ -498,20 +578,34 @@ async function talk(request, env) {
 }
 
 /* ---------- 画面のAPI ---------- */
-const json = (v, status = 200, headers = {}) =>
+/**
+ * JSONの返事を作る。
+ * @param {*} v
+ * @param {number=} status
+ * @param {!Object<string, string>=} headers
+ * @return {!Response}
+ */
+const jsonResponse = (v, status = 200, headers = {}) =>
   Response.json(v, {
     status,
     headers: {'cache-control': 'no-store', ...headers},
   });
-async function api(request, env, url) {
-  const b = book(env);
+/**
+ * 画面のAPIの要求に答える。
+ * @param {!Request} request
+ * @param {*} env
+ * @param {!URL} url
+ * @return {!Promise<!Response>}
+ */
+async function handleApi(request, env, url) {
+  const b = getBook(env);
   const to = `${request.method} ${url.pathname.slice(4)}`;
   const num = (k) => Math.max(0, Number(url.searchParams.get(k)) || 0);
   if (to === 'GET /state') {
-    return json(await b.read(num('after'), num('moved')));
+    return jsonResponse(await b.read(num('after'), num('moved')));
   }
   if (to === 'GET /recall') {
-    return json(await b.recall());
+    return jsonResponse(await b.recall());
   }
   const POST = {
     '/add': (x) => b.add(x),
@@ -524,11 +618,11 @@ async function api(request, env, url) {
     Object.hasOwn(POST, url.pathname.slice(4)) &&
     POST[url.pathname.slice(4)];
   if (!run) {
-    return json({message: 'ありません'}, 404);
+    return jsonResponse({message: 'ありません'}, 404);
   }
   const text = await request.text();
   if (text.length > (url.pathname === '/api/import' ? 5e6 : 1e5)) {
-    return json({message: '大きすぎます'}, 413);
+    return jsonResponse({message: '大きすぎます'}, 413);
   }
   let body;
   try {
@@ -537,18 +631,22 @@ async function api(request, env, url) {
     /* 下で断る */
   }
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
-    return json({message: 'JSONではありません'}, 400);
+    return jsonResponse({message: 'JSONではありません'}, 400);
   }
-  return json(await run(body));
+  return jsonResponse(await run(body));
 }
-const TYPE = {html: 'text/html', css: 'text/css', js: 'text/javascript'};
+const CONTENT_TYPES = {
+  html: 'text/html',
+  css: 'text/css',
+  js: 'text/javascript',
+};
 const CSP =
   "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 // つながらない時に原因を追えるように、要求の種類と結果だけを残す。鍵と中身は残さない
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const answer = await handle(request, env, url);
+    const answer = await routeRequest(request, env, url);
     const at = url.pathname.replace(/^\/m\/.*/, '/m/…');
     if (at !== '/api/state' || answer.status !== 200) {
       console.log(
@@ -562,7 +660,14 @@ export default {
     return answer;
   },
 };
-async function handle(request, env, url) {
+/**
+ * 要求を、画面、API、MCPに振り分ける。画面そのものに秘密は無く、中身は鍵が合ってから届く。
+ * @param {!Request} request
+ * @param {*} env
+ * @param {!URL} url
+ * @return {!Promise<!Response>}
+ */
+async function routeRequest(request, env, url) {
   // 画面そのものに秘密は無い。中身は鍵が合ってから届く
   const path = url.pathname;
   const file = path === '/' ? '/index.html' : path;
@@ -572,7 +677,7 @@ async function handle(request, env, url) {
   ) {
     return new Response(request.method === 'HEAD' ? null : page[file], {
       headers: {
-        'content-type': `${TYPE[file.split('.').pop()]}; charset=utf-8`,
+        'content-type': `${CONTENT_TYPES[file.split('.').pop()]}; charset=utf-8`,
         'cache-control': 'no-cache',
         'x-robots-tag': 'noindex',
         'x-content-type-options': 'nosniff',
@@ -587,12 +692,14 @@ async function handle(request, env, url) {
     link ??
     /^Bearer\s+(\S+)$/i.exec(request.headers.get('authorization') ?? '')?.[1];
   if (!link && path !== '/mcp' && !path.startsWith('/api/')) {
-    return json({message: 'ありません'}, 404);
+    return jsonResponse({message: 'ありません'}, 404);
   }
   if (!(await isKey(key, env))) {
     return link
-      ? json({message: 'このリンクは使えません'}, 404)
-      : json({message: '鍵が違います'}, 401);
+      ? jsonResponse({message: 'このリンクは使えません'}, 404)
+      : jsonResponse({message: '鍵が違います'}, 401);
   }
-  return link || path === '/mcp' ? talk(request, env) : api(request, env, url);
+  return link || path === '/mcp'
+    ? handleMcp(request, env)
+    : handleApi(request, env, url);
 }

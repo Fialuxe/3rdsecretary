@@ -1,19 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as C from '../web/core.js';
-import {fromAiro, fromMap, match, toEvents} from '../scripts/convert.js';
-import {NOW, T, ago} from './data.js';
-const ms = (d) => Date.parse(`${d}T03:00:00Z`);
+import * as core from '../web/core.js';
+import {
+  convertAiro,
+  convertMap,
+  findSameItems,
+  toEvents,
+} from '../scripts/convert.js';
+import {TEST_NOW, TEST_DAY, daysAgo} from './data.js';
+const toMillis = (d) => Date.parse(`${d}T03:00:00Z`);
 const state = (r) =>
-  C.build(r.events.map((e, i) => ({...e, seq: i + 1, recorded: C.stamp(NOW)})));
-const M = {
+  core.buildState(
+    r.events.map((e, i) => ({
+      ...e,
+      seq: i + 1,
+      recorded: core.getTimestamp(TEST_NOW),
+    })),
+  );
+const MAP_STATE = {
   nodes: [
     {
       id: 'p',
       title: '共同研究',
       kind: 'task',
-      touched: ms(ago(3)),
-      since: ms(ago(9)),
+      touched: toMillis(daysAgo(3)),
+      since: toMillis(daysAgo(9)),
     },
     {
       id: 'w',
@@ -21,8 +32,8 @@ const M = {
       kind: 'wait',
       who: '甲さん',
       in: 'p',
-      touched: ms(ago(3)),
-      since: ms(ago(9)),
+      touched: toMillis(daysAgo(3)),
+      since: toMillis(daysAgo(9)),
     },
     {
       id: 'v',
@@ -30,39 +41,39 @@ const M = {
       kind: 'task',
       in: 'p',
       maybe: ['2026-12-28', '2027-01-05..'],
-      touched: ms(ago(2)),
-      since: ms(ago(2)),
+      touched: toMillis(daysAgo(2)),
+      since: toMillis(daysAgo(2)),
     },
     {
       id: 'd',
       title: '日程を決める',
       kind: 'task',
       in: 'p',
-      touched: ms(ago(2)),
-      since: ms(ago(2)),
+      touched: toMillis(daysAgo(2)),
+      since: toMillis(daysAgo(2)),
     },
     {
       id: 'h',
       title: '散歩',
       kind: 'habit',
-      did: T,
-      touched: ms(T),
-      since: ms(ago(5)),
+      did: TEST_DAY,
+      touched: toMillis(TEST_DAY),
+      since: toMillis(daysAgo(5)),
     },
     {
       id: 'r',
       title: '原稿を出す',
       kind: 'task',
       by: '2027-01-05',
-      touched: ms(ago(5)),
-      since: ms(ago(5)),
+      touched: toMillis(daysAgo(5)),
+      since: toMillis(daysAgo(5)),
       x: 3,
       y: 4,
     },
   ],
   links: [{from: 'd', to: 'v', sure: true}],
 };
-const A = {
+const AIRO_GRAPH = {
   version: 2,
   projects: [{id: 'k', name: '学会'}],
   people: [{id: 'u1', name: '乙さん', off: [], ok: []}],
@@ -76,7 +87,7 @@ const A = {
       who: ['u1'],
       cond: {by: '2027-01-07'},
       dur: {min: 2, max: 5},
-      updatedAt: ago(1),
+      updatedAt: daysAgo(1),
     },
     {
       id: 'b',
@@ -91,7 +102,7 @@ const A = {
           {id: 'y', label: '見送る'},
         ],
       },
-      updatedAt: ago(1),
+      updatedAt: daysAgo(1),
     },
     {
       id: 'c',
@@ -109,7 +120,7 @@ const A = {
       kind: 'work',
       title: '散歩する',
       status: 'done',
-      updatedAt: ago(1),
+      updatedAt: daysAgo(1),
     },
   ],
   edges: [
@@ -119,9 +130,9 @@ const A = {
 };
 
 test('地図とAiroを1つのAcasicへ。返信済みは待ちに残らず、候補は締切にならない', () => {
-  const m = fromMap(M, NOW);
-  const a = fromAiro(A, NOW);
-  const {sure, ask} = match(m, a);
+  const m = convertMap(MAP_STATE, TEST_NOW);
+  const a = convertAiro(AIRO_GRAPH, TEST_NOW);
+  const {sure, ask} = findSameItems(m, a);
   assert.deepEqual(
     sure.map(([x, y]) => [x.id, y.id]),
     [['g-r', 'a-a']],
@@ -130,11 +141,17 @@ test('地図とAiroを1つのAcasicへ。返信済みは待ちに残らず、候
     ask.map(([x, y]) => [x.title, y.title]),
     [['散歩', '散歩する']],
   ); // 似ているだけのものは、くっつけずに聞く
-  const r = toEvents(m, a, sure, {'g-w': {day: T, ref: 'Mainチャット'}}, NOW);
+  const r = toEvents(
+    m,
+    a,
+    sure,
+    {'g-w': {day: TEST_DAY, ref: 'Mainチャット'}},
+    TEST_NOW,
+  );
   const s = state(r);
   const n = (t) => s.nodes.find((n) => n.title === t);
-  assert.equal(C.intake(r.events, NOW), '');
-  assert.equal(C.view(s, T).waits.length, 0);
+  assert.equal(core.validateImport(r.events, TEST_NOW), '');
+  assert.equal(core.buildView(s, TEST_DAY).waits.length, 0);
   assert.deepEqual(
     [
       n('甲さんの返事').last.kind,
@@ -143,9 +160,9 @@ test('地図とAiroを1つのAcasicへ。返信済みは待ちに残らず、候
     ],
     ['reply', '甲さん', 'Mainチャット'],
   );
-  assert.equal(C.due(s, n('日程を決める'), T), null);
+  assert.equal(core.findNearestDue(s, n('日程を決める'), TEST_DAY), null);
   assert.equal(n('訪問する').maybe.length, 2);
-  assert.equal(n('散歩').did, T);
+  assert.equal(n('散歩').did, TEST_DAY);
   assert.deepEqual(
     [n('原稿を出す').by, n('原稿を出す').owner, n('原稿を出す').size],
     ['2027-01-07', '乙さん', [2, 5]],
@@ -155,12 +172,12 @@ test('地図とAiroを1つのAcasicへ。返信済みは待ちに残らず、候
   ); // 新しい方を採り、食い違いを残す
   assert.equal(n('図を作る').by, '');
   assert.equal(s.guesses.length, 2);
-  assert.deepEqual(C.options(s, n('出すか決める')), ['出す']);
-  assert.equal(C.idle(n('日程を決める'), T), 2); // 取り込んでも、古さは元のまま
+  assert.deepEqual(core.getDecisionOptions(s, n('出すか決める')), ['出す']);
+  assert.equal(core.countIdleDays(n('日程を決める'), TEST_DAY), 2); // 取り込んでも、古さは元のまま
 });
 test('片方だけでも、壊れた入れ子や輪でも取り込め、直した所を知らせる', () => {
   const r = toEvents(
-    fromMap(
+    convertMap(
       {
         nodes: [
           {id: 'a', title: 'a', in: 'b'},
@@ -173,25 +190,35 @@ test('片方だけでも、壊れた入れ子や輪でも取り込め、直し�
           {from: 'c', to: 'c'},
         ],
       },
-      NOW,
+      TEST_NOW,
     ),
-    fromAiro(null, NOW),
+    convertAiro(null, TEST_NOW),
     [],
     {},
-    NOW,
+    TEST_NOW,
   );
-  assert.equal(C.intake(r.events, NOW), '');
+  assert.equal(core.validateImport(r.events, TEST_NOW), '');
   assert.equal(state(r).nodes.length, 3);
   assert.equal(r.notes.length, 3);
   assert.equal(
-    toEvents(fromMap(null), fromAiro(A, NOW), [], {}, NOW).events.filter(
-      (e) => e.kind === 'make',
-    ).length,
+    toEvents(
+      convertMap(null),
+      convertAiro(AIRO_GRAPH, TEST_NOW),
+      [],
+      {},
+      TEST_NOW,
+    ).events.filter((e) => e.kind === 'make').length,
     5,
   );
 });
 test('取り込みの形が違えば断る', () => {
-  const [e] = toEvents(fromMap(M, NOW), fromAiro(null), [], {}, NOW).events;
+  const [e] = toEvents(
+    convertMap(MAP_STATE, TEST_NOW),
+    convertAiro(null),
+    [],
+    {},
+    TEST_NOW,
+  ).events;
   for (const x of [
     {...e, happened: '2099-01-01'},
     {...e, source: {type: 'screen', ref: 'x'}},
@@ -200,7 +227,7 @@ test('取り込みの形が違えば断る', () => {
     {...e, data: {title: ''}},
     null,
   ]) {
-    assert.ok(C.intake([x], NOW));
+    assert.ok(core.validateImport([x], TEST_NOW));
   }
-  assert.ok(C.intake([], NOW));
+  assert.ok(core.validateImport([], TEST_NOW));
 });

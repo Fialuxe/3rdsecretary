@@ -1,14 +1,23 @@
-// 要望を自動で直してよいかの関門。ここを通らない変更は置けない。関門そのものの変更は、本人の承認が要る
-const FREE =
+/**
+ * @fileoverview 要望を自動で直してよいかの関門。
+ * ここを通らない変更は置けない。関門そのものの変更は、本人の承認が要る。
+ */
+
+const FREE_PATHS =
   /^(web\/(core\.js|app\.js|index\.html)|worker\/(muse|about)\.js|test\/(core|convert|worker|screen)(\.test)?\.m?js|test\/data\.js|README\.md|docs\/[\w-]+\.md)$/;
-const TEST = /^test\/.*\.(test\.js|mjs)$/;
-const MOST = 150;
-// files: [{ path, add, del }]。通れば空、通らなければ理由
-export function gate(files, {failedBefore, approved = false}) {
+const TEST_PATHS = /^test\/.*\.(test\.js|mjs)$/;
+const MAX_CHANGED_LINES = 150;
+/**
+ * 変更を置いてよいかを調べる。
+ * @param {!Array<{path: string, add: number, del: number}>} files
+ * @param {{failedBefore: boolean, approved?: boolean}} options failedBefore は、足した試験が直す前のコードで落ちたかどうか。
+ * @return {!Array<string>} 置けない理由。空なら置ける。
+ */
+export function findGateProblems(files, {failedBefore, approved = false}) {
   const no = [];
   const code = files.filter((f) => !/^test\/|\.md$/.test(f.path));
   const size = code.reduce((n, f) => n + f.add + f.del, 0);
-  if (!files.some((f) => TEST.test(f.path) && f.add)) {
+  if (!files.some((f) => TEST_PATHS.test(f.path) && f.add)) {
     no.push('受け入れ確認がない。要望の実例を、先に試験に書く');
   } else if (!failedBefore) {
     no.push('足した試験が、直す前でも通る。要望の問題を再現していない');
@@ -17,7 +26,7 @@ export function gate(files, {failedBefore, approved = false}) {
     return no;
   }
   for (const f of files) {
-    if (!FREE.test(f.path)) {
+    if (!FREE_PATHS.test(f.path)) {
       no.push(`${f.path} は、本人の承認が要る`);
     }
   }
@@ -33,15 +42,21 @@ export function gate(files, {failedBefore, approved = false}) {
       no.push('Museへの今ある説明を書き換えているので、本人の承認が要る');
     }
   }
-  if (size > MOST) {
+  if (size > MAX_CHANGED_LINES) {
     no.push(
-      `大きい（コード${size}行、自動は${MOST}行まで）。小さく分けるか、本人の承認が要る`,
+      `大きい（コード${size}行、自動は${MAX_CHANGED_LINES}行まで）。小さく分けるか、本人の承認が要る`,
     );
   }
   return no;
 }
-// 手で書ける返事は、却下、質問、承認待ちだけ。「直した」は、関門を通って置けた時に ship が書く
-export function reply(state, text = '') {
+/**
+ * 手で書ける返事かどうかを調べる。
+ * 書けるのは、却下、質問、承認待ちだけ。「直した」は、関門を通って置けた時に ship が書く。
+ * @param {string} state
+ * @param {string=} text
+ * @return {{bad?: string, state?: string, text?: string}}
+ */
+export function validateReply(state, text = '') {
   if (state === 'done') {
     return {
       bad: '「直した」は手では書けません。npm run ship が、置いた後に書きます。',

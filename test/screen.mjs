@@ -3,18 +3,20 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import * as C from '../web/core.js';
-import {boot} from './boot.mjs';
+import * as core from '../web/core.js';
+import {startServer} from './boot.mjs';
 const {chromium, devices} = createRequire(import.meta.url)('playwright');
 const shots = process.env.SHOTS;
-const {at, KEY, stop} = await boot(8788);
+const {at: baseUrl, KEY, stop} = await startServer(8788);
 const browser = await chromium.launch();
 const errors = [];
 const api = async (p) =>
   (
-    await fetch(`${at}/api${p}`, {headers: {authorization: `Bearer ${KEY}`}})
+    await fetch(`${baseUrl}/api${p}`, {
+      headers: {authorization: `Bearer ${KEY}`},
+    })
   ).json();
-const ok = async (name, fn) => {
+const check = async (name, fn) => {
   try {
     await fn();
     console.log('ok  ', name);
@@ -82,9 +84,9 @@ try {
     }
     assert.fail(what);
   };
-  const saved = async () => C.build((await api('/state')).events);
-  await ok('リンクを貼る欄があり、違えば断り、合えば開く', async () => {
-    await p.goto(at, {waitUntil: 'domcontentloaded'});
+  const saved = async () => core.buildState((await api('/state')).events);
+  await check('リンクを貼る欄があり、違えば断り、合えば開く', async () => {
+    await p.goto(baseUrl, {waitUntil: 'domcontentloaded'});
     await p.waitForSelector('#f-key');
     await snap(p, 'key');
     await p.fill('#f-key', 'chigau-kagi-chigau-kagi');
@@ -93,12 +95,12 @@ try {
       async () => /もう使えません/.test(await p.textContent('#toast')),
       '断らない',
     );
-    await p.fill('#f-key', `${at}/#key=${KEY}`);
+    await p.fill('#f-key', `${baseUrl}/#key=${KEY}`);
     await p.click('#keyform button');
     await until(async () => !(await p.isVisible('#side')), '開かない');
     await p.click('[data-tab=map]');
   });
-  await ok('ダブルタップした場所に項目が生え、名前を書ける', async () => {
+  await check('ダブルタップした場所に項目が生え、名前を書ける', async () => {
     await twice(200, 280);
     assert.equal(await p.evaluate(() => document.activeElement.id), 'newname');
     await p.keyboard.type('一つ目');
@@ -117,7 +119,7 @@ try {
     const n = (await saved()).nodes[0];
     assert.deepEqual([n.made.source.ref, n.made.by], ['画面操作', '本人']);
   });
-  await ok(
+  await check(
     '丸から線を引くと順番、線に条件、長押しで重ねると中に入る',
     async () => {
       const id = (await saved()).nodes.find((n) => n.title === '一つ目').id;
@@ -146,7 +148,7 @@ try {
   );
   const c = new Client({name: 't', version: '1'});
   await c.connect(
-    new StreamableHTTPClientTransport(new URL(`${at}/mcp`), {
+    new StreamableHTTPClientTransport(new URL(`${baseUrl}/mcp`), {
       requestInit: {headers: {authorization: `Bearer ${KEY}`}},
     }),
   );
@@ -162,14 +164,14 @@ try {
           quote: '28日でお願いします',
         },
         certainty: 'record',
-        happened: C.today(),
+        happened: core.getToday(),
         seen: +/seen (\d+)/.exec(t)[1],
         ...o,
       },
     });
     assert.ok(!r.isError, r.content[0].text);
   };
-  await ok(
+  await check(
     'Museが積むと画面に届き、押すと最後の出来事と出典が見える',
     async () => {
       await muse([{what: 'by', item: '一つ目', day: '2027-12-28'}]);
@@ -200,7 +202,7 @@ try {
       await p.click('#close');
     },
   );
-  await ok(
+  await check(
     'つながらない間に置いたものは、つながったら送られ、開き直しても残る',
     async () => {
       await p.context().setOffline(true);
@@ -223,13 +225,13 @@ try {
       await p.waitForSelector('.n >> text=圏外で置いた');
     },
   );
-  await ok(
+  await check(
     '今日と7日の枠が開き、推測の項目に答えられ、締切の時刻を書ける',
     async () => {
-      const near = C.addDays(C.today(), 3);
+      const near = core.addDays(core.getToday(), 3);
       await muse([
         {what: 'make', item: 'm1', title: '会議', owner: '本人'},
-        {what: 'on', item: 'm1', day: `${C.today()}T16:00-17:00`},
+        {what: 'on', item: 'm1', day: `${core.getToday()}T16:00-17:00`},
         {what: 'make', item: 'm2', title: '休憩', kind: 'block'},
         {
           what: 'weekly',
@@ -284,10 +286,10 @@ try {
       await p.waitForSelector('.n');
     },
   );
-  await ok(
+  await check(
     '30日と締切までの1枚が開き、名前を1度押すと担当が揃い、ほかの人の番は分かれる',
     async () => {
-      const d = (n) => C.addDays(C.today(), n);
+      const d = (n) => core.addDays(core.getToday(), n);
       await muse([
         {what: 'make', item: 'q1', title: '遠い締切', owner: 'Taro'},
         {what: 'by', item: 'q1', day: d(65)},
@@ -338,7 +340,7 @@ try {
       await p.click('[data-tab=map]');
     },
   );
-  await ok(
+  await check(
     '項目を開いた時、何に効くか分からない「別の日に起きたなら」の日付欄が出ない。終わったは今日で積まれる',
     async () => {
       const id = (await saved()).nodes.find((n) => n.title === '動画').id;
@@ -355,14 +357,17 @@ try {
       assert.ok(!/別の日に起きた/.test(await p.textContent('#body')));
       await p.click('[data-a=done]');
       await until(
-        async () => C.find(await saved(), id).doneAt === C.today(),
+        async () => core.findItem(await saved(), id).doneAt === core.getToday(),
         '今日で積まれない',
       );
       await p.click('#toast button');
-      await until(async () => !C.find(await saved(), id).done, '戻らない');
+      await until(
+        async () => !core.findItem(await saved(), id).done,
+        '戻らない',
+      );
     },
   );
-  await ok(
+  await check(
     '実例: 項目を開き、最後の出来事のすぐ下にメモを書くと、開き直しても残る',
     async () => {
       const id = (await saved()).nodes.find((n) => n.title === '動画').id;
@@ -384,7 +389,8 @@ try {
       await p.click('#close');
       await until(
         async () =>
-          C.find(await saved(), id).note === '音が小さい\n先に3本だけ見る',
+          core.findItem(await saved(), id).note ===
+          '音が小さい\n先に3本だけ見る',
         '残らない',
       );
       await p.reload({waitUntil: 'domcontentloaded'});
@@ -399,10 +405,13 @@ try {
       await p.click('#b-set');
       await p.click('[data-a=undo]');
       await p.click('#close');
-      await until(async () => !C.find(await saved(), id).note, '戻らない');
+      await until(
+        async () => !core.findItem(await saved(), id).note,
+        '戻らない',
+      );
     },
   );
-  await ok(
+  await check(
     '設定から書き出せて、直前の操作を戻せる。この端末から消す時は、もう一度確かめる',
     async () => {
       await p.click('#b-set');
@@ -430,16 +439,16 @@ try {
       await p.click('#close');
     },
   );
-  await ok(
+  await check(
     'リンクで開くだけで使え、鍵は住所には残らない。パソコンの幅でも開く',
     async () => {
       const q = await open({
         viewport: {width: 1280, height: 800},
         colorScheme: 'dark',
       });
-      await q.goto(`${at}/#key=${KEY}`, {waitUntil: 'domcontentloaded'});
+      await q.goto(`${baseUrl}/#key=${KEY}`, {waitUntil: 'domcontentloaded'});
       await q.waitForSelector('#page .pick');
-      assert.equal(q.url(), `${at}/`);
+      assert.equal(q.url(), `${baseUrl}/`);
       await snap(q, 'wide');
       await q.click('[data-tab=plan]');
       await snap(q, 'wide-plan');
@@ -475,10 +484,10 @@ try {
         .map((e) => e.getBoundingClientRect())
         .every((b) => b.top >= v.top - 1 && b.bottom <= v.bottom + 1);
     }, sel);
-  await ok(
+  await check(
     '集中が続かない時: 開いてすぐ、60件あっても、今日やること・待っていること・決めることが1画面に入る',
     async () => {
-      const d = (n) => C.addDays(C.today(), n);
+      const d = (n) => core.addDays(core.getToday(), n);
       const long = '<img src=x onerror=alert(1)>とても長い名前'.padEnd(
         80,
         'あ',
@@ -543,7 +552,7 @@ try {
       assert.equal(await p.locator('#page img').count(), 0);
     },
   );
-  await ok(
+  await check(
     '追加できない時: どの画面からも、押す、書く、決定の3手で入る。中断される時: 書きかけが残る',
     async () => {
       for (const t of ['todo', 'project', 'plan', 'map']) {
@@ -582,7 +591,7 @@ try {
       await p.click('#close');
     },
   );
-  await ok(
+  await check(
     'プロジェクトは、どの段でも同じ3つの欄で見え、中へ1段ずつ入って戻れる',
     async () => {
       await p.click('[data-tab=project]');
@@ -601,7 +610,7 @@ try {
       assert.match(await p.textContent('#page h2'), /学会の発表/);
     },
   );
-  await ok(
+  await check(
     '言葉を推測できない時: 押す所は言葉で書かれ、地図には見かたがある。押し間違える時: 縦44px以上',
     async () => {
       const words = async () =>
@@ -681,7 +690,7 @@ try {
       await p.click('#close');
     },
   );
-  await ok('幅360でも横にはみ出さず、画面に誤りは出ていない', async () => {
+  await check('幅360でも横にはみ出さず、画面に誤りは出ていない', async () => {
     await p.setViewportSize({width: 360, height: 700});
     for (const b of [
       '[data-tab=todo]',

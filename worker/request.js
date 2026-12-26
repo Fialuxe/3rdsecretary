@@ -1,12 +1,31 @@
-// 改善の要望。原本は保管庫（db、書いた直後から読める）に置き、作る側が読めるようにKVへ写す。返事はKVに来る
-// KVは、書いた直後の一覧に最大1分ほど出ないことがある。Museが自分の要望を読み戻す時は、KVの一覧だけに頼らない
-export const ANSWER = {
+/**
+ * @fileoverview Museが出す改善の要望。
+ * 原本は保管庫（書いた直後から読める）に置き、作る側が読めるようにKVへ写す。返事はKVに来る。
+ * KVの一覧には、書いた直後のものが最大1分ほど出ないので、読み戻しには使わない。
+ */
+
+/**
+ * 返事の種類と、Museに見せる言葉。
+ */
+export const ANSWER_LABELS = {
   done: '直した',
   wont: '直さない',
   ask: '聞きたいことがある',
   hold: '本人の承認待ち',
 };
-const jst = () => new Date(Date.now() + 9 * 36e5).toISOString().slice(0, 16);
+/**
+ * 日本時間の今を、分まで返す。
+ * @return {string}
+ */
+const getTimestamp = () =>
+  new Date(Date.now() + 9 * 36e5).toISOString().slice(0, 16);
+/**
+ * 要望を受け取る。題も中身もなければ、前に出した要望と返事を返す。
+ * @param {*} kv
+ * @param {{keep: function(*): *, all: function(): *}} db
+ * @param {{title?: string, text?: string, kind?: string}} a
+ * @return {!Promise<{ok: boolean, text: string}>}
+ */
 export async function ask(kv, db, a) {
   const all = new Map((await db.all()).map((r) => [r.id, r]));
   for (const {name} of (await kv.list({prefix: 'r:'})).keys) {
@@ -23,7 +42,7 @@ export async function ask(kv, db, a) {
     const rows = await Promise.all(
       list.slice(0, 20).map(async (r) => {
         const b = await kv.get(`a:${r.id}`, 'json');
-        return `- ${r.at.slice(0, 10)} ${r.title}［${r.id}］ ${b ? `${ANSWER[b.state] ?? b.state}（${b.at.slice(0, 10)}）: ${b.text}${b.checked ? `。確かめたこと: ${b.checked}` : ''}` : 'まだ返事はない'}`;
+        return `- ${r.at.slice(0, 10)} ${r.title}［${r.id}］ ${b ? `${ANSWER_LABELS[b.state] ?? b.state}（${b.at.slice(0, 10)}）: ${b.text}${b.checked ? `。確かめたこと: ${b.checked}` : ''}` : 'まだ返事はない'}`;
       }),
     );
     return {
@@ -68,7 +87,7 @@ export async function ask(kv, db, a) {
       text: '出していません。要望が500件たまっています。本人に知らせてください。',
     };
   }
-  const at = jst();
+  const at = getTimestamp();
   const r = {
     id: `${at.slice(0, 10).replaceAll('-', '')}-${print}`,
     at,

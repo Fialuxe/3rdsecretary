@@ -1,8 +1,16 @@
-// 手元で本物の workerd を立てる。鍵は試験用
+/**
+ * @fileoverview 試験のために、手元で本物の workerd を立てる。鍵は試験用。
+ */
+
 import {spawn} from 'node:child_process';
 import {mkdtempSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-export async function boot(port) {
+/**
+ * サーバーを立てる。
+ * @param {number} port
+ * @return {!Promise<*>}
+ */
+export async function startServer(port) {
   const at = `http://localhost:${port}`;
   const dir = mkdtempSync(`${tmpdir()}/book-`);
   const KEY = 'test-key-for-local-only-0123456789';

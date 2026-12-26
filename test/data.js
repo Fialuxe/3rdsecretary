@@ -1,26 +1,34 @@
-// 試験の材料。実在の人や予定ではない
-import * as C from '../web/core.js';
-export const NOW = Date.parse('2026-12-26T03:00:00Z');
-export const T = C.today(NOW);
-export const ago = (n) => C.addDays(T, -n);
-export const SRC = {
+/**
+ * @fileoverview 試験の材料。実在の人や予定ではない。
+ */
+
+import * as core from '../web/core.js';
+export const TEST_NOW = Date.parse('2026-12-26T03:00:00Z');
+export const TEST_DAY = core.getToday(TEST_NOW);
+/**
+ * 試験の「今日」から n 日前の日付を返す。
+ * @param {number} n
+ * @return {string}
+ */
+export const daysAgo = (n) => core.addDays(TEST_DAY, -n);
+export const TEST_SOURCE = {
   by: 'Muse',
   certainty: 'record',
-  happened: T,
+  happened: TEST_DAY,
   source: {type: 'mail', ref: '試験のメール'},
 };
 /** [[番号, 名前以外の中身], …] と [[前, 次, 条件], …] からAcasicを作る */
-export function book(items, links = [], now = NOW) {
+export function createBook(items, links = [], now = TEST_NOW) {
   let ev = [];
   const put = (ops, src = {}) => {
-    const r = C.add(ev, ops, {...SRC, ...src}, {now});
+    const r = core.addEvents(ev, ops, {...TEST_SOURCE, ...src}, {now});
     if (!r.ok) {
       throw new Error(r.message);
     }
     ev = [...ev, ...r.events];
   };
   for (const [id, o = {}] of items) {
-    const {in: into, kind, who, at = T, own = '本人', ...rest} = o;
+    const {in: into, kind, who, at = TEST_DAY, own = '本人', ...rest} = o;
     put(
       [
         {
@@ -43,16 +51,21 @@ export function book(items, links = [], now = NOW) {
       return ev;
     },
     get s() {
-      return C.build(ev);
+      return core.buildState(ev);
     },
     put,
     st: (id) => {
-      const s = C.build(ev);
-      return C.status(s, C.find(s, id), C.today(now));
+      const s = core.buildState(ev);
+      return core.getStatus(s, core.findItem(s, id), core.getToday(now));
     },
   };
 }
-export function big(n = 200) {
+/**
+ * 項目の多い記録を作る。毎回同じ中身になる。
+ * @param {number=} n 項目の数。
+ * @return {!Array<*>}
+ */
+export function createLargeBook(n = 200) {
   let r = 7;
   const rnd = (k) => (r = (r * 48271) % 2147483647) % k;
   const areas = [
@@ -92,8 +105,8 @@ export function big(n = 200) {
     out.push({
       id: `b-${out.length}`,
       batch: `b${out.length}`,
-      happened: ago(d),
-      recorded: `${ago(d)}T09:00`,
+      happened: daysAgo(d),
+      recorded: `${daysAgo(d)}T09:00`,
       kind,
       item,
       data,
@@ -127,13 +140,13 @@ export function big(n = 200) {
       continue;
     }
     if (i % 9 === 1) {
-      ev(1, 'by', id, {day: C.addDays(T, 1 + rnd(40))});
+      ev(1, 'by', id, {day: core.addDays(TEST_DAY, 1 + rnd(40))});
     }
     if (i % 16 === 2) {
-      ev(1, 'on', id, {days: [C.addDays(T, 1 + rnd(9))]});
+      ev(1, 'on', id, {days: [core.addDays(TEST_DAY, 1 + rnd(9))]});
     }
     if (i % 37 === 4) {
-      ev(1, 'maybe', id, {spans: [[C.addDays(T, 3 + rnd(9)), '']]});
+      ev(1, 'maybe', id, {spans: [[core.addDays(TEST_DAY, 3 + rnd(9)), '']]});
     }
     if (i > 24 && i % 3 === 0) {
       ev(1, 'link', `n${i - 24}`, {to: id});

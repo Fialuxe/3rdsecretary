@@ -1,29 +1,52 @@
-// Acasicとのやりとり。鍵、手元の写し、まだ送れていない変更は、この端末だけに置く
-const get = (k) => {
+/**
+ * @fileoverview サーバーとのやりとり。
+ * 鍵、手元の写し、まだ送れていない変更は、この端末だけに置く。
+ */
+
+/**
+ * 端末に残したものを読む。
+ * @param {string} k
+ * @return {*}
+ */
+const readLocal = (k) => {
   try {
     return JSON.parse(localStorage.getItem(k));
   } catch {
     return null;
   }
 };
-const set = (k, v) => {
+/**
+ * 端末に残す。入り切らなければ、次に全部読む。
+ * @param {string} k
+ * @param {*} v
+ */
+const writeLocal = (k, v) => {
   try {
     localStorage.setItem(k, JSON.stringify(v));
   } catch {
     /* 入り切らなければ、次に全部読む */
   }
 };
-export function remote({got, key: ask, state, refused}) {
+/**
+ * サーバーとのやりとりを始める。つながらない間の変更は端末に置き、後で送る。
+ * @param {{
+ * got: function(!Array<*>, !Object<string, *>): void,
+ * key: function(string): void,
+ * state: function(string): void,
+ * refused: function(string): void,
+ * }} handlers 届いた時、鍵が要る時、つながり方が変わった時、断られた時に呼ぶ。
+ */
+export function connectServer({got, key: ask, state, refused}) {
   // リンクで開くと、鍵が # の後に付いてくる。サーバーには送られない。すぐ住所から消す
   const hash = /^#key=([\w-]{20,200})$/.exec(location.hash);
   if (hash) {
-    set('key', hash[1]);
+    writeLocal('key', hash[1]);
     history.replaceState(null, '', location.pathname);
   }
-  let key = get('key');
-  let have = get('have') ?? {events: [], pos: {}, seq: 0, moved: 0};
-  const queue = get('queue') ?? [];
-  const moves = get('moves') ?? {};
+  let key = readLocal('key');
+  let have = readLocal('have') ?? {events: [], pos: {}, seq: 0, moved: 0};
+  const queue = readLocal('queue') ?? [];
+  const moves = readLocal('moves') ?? {};
   let busy = false;
   let again = false;
   let halted = false;
@@ -52,7 +75,9 @@ export function remote({got, key: ask, state, refused}) {
     }
     return r.json();
   };
-  // 送っている間に手元で積んだ分は、届いた出来事の後ろに重ねて見せる
+  /**
+   * 画面に渡す。送っている間に手元で積んだ分は、届いた出来事の後ろに重ねる。
+   */
   const tell = () =>
     got(
       [
@@ -66,10 +91,13 @@ export function remote({got, key: ask, state, refused}) {
       ),
     );
   const store = () => {
-    set('have', have);
-    set('queue', queue);
-    set('moves', moves);
+    writeLocal('have', have);
+    writeLocal('queue', queue);
+    writeLocal('moves', moves);
   };
+  /**
+   * たまっている変更を送り、新しい出来事を受け取る。
+   */
   async function sync() {
     if (busy) {
       again = true;
@@ -202,7 +230,7 @@ export function remote({got, key: ask, state, refused}) {
       }
       key = k;
       halted = false;
-      set('key', k);
+      writeLocal('key', k);
       sync();
     },
     add(q) {

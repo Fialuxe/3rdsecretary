@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {ask} from '../worker/request.js';
-import {gate, reply} from '../scripts/gate.js';
+import {findGateProblems, validateReply} from '../scripts/gate.js';
 // 書いた直後の一覧と読み出しが、古いままのKV。本番で起きる
 function lazy() {
   const now = new Map();
@@ -86,12 +86,12 @@ test('却下の理由、承認待ち、何をどう確かめたかが、Museか�
   );
 });
 test('返事: 却下には理由が要り、「直した」は手では書けない', () => {
-  assert.ok(reply('wont', '不要').bad);
-  assert.ok(reply('done', '直しました。試験も通っています').bad);
-  assert.ok(reply('nani', 'x'.repeat(30)).bad);
+  assert.ok(validateReply('wont', '不要').bad);
+  assert.ok(validateReply('done', '直しました。試験も通っています').bad);
+  assert.ok(validateReply('nani', 'x'.repeat(30)).bad);
   for (const s of ['wont', 'ask', 'hold']) {
     assert.equal(
-      reply(s, '実例がなく、今ある7日の枠で同じことができる').bad,
+      validateReply(s, '実例がなく、今ある7日の枠で同じことができる').bad,
       undefined,
     );
   }
@@ -101,10 +101,13 @@ const small = [
   {path: 'test/core.test.js', add: 6, del: 0},
 ];
 test('関門: 小さく、先に受け入れ確認があり、直す前は落ちる時だけ自動で通る', () => {
-  assert.deepEqual(gate(small, {failedBefore: true}), []);
-  assert.match(gate(small, {failedBefore: false}).join(), /直す前でも通る/);
+  assert.deepEqual(findGateProblems(small, {failedBefore: true}), []);
   assert.match(
-    gate([small[0]], {failedBefore: true}).join(),
+    findGateProblems(small, {failedBefore: false}).join(),
+    /直す前でも通る/,
+  );
+  assert.match(
+    findGateProblems([small[0]], {failedBefore: true}).join(),
     /受け入れ確認がない/,
   );
 });
@@ -124,19 +127,21 @@ test('関門: 鍵、保存、設定、関門そのもの、今ある試験の書
     'atarashii.js',
   ]) {
     assert.match(
-      gate([...small, {path, add: 1, del: 0}], {failedBefore: true}).join(),
+      findGateProblems([...small, {path, add: 1, del: 0}], {
+        failedBefore: true,
+      }).join(),
       /承認/,
       path,
     );
   }
   assert.match(
-    gate([small[0], {path: 'test/core.test.js', add: 6, del: 1}], {
+    findGateProblems([small[0], {path: 'test/core.test.js', add: 6, del: 1}], {
       failedBefore: true,
     }).join(),
     /今ある試験/,
   );
   assert.match(
-    gate([{path: 'web/app.js', add: 200, del: 0}, small[1]], {
+    findGateProblems([{path: 'web/app.js', add: 200, del: 0}, small[1]], {
       failedBefore: true,
     }).join(),
     /大きい/,
@@ -144,9 +149,18 @@ test('関門: 鍵、保存、設定、関門そのもの、今ある試験の書
 });
 test('本人が承認した時は、範囲と大きさの関門だけが開く。試験がない変更は承認があっても通らない', () => {
   const big = [{path: 'worker/index.js', add: 300, del: 20}, small[1]];
-  assert.deepEqual(gate(big, {failedBefore: true, approved: true}), []);
-  assert.equal(gate([big[0]], {failedBefore: true, approved: true}).length, 1);
-  assert.equal(gate(big, {failedBefore: false, approved: true}).length, 1);
+  assert.deepEqual(
+    findGateProblems(big, {failedBefore: true, approved: true}),
+    [],
+  );
+  assert.equal(
+    findGateProblems([big[0]], {failedBefore: true, approved: true}).length,
+    1,
+  );
+  assert.equal(
+    findGateProblems(big, {failedBefore: false, approved: true}).length,
+    1,
+  );
 });
 test('要望を出した時の返事が、実際に見る回数（週1回）と合っている', async () => {
   const {text} = await ask(lazy(), shelf(), one);
