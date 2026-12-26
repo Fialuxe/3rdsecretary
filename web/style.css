@@ -532,7 +532,6 @@ main {
   gap: 6px;
   padding: 0 12px 6px;
 }
-body:not([data-tab='map']) .map-bar,
 body:not([data-tab='map']) .map-tools,
 body[data-map='river'] .map-tools,
 body[data-map='people'] .map-tools [data-map-mode] {
@@ -1034,26 +1033,6 @@ header button:focus-visible {
   }
 }
 
-/* 今日の日付と、見え方の切り替え */
-.today-line {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.today-line button {
-  padding: 0 9px;
-  margin-left: auto;
-}
-.today-line > * {
-  white-space: nowrap;
-}
-.today-line h3 {
-  margin: 0;
-}
-.today-line h3 + b {
-  font-size: 14px;
-  color: var(--soft);
-}
 .one {
   max-width: 560px;
   margin: 24px 0;
@@ -1671,10 +1650,11 @@ body:not([data-map='people']) .map-tools #person-button + #legend-button {
   inset: 0;
 }
 body[data-map='river'] .minimap,
-body:not([data-map='river']) :is(.water, .river-names, .lake-name) {
+body:not([data-map='river']) :is(.river-names, .lake-name),
+body:is([data-map='free'], [data-map='path']) .board .water {
   display: none;
 }
-body[data-map='river'] :is(.board, .map-hint) {
+:is(.board, .page, .path) {
   background: var(--land);
 }
 body[data-map='river'] .map-hint {
@@ -1887,80 +1867,236 @@ body[data-map='river'] #person-button {
   flex: 1;
 }
 
-/* 「日」は、上から下へ流れる1本の川。今いる日まで水が来ている */
+/* 今日、予定、人も、川と同じ土の上に置く。水は page-ground に描き、文字の場所に合わせる */
+.page {
+  position: relative;
+}
+.page-ground {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  overflow: hidden;
+  pointer-events: none;
+}
+.page-body {
+  position: relative;
+}
+/* 滝の帯。海の上に日付と操作、下に崖。下の端が、崖の足元 */
+.falls {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  height: 124px;
+  margin: 0 -16px 0 -42px;
+  padding: 6px 12px 0 16px;
+}
+.falls > b,
+.falls h2 {
+  color: #fff;
+  text-shadow:
+    0 0 6px #0b4a75,
+    0 1px 3px #0b4a75;
+}
+.falls > b {
+  margin-right: auto;
+  font-size: 17px;
+  line-height: 44px;
+  white-space: nowrap;
+}
+.falls button,
+.page-top button {
+  flex: none;
+  padding: 0 12px;
+  background: var(--bg);
+}
+.falls h2,
+.page-top h2 {
+  margin: 0;
+  font-size: 24px;
+  line-height: 44px;
+  white-space: nowrap;
+}
+.page-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.page-top b {
+  margin-right: auto;
+}
+.page h3:first-child {
+  margin-top: 6px;
+}
+.page .item-row,
+.page .check-row {
+  background: none;
+  border-bottom: 0;
+}
+/* 行の左に水たまり、下の縁に川底が来る */
+.page .item-row[data-flow] {
+  padding: 6px 0 14px 40px;
+}
+.page .check-row {
+  position: relative;
+}
+.page .check {
+  position: absolute;
+  left: -11px;
+  top: 0;
+  bottom: 0;
+  margin: 0;
+  z-index: 1;
+}
+.page .check i {
+  margin-top: -10px;
+  border-color: transparent;
+  color: transparent;
+}
+.page .is-done .check i {
+  background: none;
+  color: #fff;
+  font-size: 17px;
+  font-weight: 900;
+  text-shadow: 0 0 4px #0b4a75;
+}
+.page details {
+  border-bottom: 0;
+}
+/* 1つだけ見る時は、滝が落ちる大きい水たまりの横に、名前を置く */
+.one:has(.one-pool) {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+}
+.one-text {
+  padding-bottom: 14px;
+}
+.one .button-stack {
+  grid-column: 1 / -1;
+}
+.schedule-row:has(time:empty) {
+  display: block;
+}
+.page .one {
+  margin-top: 0;
+}
+.schedule-row {
+  border-bottom-color: var(--bank);
+}
+.timeline-bar i::before {
+  display: none;
+}
 @media (width < 860px) {
+  .page {
+    padding: 0 16px 32px 42px;
+  }
+}
+@media (width >= 860px) {
+  .page {
+    padding: 0 28px 28px 52px;
+  }
+  .falls {
+    margin: 0 -28px 0 -52px;
+    padding: 6px 28px 0;
+  }
+  .three-columns {
+    column-gap: 56px;
+  }
+  /* 週は、左から右へ流れる */
   .days {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    padding-top: 52px;
+  }
+  .days > .empty-days {
+    display: block;
+    margin: 6px 0;
+  }
+  .days > .empty-days b {
+    display: block;
+  }
+}
+/* 背の低い画面でも、3つの見出しが1画面に入るように詰める */
+@media (max-width: 859px) and (max-height: 860px) {
+  .falls {
+    height: 96px;
+    padding-top: 2px;
+  }
+  .page .item-row[data-flow] {
+    padding: 1px 0 9px 40px;
+  }
+  .three-columns h3 {
+    margin-top: 4px;
+    font-size: 21px;
+  }
+}
+@media (max-width: 859px) and (max-height: 700px) {
+  .falls {
+    height: 84px;
+  }
+  /* 残りの件数は見出しの横へ。開くと、いつもの場所に戻る */
+  .three-columns section {
     position: relative;
-    padding-left: 34px;
   }
-  .days > * {
-    position: relative;
-  }
-  .days > *::before {
-    content: '';
+  .three-columns h3 + * ~ details:not([open]) {
     position: absolute;
-    left: -26px;
-    top: 0;
-    bottom: -22px;
-    width: 10px;
-    border-inline: 2px solid var(--bank);
-    background: var(--stone);
+    top: -10px;
+    right: 0;
   }
-  .days > :last-child::before {
-    bottom: 0;
+  .three-columns h3 + * ~ details:not([open]) > summary {
+    font-size: 13px;
   }
-  .days > *::after {
-    content: '';
-    position: absolute;
-    left: -32px;
-    top: 7px;
-    width: 22px;
-    height: 22px;
-    border: 2px solid var(--bank);
-    border-radius: 50%;
-    background: var(--stone);
+  .three-columns h3 + * ~ details:not([open]) > summary::after {
+    content: none;
   }
-  .days > .empty-days::after {
-    left: -28px;
-    top: 5px;
-    width: 14px;
-    height: 14px;
+  .page .item-row[data-flow] {
+    padding-bottom: 7px;
   }
-  .days > :first-child::before {
-    background: linear-gradient(var(--deep) 26px, var(--stone) 26px);
-  }
-  .days > :first-child::after {
-    background: var(--deep);
+  .page .item-row small {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }
 
-/* 今日の行の左に、川と同じ水たまりを置く。大きいほど、先で多くが待っている */
-.item-row.has-pool {
-  position: relative;
-  padding-left: 48px;
+/* 人は、1人が1つの池 */
+.person {
+  background: none;
+  border-color: transparent;
+  color: #fff;
+  text-shadow:
+    0 0 6px #0b4a75,
+    0 1px 3px #0b4a75;
 }
-.pool-mark {
-  position: absolute;
-  left: 20px;
-  top: 50%;
-  width: var(--pool);
-  height: var(--pool);
-  border: 2px solid var(--bank);
-  border-radius: 50%;
-  background: var(--deep);
-  transform: translate(-50%, -50%);
+.person.is-me {
+  background: none;
+  color: #fff;
 }
-.pool-mark::after {
-  content: '';
-  position: absolute;
-  left: 50%;
-  bottom: -5px;
-  width: 14px;
-  height: 5px;
-  background: var(--gold);
-  outline: 1.5px solid var(--post);
-  transform: translateX(-50%);
+.person.is-dry {
+  color: var(--ink);
+  text-shadow:
+    0 0 5px var(--stone),
+    0 0 5px var(--stone);
 }
+.person.is-dragging {
+  box-shadow: none;
+}
+/* 札の下の縁が水門。黄はあなたの番、赤紫は相手の番。4つの画面で同じ */
+body[data-map='people'] .node.ready {
+  background: var(--rest);
+  color: var(--ink);
+  border-color: var(--post);
+  box-shadow: inset 0 -6px 0 var(--gold);
+}
+body[data-map='people'] .node.ready small {
+  color: var(--soft);
+}
+body[data-map='people'] .node.wait {
+  box-shadow: inset 0 -6px 0 var(--wait);
+}
+
 h3.is-mine::before,
 h3.is-theirs::before {
   content: '';

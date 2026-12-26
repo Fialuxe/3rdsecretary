@@ -877,13 +877,17 @@ try {
       assert.match(text, /ほかに今できること/);
       assert.ok(
         await phone.evaluate(() => {
-          const end = document.querySelector('nav').getBoundingClientRect().top;
+          // 下の帯の裏に隠れたものは、見えていない
+          const end = document
+            .querySelector('#page')
+            .getBoundingClientRect().bottom;
           return [...document.querySelectorAll('.three-columns h3')].every(
             (e) => e.getBoundingClientRect().bottom <= end,
           );
         }),
         '幅360、高さ640で、3つの見出しが見えない',
       );
+      await snap(phone, 'small-today');
     },
   );
   await check(

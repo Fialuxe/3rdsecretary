@@ -20,6 +20,7 @@ const FILES = [
   '/water.js',
   '/surface.js',
   '/dig.js',
+  '/ground.js',
   '/welcome.js',
 ];
 

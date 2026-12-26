@@ -483,6 +483,103 @@ try {
     await until(() => hasWater(old, 'book'), '水が見えない');
     await context.close();
   });
+  await check(
+    '今日の行にも同じ水と水門がある。終えると、先へ水が走り、何が動けるか言う。戻すと水も戻る',
+    async () => {
+      const today = await open(phoneSize);
+      await today.click('[data-tab=todo]');
+      await today.waitForSelector('.three-columns .check-row');
+      const rows = today.locator('.three-columns .check-row');
+      const id = await rows
+        .last()
+        .locator('[data-flow]')
+        .getAttribute('data-flow');
+      const line = today.locator(`[data-flow="${id}"]`).first();
+      const pool = async () => {
+        const box = await line.boundingBox();
+        return {
+          x: box.x + 5,
+          y: box.y + box.height / 2 - 11,
+          width: 12,
+          height: 12,
+        };
+      };
+      await until(
+        async () => (await countWater(today, await pool())) > 0.6,
+        '行の水たまりに水が来ない',
+      );
+      await today.locator(`[data-action="finish:${id}"]`).click();
+      await today.waitForSelector(`[data-action="unfinish:${id}"]`);
+      assert.match(await line.innerText(), /終わった/);
+      await today.waitForTimeout(600);
+      await today.locator(`[data-action="unfinish:${id}"]`).click();
+      await today.waitForSelector(`[data-action="finish:${id}"]`);
+      await today.context().close();
+    },
+  );
+  await check('送っても、水と行がずれない', async () => {
+    const small = await open({
+      ...phoneSize,
+      viewport: {width: 390, height: 480},
+    });
+    await small.click('[data-tab=todo]');
+    await small.waitForSelector('.check-row');
+    await small.waitForTimeout(1200);
+    const isWet = async () => {
+      await small.waitForTimeout(500);
+      const row = small.locator('.three-columns .check-row [data-flow]');
+      const box = await row.last().boundingBox();
+      return (
+        (await countWater(small, {
+          x: box.x + 7,
+          y: box.y + box.height / 2 - 9,
+          width: 10,
+          height: 8,
+        })) > 0.6
+      );
+    };
+    await until(isWet, '送る前の行に水がない');
+    await small.evaluate(() => {
+      document.querySelector('#page').scrollTop = 60;
+    });
+    assert.ok(await isWet(), '送ると、水が行から離れる');
+    await small.context().close();
+  });
+  await check(
+    '予定は今日まで水が来て、先の日は乾いている。人は池で、間の水門がだれの番かを示す',
+    async () => {
+      const seen = await open(phoneSize);
+      await seen.click('[data-tab=plan]');
+      await seen.waitForSelector('.falls');
+      await seen.waitForTimeout(900);
+      const days = seen.locator('[data-day]');
+      const lookAt = async (index) => {
+        const box = await days.nth(index).boundingBox();
+        return countWater(seen, {
+          x: box.x - 27,
+          y: box.y + 12,
+          width: 8,
+          height: 8,
+        });
+      };
+      assert.ok((await lookAt(0)) > 0.6, '今日に水がない');
+      if ((await days.count()) > 1) {
+        assert.ok((await lookAt(1)) < 0.2, '先の日に水がある');
+      }
+      await seen.click('[data-tab=people]');
+      await seen.waitForSelector('.person.is-me');
+      await seen.waitForTimeout(900);
+      const mine = await seen.locator('.person.is-me').boundingBox();
+      const water = await countWater(seen, {
+        x: mine.x + mine.width / 2 - 20,
+        y: mine.y + mine.height - 16,
+        width: 40,
+        height: 8,
+      });
+      assert.ok(water > 0.5, 'わたしの池に水がない');
+      await seen.context().close();
+    },
+  );
   await check('画面の誤りがない', async () => assert.deepEqual(errors, []));
 } finally {
   await browser.close();

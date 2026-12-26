@@ -4,6 +4,7 @@
  * 根拠は docs/07-river.md にある。
  */
 
+import {wander} from './ground.js';
 import {isYours, toJitter} from './river.js';
 import {CLIFF, VERTEX_SIZE, createSurface} from './surface.js';
 
@@ -78,6 +79,8 @@ const isCut = (first, second) =>
  * }} parts
  */
 export function createWater({area, water, gates, names, describe, escapeHtml}) {
+  /** 今いる場面。変わったら、前の場面の水は捨てる。 */
+  let scene = '';
   const surface = createSurface(water);
   const plain = surface ? null : water.getContext('2d');
   const ink = gates.getContext('2d');
@@ -166,6 +169,11 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
       const now = pools.get(pool.id);
       const ease = 1 - Math.exp(-step * 9);
       for (const axis of ['x', 'y', 'r']) {
+        if (river.isPinned && axis !== 'r') {
+          // 文字に合わせた場所なので、遅れて付いてこさせない
+          now[axis] = pool[axis];
+          continue;
+        }
         const goal =
           pool[axis] + (held?.id === pool.id ? (held[axis] ?? 0) : 0);
         const gap = goal - now[axis];
@@ -190,7 +198,13 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
     for (const channel of river.channels) {
       const now = streams.get(keyOf(channel));
       const from = pools.get(channel.from);
-      const isFlowing = channel.isWet && (!from || from.open > 0.55);
+      const isReached =
+        !channel.after ||
+        (streams.get(channel.after.key)?.reach ?? 1) >= channel.after.part;
+      const isFlowing =
+        channel.isWet &&
+        isReached &&
+        (!from || from.open > 0.55 || (channel.isFree && from.fill > 0.5));
       const long = Math.max(140, now.length ?? 200);
       now.reach = approach(
         now.reach,
@@ -214,11 +228,15 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
     const now = streams.get(keyOf(channel));
     const from = pools.get(channel.from);
     const to = pools.get(channel.to);
-    const stamp = [from?.x, from?.y, from?.r, to.x, to.y, to.r].join();
+    const stamp = [from?.x, from?.y, from?.r, to?.x, to?.y, to?.r].join();
     if (now.stamp !== stamp) {
       now.stamp = stamp;
       const mid = channel.points.slice(1, -1);
-      now.line = smooth(
+      now.line =
+        channel.line ??
+        (channel.isFree && wander([from, to], keyOf(channel), 5)) ??
+        null;
+      now.line ||= smooth(
         [
           from ? {x: from.x, y: from.y + from.r * 0.6} : {x: to.x, y: SPRING_Y},
           ...mid,
@@ -357,7 +375,7 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
     const ribbons = [];
     const blobs = [];
     const falls = [];
-    const wideOf = (p) => (p.isSea ? SEA_WIDTH : 1);
+    const wideOf = (p) => p.wide ?? (p.isSea ? SEA_WIDTH : 1);
     const springs = new Set();
     for (const channel of river.channels) {
       const now = trace(channel);
@@ -373,7 +391,8 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
       });
       if (now.reach > 0.01) {
         // 相手の水門で止まっている水は、流れずにたまっている
-        const isFlowing = now.reach < 1 || !from || from.open > 0.5;
+        const isFlowing =
+          now.reach < 1 || !from || from.open > 0.5 || channel.isFree;
         addRibbon(ribbons, now.line, {
           half: channel.half,
           reach: now.reach,
@@ -394,12 +413,18 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
           seed,
         });
       }
-      if (!channel.from && channel.isWet && !springs.has(channel.to)) {
-        springs.add(channel.to);
+      const mouth = channel.to || channel.when;
+      if (
+        !channel.from &&
+        channel.isWet &&
+        channel.isFall !== false &&
+        !springs.has(mouth)
+      ) {
+        springs.add(mouth);
         const half = channel.half + 13;
-        const {x} = to;
+        const {x} = channel.line ? channel.line[0] : to;
         const spring = {
-          id: channel.to,
+          id: mouth,
           x,
           y: SPRING_Y,
           r: half + 6,
@@ -498,25 +523,31 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
           plain.stroke();
         }
       }
-      for (const p of river.pools.values()) {
-        const now = pools.get(p.id);
+      for (const pool of river.pools.values()) {
+        const now = pools.get(pool.id);
         if (!isWet || now.fill > 0.01) {
-          const r = isWet
+          const radius = isWet
             ? now.r * (0.3 + 0.7 * Math.sqrt(now.fill))
             : now.r + 5;
-          drawBlob(plain, p.id, now.x, now.y, r, p.isSea ? 1.62 : 1);
+          const wide = pool.wide ?? (pool.isSea ? SEA_WIDTH : 1);
+          drawBlob(plain, pool.id, now.x, now.y, radius, wide);
           plain.fill();
         }
       }
     }
+    if (river.hasCliff === false) {
+      return;
+    }
     const {left, right} = river.lake;
     plain.fillRect(left, -2000, right - left, CLIFF.shore + 2000);
-    for (const c of river.channels.filter((x) => !x.from && x.isWet)) {
-      const {x} = pools.get(c.to);
+    for (const channel of river.channels.filter(
+      (x) => !x.from && x.isWet && x.isFall !== false,
+    )) {
+      const {x} = channel.line ? channel.line[0] : pools.get(channel.to);
       plain.fillRect(
-        x - c.half - 9,
+        x - channel.half - 9,
         CLIFF.shore,
-        c.half * 2 + 18,
+        channel.half * 2 + 18,
         SPRING_Y - CLIFF.shore,
       );
     }
@@ -564,47 +595,80 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
       if (!isMine && !isTheirs && !isLeaving) {
         continue;
       }
-      const size = clamp(camera.z * 1.15, 0.5, 1.25);
+      const size = river.gateSize ?? clamp(camera.z * 1.15, 0.5, 1.25);
       const outs = river.channels.filter((c) => c.from === pool.id);
       const half = Math.max(
         12 * size,
         ...outs.map((c) => (c.half + 7) * camera.z),
       );
-      const top = y + radius * 0.92 + 4 * size;
-      const thick = 8 * size;
-      const slide = now.open * half;
-      const post = 6 * size;
-      ink.fillStyle = isTheirs ? colors.wait : colors.gold;
-      ink.strokeStyle = colors.post;
-      ink.lineWidth = 1.6 * size;
-      for (const side of [-1, 1]) {
-        const wide = half - slide;
-        if (wide > 0.5) {
-          ink.beginPath();
-          ink.rect(
-            side < 0 ? x - half : x + half - wide,
-            top - thick / 2,
-            wide,
-            thick,
-          );
-          ink.fill();
-          ink.stroke();
-        }
-        ink.save();
-        ink.fillStyle = colors.post;
-        ink.beginPath();
-        ink.roundRect(
-          x + side * half - post / 2,
-          top - thick * 0.95,
-          post,
-          thick * 1.9,
-          2 * size,
-        );
-        ink.fill();
-        ink.restore();
-      }
+      const isTurned = pool.turn !== undefined;
+      drawGate({
+        x,
+        y,
+        away: radius * 0.92 + 4 * size,
+        turn: isTurned ? pool.turn : 0,
+        half: isTurned ? 9 * size : half,
+        size,
+        open: now.open,
+        color: isTheirs ? colors.wait : colors.gold,
+      });
+    }
+    for (const {at: id, toward, gate} of river.marks ?? []) {
+      const [here, there] = [pools.get(id), pools.get(toward)];
+      const angle = Math.atan2(there.y - here.y, there.x - here.x);
+      const {wide = 1} = river.pools.get(id);
+      const size = clamp(camera.z * 1.5, 0.6, 1.5);
+      // 横に長い池の、相手のほうを向いた縁
+      const edge =
+        here.r / Math.hypot(Math.cos(angle) / wide, Math.sin(angle) / 0.92);
+      drawGate({
+        x: here.x * camera.z + camera.x,
+        y: here.y * camera.z + camera.y,
+        away: edge * camera.z + 6 * size,
+        turn: angle - Math.PI / 2,
+        half: 13 * size,
+        size,
+        open: 0,
+        color: gate === 'other' ? colors.wait : colors.gold,
+      });
     }
   }
+  /**
+   * 水門を1つ描く。
+   * @param {{x: number, y: number, away: number, turn: number, half: number, size: number, open: number, color: string}} gate 場所は水たまりの真ん中。away だけ離れた所に、turn の向きで置く。
+   */
+  const drawGate = ({x, y, away, turn, half, size, open, color}) => {
+    const thick = 8 * size;
+    const post = 6 * size;
+    ink.save();
+    ink.translate(x, y);
+    ink.rotate(turn);
+    ink.fillStyle = color;
+    ink.strokeStyle = colors.post;
+    ink.lineWidth = 1.6 * size;
+    for (const side of [-1, 1]) {
+      const wide = half * (1 - open);
+      if (wide > 0.5) {
+        ink.beginPath();
+        ink.rect(side < 0 ? -half : half - wide, away - thick / 2, wide, thick);
+        ink.fill();
+        ink.stroke();
+      }
+    }
+    ink.fillStyle = colors.post;
+    for (const side of [-1, 1]) {
+      ink.beginPath();
+      ink.roundRect(
+        side * half - post / 2,
+        away - thick * 0.95,
+        post,
+        thick * 1.9,
+        2 * size,
+      );
+      ink.fill();
+    }
+    ink.restore();
+  };
 
   const ruler = document.createElement('canvas').getContext('2d');
   /**
@@ -664,6 +728,10 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
   };
   /** 名前を置く。文字の大きさは変えず、重なる時は大事でない方をしまう。 */
   function placeNames() {
+    if (scene !== 'river') {
+      placedAt = {...camera};
+      return;
+    }
     const taken = [];
     // 滝の上の名前は、横へ動いても左に残す
     placedAt = {...camera};
@@ -802,7 +870,7 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
     // 名前は、水と同じこまで動かす。横へ動く間はまとめてずらし、並べ直しは止まってから
     if (isStale || camera.z !== placedAt.z) {
       placeNames();
-    } else if (isMoved) {
+    } else if (isMoved && scene === 'river') {
       names.style.transform = `translate(${camera.x - placedAt.x}px,${camera.y - placedAt.y}px)`;
       placeLakeName();
     }
@@ -821,6 +889,8 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
         time: clock,
         colors,
         isFresh,
+        hasCliff: river.hasCliff !== false,
+        bank: river.bank ?? 0,
         ring: {x: ring.x, y: ring.y, age, power: age < 1.2 ? 1 : 0},
       });
     } else if (isFresh) {
@@ -847,7 +917,8 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
       frame = requestAnimationFrame(tick);
       return;
     }
-    const step = Math.min(0.1, (now - drawnAt) / 1000 || 0.016);
+    // 重い時は、こまの時刻が描き始めより前になる。水を後ろへ進めない
+    const step = clamp((now - drawnAt) / 1000 || 0.016, 0, 0.1);
     drawnAt = now;
     let isMoving = false;
     if (calm.matches) {
@@ -902,21 +973,37 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
       wake();
     }
   });
-  new ResizeObserver(() => {
+  const watcher = new ResizeObserver(() => {
     if (isShown) {
       isStale = true;
       wake();
     }
-  }).observe(area);
+  });
+  watcher.observe(area);
 
   return {
     /**
      * 新しい形を渡す。前の様子から、今の様子へ水が動く。
      * @param {!import('./river.js').River} next
-     * @param {{selectedId: ?string, isFirst: boolean}} options isFirst なら、滝から水を流して見せる。
+     * @param {{selectedId: ?string, isFirst: boolean, place: string, host: !HTMLElement}} options isFirst なら、滝から水を流して見せる。place は場面の名前、host は水を敷く枠。
      */
-    show(next, {selectedId, isFirst}) {
+    show(next, {selectedId, isFirst, place, host}) {
+      const isMovedIn = place !== scene;
       river = next;
+      if (host !== area) {
+        watcher.unobserve(area);
+        area = host;
+        area.prepend(water, gates);
+        watcher.observe(area);
+      }
+      if (isMovedIn) {
+        scene = place;
+        held = null;
+        hole = null;
+        pools.clear();
+        streams.clear();
+        names.innerHTML = '';
+      }
       selected = selectedId;
       for (const id of pools.keys()) {
         if (!next.pools.has(id)) {
@@ -929,7 +1016,7 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
             x: pool.x,
             y: pool.y,
             // 穴を掘った所なら、その大きさから。ほかは小さい所からふくらむ
-            r: isFirst ? pool.r : 6,
+            r: isFirst || isMovedIn || next.isPinned ? pool.r : 6,
             fill: 0,
             open: 0,
           });
@@ -949,7 +1036,13 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
         // 途中の通り道が変わることがあるので、線は引き直す
         streams.get(key).stamp = '';
       }
-      writeNames();
+      if (scene === 'river') {
+        writeNames();
+      }
+      if (isMovedIn && !isFirst) {
+        // 見慣れた場所へ戻った時は、流し直さず、続きから見せる
+        settle();
+      }
       isStale = true;
       isShown = true;
       wake();

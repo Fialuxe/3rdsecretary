@@ -16,7 +16,7 @@ precision mediump sampler2D;
 uniform sampler2D uNoise,uMask;
 uniform vec2 uView;
 uniform vec3 uCam;
-uniform float uTime,uGrow,uLeast,uRatio,uDark,uRim;
+uniform float uTime,uGrow,uLeast,uRatio,uDark,uRim,uCliff;
 uniform vec3 uLand,uBank,uStone,uShallow,uDeep,uLight,uRock;
 uniform vec4 uRing;
 `;
@@ -71,7 +71,7 @@ void main(){
   vec2 m=texture(uMask,vec2(px.x,uView.y-px.y)/uView).rg;
   float bed=m.g*m.g*64.-uRim;
   float wet=m.r*m.r*64.-2.;
-  if(w.y<${LIP}){
+  if(uCliff>.5&&w.y<${LIP}){
     wet=max(wet,(${SHORE}+6.*sin(w.x/61.)+3.*sin(w.x/23.+1.)-w.y)*uCam.z);
   }
   vec4 grain=texture(uNoise,w/210.);
@@ -79,6 +79,9 @@ void main(){
   float edge=w.x/170.;
   float foot=${FOOT}+20.*(texture(uNoise,vec2(edge,.2)).r-.5);
   float lip=${LIP}+7.*(texture(uNoise,vec2(edge,.7)).r-.5);
+  if(uCliff<.5){
+    foot=lip=-1e6;
+  }
   if(w.y<foot+26.){
     if(w.y>lip&&w.y<foot){
       col=rockAt(w,(w.y-lip)/(foot-lip));
@@ -447,13 +450,24 @@ export function createSurface(canvas) {
     },
     /**
      * 1こま描く。
-     * @param {{camera: {x: number, y: number, z: number}, wide: number, high: number, ratio: number, time: number, colors: *, ring: *, isFresh: boolean}} scene isFresh は、形かカメラが変わったかどうか。
+     * @param {{camera: {x: number, y: number, z: number}, wide: number, high: number, ratio: number, time: number, colors: *, ring: *, isFresh: boolean, hasCliff: boolean, bank: number}} scene isFresh は、形かカメラが変わったかどうか。bank は岸の幅。0なら、寄り具合で決める。
      */
-    draw({camera, wide, high, ratio, time, colors, ring, isFresh}) {
+    draw({
+      camera,
+      wide,
+      high,
+      ratio,
+      time,
+      colors,
+      ring,
+      isFresh,
+      hasCliff,
+      bank,
+    }) {
       if (glass.isContextLost() || !given) {
         return;
       }
-      const rim = Math.max(2.5, Math.min(8, camera.z * 11));
+      const rim = bank || Math.max(2.5, Math.min(8, camera.z * 11));
       const begin = (name, grow = 0) => {
         const {program, spots} = kit.passes[name];
         glass.useProgram(program);
@@ -464,6 +478,7 @@ export function createSurface(canvas) {
         glass.uniform1f(spots.uTime, time);
         glass.uniform1f(spots.uRatio, ratio);
         glass.uniform1f(spots.uRim, rim);
+        glass.uniform1f(spots.uCliff, hasCliff ? 1 : 0);
         glass.uniform1f(spots.uGrow, grow);
         glass.uniform1f(spots.uLeast, 2 / camera.z);
         glass.uniform1f(spots.uDark, colors.isDark ? 1 : 0);
@@ -492,7 +507,7 @@ export function createSurface(canvas) {
         glass.enable(glass.BLEND);
         glass.blendEquation(glass.MAX);
         for (const [target, grow, isBed] of [
-          [kit.bed, 5 + rim / camera.z, true],
+          [kit.bed, (bank ? 1.5 / camera.z : 5) + rim / camera.z, true],
           [kit.water, 2 / camera.z, false],
         ]) {
           glass.colorMask(!isBed, isBed, false, false);

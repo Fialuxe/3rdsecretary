@@ -4,7 +4,7 @@
 
 **English** | [日本語](README.ja.md)
 
-![Three Acasic screens. Today's tasks and the people you are waiting for. A graph of what comes after what. A guess waiting for a yes or no.](docs/images/around.en.png)
+![Three Acasic screens. Today's tasks and the people you are waiting for, fed by a waterfall. A river running through what comes after what. A pond for each person, with gates between them.](docs/images/around.en.png)
 
 <sub>The real app with sample data. The interface is in Japanese.</sub>
 
@@ -92,10 +92,10 @@ Scan the QR code. The welcome screen asks for your name and your first task, the
 
 | Tab | What it shows |
 |---|---|
-| 今日 (Today) | Today's tasks, people you are waiting for, and open decisions |
+| 今日 (Today) | Today's tasks, people you are waiting for, and open decisions, each fed by the same waterfall. Finish one and the water runs on |
 | 川 (River) | Water falls from today and runs as far as things are done. Each closed gate is someone's turn; your answer opens yours. Double-tap the ground to dig a new task, or pull water out of a pool to make the next one |
-| 予定 (Schedule) | One day, a week, a month, or everything up to the last deadline |
-| 人 (People) | Tasks placed near the person they concern |
+| 予定 (Schedule) | One day, a week, a month, or everything up to the last deadline. The water has reached today |
+| 人 (People) | A pond for each person, with tasks placed near the person they concern. A closed gate shows whose turn it is |
 
 Settings also opens three other views: the project list, a map of everything, and the order of steps down to a goal.
 
