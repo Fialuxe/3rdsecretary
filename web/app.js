@@ -2054,7 +2054,6 @@ function renderCare() {
     )
     .join('')}</div>
   ${days.length ? renderFold('care-days', `この2週間に付けた日 ${days.length}日`, `<div class="history">${days.map((d) => `<div><time>${core.formatMonthDay(d)}</time><span>${DAY_LABELS[care.getDay(d)]}</span></div>`).join('')}</div>`) : ''}
-  <h3>話せるところ</h3><p>よりそいホットライン <a href="tel:0120279338">0120-279-338</a><br><span class="muted">24時間、無料</span></p><p>こころの健康相談統一ダイヤル <a href="tel:0570064556">0570-064-556</a><br><span class="muted">時間は地域で違います。通話料がかかります</span></p><p>命が危ない時は <a href="tel:119">119</a></p><p><a href="https://www.mhlw.go.jp/mamorouyokokoro/" target="_blank" rel="noreferrer">ほかの窓口（厚生労働省）</a></p>
   <details data-fold="care-edit" ${written.length && !openFolds.has('care-edit') ? '' : 'open'}><summary>控えを書く</summary><p class="muted">調子のよい時に、自分の言葉で書いておきます。空の欄があってもかまいません。</p>${PLAN_FIELDS.map(([k, label, example]) => `<label>${label}<textarea data-care="${k}" rows="2" maxlength="1000" placeholder="${example}">${escapeHtml(plan[k])}</textarea></label>`).join('')}<div class="button-row">${renderButton('care-written', '書き終わった', 'primary')}</div></details>
   ${written.length || days.length ? `<div class="button-row">${renderButton('copy-care', '家族や主治医に見せる文を写す')}</div>` : ''}
   <p class="muted">病気かどうかを調べるものではありません。Museの道具には出ません。あなたのリンクを持つ人は読めます。</p>`,
