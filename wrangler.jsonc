@@ -6,13 +6,17 @@
   "preview_urls": false,
   "send_metrics": false,
   // 記録は worker/index.js が書く1行だけ。要求の見出しなどは残さない
-  "observability": { "enabled": true, "redact_query_string": true, "logs": { "enabled": true, "invocation_logs": false } },
+  "observability": {
+    "enabled": true,
+    "redact_query_string": true,
+    "logs": {"enabled": true, "invocation_logs": false},
+  },
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
-  "build": { "command": "node worker/pack.mjs", "watch_dir": "web" },
-  "durable_objects": { "bindings": [{ "name": "BOOK", "class_name": "Book" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Book"] }],
+  "build": {"command": "node worker/pack.mjs", "watch_dir": "web"},
+  "durable_objects": {"bindings": [{"name": "BOOK", "class_name": "Book"}]},
+  "migrations": [{"tag": "v1", "new_sqlite_classes": ["Book"]}],
   // 改善の要望の置き場所。項目や出来事は入らない
-  "kv_namespaces": [{ "binding": "REQUESTS" }]
+  "kv_namespaces": [{"binding": "REQUESTS"}],
   // 鍵 KEY は、ここに書かず `npm run setup` で入れる
 }

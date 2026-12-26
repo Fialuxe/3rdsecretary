@@ -1,39 +1,155 @@
 // 改善の要望と、自動で直す時の関門。例は 2026-12-26 に本当にあったこと（人の名前は除いた）
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ask } from '../worker/request.js';
-import { gate, reply } from '../scripts/gate.js';
+import {ask} from '../worker/request.js';
+import {gate, reply} from '../scripts/gate.js';
 // 書いた直後の一覧と読み出しが、古いままのKV。本番で起きる
-function lazy() { const now = new Map(), old = new Map(); return { now, settle() { for (const [k, v] of now) old.set(k, v); }, async put(k, v) { now.set(k, v); }, async get(k) { return old.has(k) ? JSON.parse(old.get(k)) : null; }, async list({ prefix }) { return { keys: [...old.keys()].filter(k => k.startsWith(prefix)).map(name => ({ name })) }; } }; }
-const shelf = () => { const m = new Map(); return { m, keep: async r => { if (!m.has(r.id)) m.set(r.id, r); }, all: async () => [...m.values()] }; };
-const one = { title: 'Cronで直す', text: '却下できる構造で' }, idOf = t => /［([\w-]+)］/.exec(t)[1];
+function lazy() {
+  const now = new Map();
+  const old = new Map();
+  return {
+    now,
+    settle() {
+      for (const [k, v] of now) {
+        old.set(k, v);
+      }
+    },
+    async put(k, v) {
+      now.set(k, v);
+    },
+    async get(k) {
+      return old.has(k) ? JSON.parse(old.get(k)) : null;
+    },
+    async list({prefix}) {
+      return {
+        keys: [...old.keys()]
+          .filter((k) => k.startsWith(prefix))
+          .map((name) => ({name})),
+      };
+    },
+  };
+}
+const shelf = () => {
+  const m = new Map();
+  return {
+    m,
+    keep: async (r) => {
+      if (!m.has(r.id)) {
+        m.set(r.id, r);
+      }
+    },
+    all: async () => [...m.values()],
+  };
+};
+const one = {title: 'Cronで直す', text: '却下できる構造で'};
+const idOf = (t) => /［([\w-]+)］/.exec(t)[1];
 
 test('実例: 要望を出した直後に読み戻すと、返事がなくても出る', async () => {
-  const kv = lazy(), db = shelf(), sent = await ask(kv, db, one), back = await ask(kv, db, {}); assert.match(back.text, /要望 1件/); assert.match(back.text, /Cronで直す.*まだ返事はない/); assert.ok(kv.now.has(`r:${idOf(sent.text)}`));
-  assert.match((await ask(kv, db, one)).text, /もう届いています/); assert.equal(db.m.size, 1);
+  const kv = lazy();
+  const db = shelf();
+  const sent = await ask(kv, db, one);
+  const back = await ask(kv, db, {});
+  assert.match(back.text, /要望 1件/);
+  assert.match(back.text, /Cronで直す.*まだ返事はない/);
+  assert.ok(kv.now.has(`r:${idOf(sent.text)}`));
+  assert.match((await ask(kv, db, one)).text, /もう届いています/);
+  assert.equal(db.m.size, 1);
 });
 test('前の版で出した要望（KVにだけある）も読め、同じ中身は増えない', async () => {
-  const first = lazy(), id = idOf((await ask(first, shelf(), one)).text); first.settle(); const db = shelf(); assert.match((await ask(first, db, {})).text, /要望 1件/); assert.equal(idOf((await ask(first, db, one)).text), id);
+  const first = lazy();
+  const id = idOf((await ask(first, shelf(), one)).text);
+  first.settle();
+  const db = shelf();
+  assert.match((await ask(first, db, {})).text, /要望 1件/);
+  assert.equal(idOf((await ask(first, db, one)).text), id);
 });
 test('却下の理由、承認待ち、何をどう確かめたかが、Museから読める', async () => {
-  const kv = lazy(), db = shelf(), id = idOf((await ask(kv, db, one)).text), see = async a => { await kv.put(`a:${id}`, JSON.stringify({ at: '2026-12-26T00:00:00Z', ...a })); kv.settle(); return (await ask(kv, db, {})).text; };
-  assert.match(await see({ state: 'wont', text: '今の7日の枠で足りる' }), /直さない.*今の7日の枠で足りる/); assert.match(await see({ state: 'hold', text: '保存の形が変わる' }), /本人の承認待ち.*保存の形/); assert.match(await see({ state: 'done', text: '足した', checked: '試験3件' }), /直した.*足した。確かめたこと: 試験3件/);
+  const kv = lazy();
+  const db = shelf();
+  const id = idOf((await ask(kv, db, one)).text);
+  const see = async (a) => {
+    await kv.put(`a:${id}`, JSON.stringify({at: '2026-12-26T00:00:00Z', ...a}));
+    kv.settle();
+    return (await ask(kv, db, {})).text;
+  };
+  assert.match(
+    await see({state: 'wont', text: '今の7日の枠で足りる'}),
+    /直さない.*今の7日の枠で足りる/,
+  );
+  assert.match(
+    await see({state: 'hold', text: '保存の形が変わる'}),
+    /本人の承認待ち.*保存の形/,
+  );
+  assert.match(
+    await see({state: 'done', text: '足した', checked: '試験3件'}),
+    /直した.*足した。確かめたこと: 試験3件/,
+  );
 });
 test('返事: 却下には理由が要り、「直した」は手では書けない', () => {
-  assert.ok(reply('wont', '不要').bad); assert.ok(reply('done', '直しました。試験も通っています').bad); assert.ok(reply('nani', 'x'.repeat(30)).bad);
-  for (const s of ['wont', 'ask', 'hold']) assert.equal(reply(s, '実例がなく、今ある7日の枠で同じことができる').bad, undefined);
+  assert.ok(reply('wont', '不要').bad);
+  assert.ok(reply('done', '直しました。試験も通っています').bad);
+  assert.ok(reply('nani', 'x'.repeat(30)).bad);
+  for (const s of ['wont', 'ask', 'hold']) {
+    assert.equal(
+      reply(s, '実例がなく、今ある7日の枠で同じことができる').bad,
+      undefined,
+    );
+  }
 });
-const small = [{ path: 'web/core.js', add: 12, del: 3 }, { path: 'test/core.test.js', add: 6, del: 0 }];
+const small = [
+  {path: 'web/core.js', add: 12, del: 3},
+  {path: 'test/core.test.js', add: 6, del: 0},
+];
 test('関門: 小さく、先に受け入れ確認があり、直す前は落ちる時だけ自動で通る', () => {
-  assert.deepEqual(gate(small, { failedBefore: true }), []); assert.match(gate(small, { failedBefore: false }).join(), /直す前でも通る/); assert.match(gate([small[0]], { failedBefore: true }).join(), /受け入れ確認がない/);
+  assert.deepEqual(gate(small, {failedBefore: true}), []);
+  assert.match(gate(small, {failedBefore: false}).join(), /直す前でも通る/);
+  assert.match(
+    gate([small[0]], {failedBefore: true}).join(),
+    /受け入れ確認がない/,
+  );
 });
 test('関門: 鍵、保存、設定、関門そのもの、今ある試験の書き換え、大きな変更は、本人の承認待ちになる', () => {
-  for (const path of ['worker/index.js', 'worker/request.js', 'web/remote.js', 'wrangler.jsonc', 'package.json', 'package-lock.json', 'scripts/gate.js', 'scripts/ship.mjs', 'CLAUDE.md', '.claude/settings.json', 'test/request.test.js', 'atarashii.js']) assert.match(gate([...small, { path, add: 1, del: 0 }], { failedBefore: true }).join(), /承認/, path);
-  assert.match(gate([small[0], { path: 'test/core.test.js', add: 6, del: 1 }], { failedBefore: true }).join(), /今ある試験/); assert.match(gate([{ path: 'web/app.js', add: 200, del: 0 }, small[1]], { failedBefore: true }).join(), /大きい/);
+  for (const path of [
+    'worker/index.js',
+    'worker/request.js',
+    'web/remote.js',
+    'wrangler.jsonc',
+    'package.json',
+    'package-lock.json',
+    'scripts/gate.js',
+    'scripts/ship.mjs',
+    'CLAUDE.md',
+    '.claude/settings.json',
+    'test/request.test.js',
+    'atarashii.js',
+  ]) {
+    assert.match(
+      gate([...small, {path, add: 1, del: 0}], {failedBefore: true}).join(),
+      /承認/,
+      path,
+    );
+  }
+  assert.match(
+    gate([small[0], {path: 'test/core.test.js', add: 6, del: 1}], {
+      failedBefore: true,
+    }).join(),
+    /今ある試験/,
+  );
+  assert.match(
+    gate([{path: 'web/app.js', add: 200, del: 0}, small[1]], {
+      failedBefore: true,
+    }).join(),
+    /大きい/,
+  );
 });
 test('本人が承認した時は、範囲と大きさの関門だけが開く。試験がない変更は承認があっても通らない', () => {
-  const big = [{ path: 'worker/index.js', add: 300, del: 20 }, small[1]]; assert.deepEqual(gate(big, { failedBefore: true, approved: true }), []); assert.equal(gate([big[0]], { failedBefore: true, approved: true }).length, 1); assert.equal(gate(big, { failedBefore: false, approved: true }).length, 1);
+  const big = [{path: 'worker/index.js', add: 300, del: 20}, small[1]];
+  assert.deepEqual(gate(big, {failedBefore: true, approved: true}), []);
+  assert.equal(gate([big[0]], {failedBefore: true, approved: true}).length, 1);
+  assert.equal(gate(big, {failedBefore: false, approved: true}).length, 1);
 });
 test('要望を出した時の返事が、実際に見る回数（週1回）と合っている', async () => {
-  const { text } = await ask(lazy(), shelf(), one); assert.match(text, /週1回（月曜の朝）/); assert.doesNotMatch(text, /1日1回/);
+  const {text} = await ask(lazy(), shelf(), one);
+  assert.match(text, /週1回（月曜の朝）/);
+  assert.doesNotMatch(text, /1日1回/);
 });

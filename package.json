@@ -2,7 +2,9 @@
   "name": "third-secretary",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.19" },
+  "engines": {
+    "node": ">=22.19"
+  },
   "scripts": {
     "test": "node --test test/*.test.js",
     "test:worker": "node test/worker.mjs",
@@ -17,6 +19,11 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "eslint-plugin-jsdoc": "^65.10.1",
+    "globals": "^17.15.1",
+    "prettier": "^3.10.3",
     "qrcode": "^1.5.4",
     "wrangler": "^4.177.0"
   }
