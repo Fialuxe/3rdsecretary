@@ -7,7 +7,7 @@ import * as core from './core.js';
 
 /**
  * 1人と、わたしとの間にあるタスク。theirs は、その人の側にあるもの全部。name が空の時は、わたしだけのもの。
- * @typedef {{name: string, items: !Array<!core.Node>, theirs: !Array<!core.Node>}} Place
+ * @typedef {{name: string, items: !Array<!core.Node>, theirs: !Array<!core.Node>, nowCount?: number}} Place
  */
 
 /** 名前の後ろに付く呼び方。付けても付けなくても、同じ人とみなす。 */
@@ -481,9 +481,12 @@ function arrangePeople(clusters, own, screen) {
 export function layoutPeople(places, options) {
   // 文字が読める大きさで全員が入るまで、出す札を減らす。寄った時は、多く出す
   const plan = (limit, own) =>
-    places.map(({name, items}) => {
+    places.map(({name, items, nowCount = Infinity}) => {
       const isMine = !name;
-      const most = isMine ? own : limit;
+      // 引いて見ている時は、わたしだけのものは、今できるものだけ
+      const most = isMine
+        ? Math.min(own, options.isClose ? Infinity : nowCount)
+        : limit;
       let room =
         most - items.filter((n) => options.isPlaced(n.id, name)).length;
       const shown = items.filter(

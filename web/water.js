@@ -175,10 +175,10 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
           continue;
         }
         const goal =
-          pool[axis] + (held?.id === pool.id ? (held[axis] ?? 0) : 0);
+          pool[axis] + (held?.ids.has(pool.id) ? (held[axis] ?? 0) : 0);
         const gap = goal - now[axis];
         if (Math.abs(gap) > 0.4) {
-          now[axis] += held?.id === pool.id ? gap : gap * ease;
+          now[axis] += held?.ids.has(pool.id) ? gap : gap * ease;
           isMoving = true;
         } else {
           now[axis] = goal;
@@ -221,6 +221,23 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
   }
 
   /**
+   * 決まった道のある水路。持ち上げている間は、両端に付いてくる。
+   * @param channel
+   * @param from
+   * @param to
+   * @return {!Array<{x: number, y: number}>}
+   */
+  function carryLine(channel, from, to) {
+    const ends = [channel.from, channel.to].filter((id) => held?.ids.has(id));
+    if (!ends.length || !from || !to) {
+      return channel.line;
+    }
+    return ends.length > 1
+      ? channel.line.map(({x, y}) => ({x: x + held.x, y: y + held.y}))
+      : wander([from, to], keyOf(channel), 4);
+  }
+
+  /**
    * 水路の中心の線を、今の水たまりの場所から引き直す。
    * @param channel
    */
@@ -232,10 +249,7 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
     if (now.stamp !== stamp) {
       now.stamp = stamp;
       const mid = channel.points.slice(1, -1);
-      now.line =
-        channel.line ??
-        (channel.isFree && wander([from, to], keyOf(channel), 5)) ??
-        null;
+      now.line = channel.line && carryLine(channel, from, to);
       now.line ||= smooth(
         [
           from ? {x: from.x, y: from.y + from.r * 0.6} : {x: to.x, y: SPRING_Y},
@@ -613,25 +627,6 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
         color: isTheirs ? colors.wait : colors.gold,
       });
     }
-    for (const {at: id, toward, gate} of river.marks ?? []) {
-      const [here, there] = [pools.get(id), pools.get(toward)];
-      const angle = Math.atan2(there.y - here.y, there.x - here.x);
-      const {wide = 1} = river.pools.get(id);
-      const size = clamp(camera.z * 1.5, 0.6, 1.5);
-      // 横に長い池の、相手のほうを向いた縁
-      const edge =
-        here.r / Math.hypot(Math.cos(angle) / wide, Math.sin(angle) / 0.92);
-      drawGate({
-        x: here.x * camera.z + camera.x,
-        y: here.y * camera.z + camera.y,
-        away: edge * camera.z + 6 * size,
-        turn: angle - Math.PI / 2,
-        half: 13 * size,
-        size,
-        open: 0,
-        color: gate === 'other' ? colors.wait : colors.gold,
-      });
-    }
   }
   /**
    * 水門を1つ描く。
@@ -956,8 +951,8 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
   function settle() {
     for (const pool of river.pools.values()) {
       Object.assign(pools.get(pool.id), {
-        x: pool.x + (held?.id === pool.id ? held.x : 0),
-        y: pool.y + (held?.id === pool.id ? held.y : 0),
+        x: pool.x + (held?.ids.has(pool.id) ? held.x : 0),
+        y: pool.y + (held?.ids.has(pool.id) ? held.y : 0),
         r: pool.r,
         fill: pool.fill,
         open: +(pool.gate === 'open'),
@@ -1087,7 +1082,7 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
      * @param y
      */
     hold(id, x = 0, y = 0) {
-      held = id ? {id, x, y} : null;
+      held = id ? {ids: new Set([id].flat()), x, y} : null;
       isStale = true;
       wake();
     },

@@ -1266,7 +1266,18 @@ header button:focus-visible {
   overflow: hidden;
   overflow-wrap: anywhere;
 }
+.world.has-room .node.is-outer b {
+  margin-right: max(-110px, var(--x) + 168px - var(--right));
+}
+.world.has-room .node.is-outer.is-leaning b {
+  margin: 0 0 0 max(-110px, var(--left) - var(--x));
+}
+body[data-map='people'] .node b {
+  flex-shrink: 0;
+  word-break: auto-phrase;
+}
 body[data-map='people'] .node small {
+  flex-shrink: 0;
   font-size: var(--when, 14px);
 }
 /* 引いた時も、題は2行まで切らずに出す。題が読めないほど引いたら、人だけにする */
@@ -2061,6 +2072,9 @@ body[data-map='river'] #person-button {
   }
 }
 
+body:not([data-tab='map']) .minimap {
+  display: none;
+}
 /* 人は、1人が1つの池 */
 .person {
   background: none;
@@ -2083,18 +2097,52 @@ body[data-map='river'] #person-button {
 .person.is-dragging {
   box-shadow: none;
 }
-/* 札の下の縁が水門。黄はあなたの番、赤紫は相手の番。4つの画面で同じ */
-body[data-map='people'] .node.ready {
-  background: var(--rest);
+/* 人の札は、土に置いた水たまりと名前。今日の行、川の名前と同じ形 */
+body[data-map='people'] .node:not(.is-more) {
+  padding: 4px 2px 4px 36px;
+  background: none;
+  border-color: transparent;
+  border-style: solid;
   color: var(--ink);
-  border-color: var(--post);
-  box-shadow: inset 0 -6px 0 var(--gold);
+  justify-content: center;
+  text-shadow:
+    0 0 4px var(--land),
+    0 0 4px var(--land);
 }
-body[data-map='people'] .node.ready small {
+body[data-map='people'] .node.is-leaning {
+  padding: 4px 36px 4px 2px;
+  text-align: right;
+}
+body[data-map='people'] .node small {
   color: var(--soft);
 }
-body[data-map='people'] .node.wait {
-  box-shadow: inset 0 -6px 0 var(--wait);
+body[data-map='people'] .node.wait small {
+  color: var(--wait);
+}
+body[data-map='people'] .node:is(.rest, .open) {
+  color: var(--soft);
+}
+/* だれに関わるかの点線は、選んだ時だけ。水のつながりと見分けがつくように */
+.world path.near-line.is-other:not(.is-shown) {
+  display: none;
+}
+
+/* 予定の行。丸を押すと、その場で終わる */
+.schedule-row .check-row {
+  flex: 1;
+  min-width: 0;
+}
+.schedule-row .check-row .item-row {
+  padding-left: 38px;
+}
+.schedule-row .check i {
+  margin-top: 0;
+  border-color: var(--line);
+}
+.schedule-row .is-done .check i {
+  border-color: var(--deep);
+  background: var(--deep);
+  font-size: 14px;
 }
 
 h3.is-mine::before,

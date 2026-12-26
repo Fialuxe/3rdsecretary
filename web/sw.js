@@ -21,6 +21,7 @@ const FILES = [
   '/surface.js',
   '/dig.js',
   '/ground.js',
+  '/relay.js',
   '/welcome.js',
 ];
 

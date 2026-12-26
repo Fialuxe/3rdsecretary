@@ -1,0 +1,142 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import * as core from '../web/core.js';
+import {arrangeHandovers, buildRelay, listHandovers} from '../web/relay.js';
+import {createBook, TEST_DAY} from './data.js';
+
+const PEOPLE = ['乙さん', '甲さん', ''];
+/**
+ * 図→下書き→乙さんに読んでもらう→直す。甲さんの返事→契約。本はどこにもつながらない。
+ * @param {...string} ended 終わっているもの。
+ */
+const read = (...ended) => {
+  const book = createBook(
+    [
+      ['fig'],
+      ['draft'],
+      ['read', {kind: 'wait', who: '乙さん'}],
+      ['fix'],
+      ['reply', {kind: 'wait', who: '甲さん'}],
+      ['sign'],
+      ['book'],
+    ].map(([id, more = {}]) => [
+      id,
+      ended.includes(id) ? {...more, done: true} : more,
+    ]),
+    [
+      ['fig', 'draft'],
+      ['draft', 'read'],
+      ['read', 'fix'],
+      ['reply', 'sign'],
+    ],
+  );
+  const state = book.s;
+  return {state, view: core.buildView(state, TEST_DAY)};
+};
+const connect = ({state, view}, isPlaced = () => false) => {
+  const pick = (ids) =>
+    ids
+      .map((id) => core.findItem(state, id))
+      .filter((node) => !core.isClosed(state, node));
+  const {places, pairs} = arrangeHandovers(
+    state,
+    view,
+    [
+      {name: '乙さん', items: pick(['read']), theirs: []},
+      {name: '甲さん', items: pick(['reply']), theirs: []},
+      {
+        name: '',
+        items: pick(['fig', 'draft', 'fix', 'sign', 'book']),
+        theirs: [],
+      },
+    ],
+    isPlaced,
+  );
+  const tasks = new Map(
+    places.flatMap(({name, items}) => items.map((node) => [node.id, {name}])),
+  );
+  const edges = listHandovers(state, view, {
+    people: new Map(PEOPLE.map((name) => [name, true])),
+    tasks,
+    pairs,
+  });
+  return {
+    places,
+    pairs,
+    edges: edges.map(({from, to, isWet}) => `${from}${isWet ? '=' : '-'}${to}`),
+  };
+};
+
+test('水は、今その番の人の池から出る。乾いた川底は、次に行く所へ続く', () => {
+  const {edges} = connect(read());
+  assert.ok(edges.includes('@=fig'), 'わたしの番に水がない');
+  assert.ok(edges.includes('fig-read'), '終えると近づく、相手の用事へ続かない');
+  assert.ok(edges.includes('read-@乙さん'));
+  assert.ok(edges.includes('@甲さん=reply'), '相手の番に水がない');
+  assert.ok(edges.includes('reply-sign'), '返事で動く用事へ続かない');
+  assert.ok(!edges.some((edge) => /@乙さん=/.test(edge)), 'まだの人に水がある');
+});
+test('わたしが終えると、水は相手の池に移る。つながりのない用事は、だれにも結ばない', () => {
+  const {edges} = connect(read('fig', 'draft'));
+  assert.ok(edges.includes('@乙さん=read'));
+  assert.ok(edges.includes('read-fix'));
+  assert.deepEqual(
+    edges.filter((edge) => edge.includes('book')),
+    ['@=book'],
+  );
+});
+test('本人が置いた用事は、つながりがあっても列へ動かさない', () => {
+  const {places} = connect(read(), (id) => id === 'fig');
+  assert.ok(places.at(-1).items.some((node) => node.id === 'fig'));
+  assert.ok(!places[0].items.some((node) => node.id === 'fig'));
+});
+test('水は、用事の名前の上を通らない', () => {
+  const {state, view} = read();
+  const size = {w: 168, h: 76};
+  const boxes = {
+    fig: {x: -444, y: -38},
+    book: {x: -252, y: -38},
+    draft: {x: 84, y: -38},
+    fix: {x: 276, y: -38},
+    read: {x: -84, y: -296},
+    reply: {x: -84, y: 220},
+    sign: {x: -84, y: 130},
+  };
+  const tasks = new Map(
+    Object.entries(boxes).map(([id, box]) => [
+      id,
+      {...box, ...size, name: {read: '乙さん', reply: '甲さん'}[id] ?? ''},
+    ]),
+  );
+  const {river, leaning} = buildRelay(state, view, {
+    people: new Map([
+      ['', {x: -70, y: -44, w: 140, h: 88}],
+      ['乙さん', {x: -70, y: -398, w: 140, h: 88}],
+      ['甲さん', {x: -70, y: 310, w: 140, h: 88}],
+    ]),
+    tasks,
+    pairs: new Map([
+      ['read', 'fig'],
+      ['reply', 'sign'],
+    ]),
+    toPondId: (name) => `near/${name}`,
+    countBehind: () => 1,
+    isHolding: (name) => name !== '乙さん',
+  });
+  assert.equal(river.pools.get('near/乙さん').fill, 0);
+  assert.equal(river.pools.get('near/甲さん').fill, 1);
+  for (const {from, to, line} of river.channels) {
+    for (const {x, y} of line) {
+      const hit = [...tasks].find(([id, box]) => {
+        const left = box.x + (leaning.has(id) ? 0 : 44);
+        return (
+          x > left &&
+          x < left + box.w - 44 &&
+          y > box.y + 4 &&
+          y < box.y + box.h - 4
+        );
+      });
+      assert.ok(!hit, `${from}から${to}への水が、${hit?.[0]}の名前を通る`);
+    }
+  }
+});

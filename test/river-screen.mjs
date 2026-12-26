@@ -580,6 +580,61 @@ try {
       await seen.context().close();
     },
   );
+  await check(
+    '指で土を2回押しても、地図は動かない。紙は、キーボードの上に出る。書かずに埋めても動かない',
+    async () => {
+      const finger = await open(phoneSize);
+      await finger.waitForTimeout(400);
+      const readSpots = () =>
+        finger.evaluate(() =>
+          [...document.querySelectorAll('.pool')].map((e) => {
+            const box = e.getBoundingClientRect();
+            return [Math.round(box.x), Math.round(box.y)];
+          }),
+        );
+      const spot = await finger.evaluate(() => {
+        const board = document.querySelector('#board').getBoundingClientRect();
+        for (let y = board.bottom - 60; y > board.top + 200; y -= 10) {
+          for (let x = 20; x < board.right - 20; x += 10) {
+            const isLand = [
+              [0, 0],
+              [14, 0],
+              [-14, 0],
+              [0, 14],
+              [0, -14],
+            ].every(([side, down]) => {
+              const e = document.elementFromPoint(x + side, y + down);
+              return (
+                e?.closest('#board') &&
+                !e.closest('.pool, .gate, .port, button, path')
+              );
+            });
+            if (isLand) {
+              return {x, y};
+            }
+          }
+        }
+        return null;
+      });
+      assert.ok(spot, '空いた土がない');
+      const before = await readSpots();
+      await finger.touchscreen.tap(spot.x, spot.y);
+      await finger.touchscreen.tap(spot.x, spot.y);
+      await finger.waitForSelector('#dig:not([hidden])', {timeout: 3000});
+      await finger.waitForTimeout(600);
+      assert.deepEqual(await readSpots(), before, '掘ると地図が動く');
+      const paper = await finger.locator('#dig').boundingBox();
+      assert.ok(
+        paper.y + paper.height < 844 * 0.62,
+        `紙がキーボードに隠れる: ${paper.y + paper.height}`,
+      );
+      await finger.click('#dig-cancel');
+      await finger.waitForTimeout(600);
+      assert.deepEqual(await readSpots(), before, '埋めると地図が動く');
+      assert.equal(await finger.evaluate(() => visualViewport.scale), 1);
+      await finger.context().close();
+    },
+  );
   await check('画面の誤りがない', async () => assert.deepEqual(errors, []));
 } finally {
   await browser.close();

@@ -176,8 +176,12 @@ export function createDig({
       form.style.width = `${wide}px`;
       form.style.left = `${Math.max(8, Math.min(room.wide - wide - 8, spot.x - wide / 2))}px`;
       const low = spot.y + HOLE_GAP;
-      const isAbove = low + form.offsetHeight > room.high - 8;
-      form.style.top = `${isAbove ? Math.max(8, Math.min(room.high - form.offsetHeight - 8, spot.y - HOLE_GAP - form.offsetHeight)) : low}px`;
+      // 地図は動かさない。キーボードが出る端末では、出た後も見える上の方に紙を置く
+      const seen = matchMedia('(pointer:coarse)').matches
+        ? room.high * 0.62
+        : room.high;
+      const isAbove = low + form.offsetHeight > seen - 8;
+      form.style.top = `${isAbove ? Math.max(8, Math.min(seen - form.offsetHeight - 8, spot.y - HOLE_GAP - form.offsetHeight)) : low}px`;
       // ここで焦点を当てないと、スマホのキーボードが開かない
       input.focus({preventScroll: true});
     },

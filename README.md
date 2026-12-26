@@ -95,7 +95,7 @@ Scan the QR code. The welcome screen asks for your name and your first task, the
 | 今日 (Today) | Today's tasks, people you are waiting for, and open decisions, each fed by the same waterfall. Finish one and the water runs on |
 | 川 (River) | Water falls from today and runs as far as things are done. Each closed gate is someone's turn; your answer opens yours. Double-tap the ground to dig a new task, or pull water out of a pool to make the next one |
 | 予定 (Schedule) | One day, a week, a month, or everything up to the last deadline. The water has reached today |
-| 人 (People) | A pond for each person, with tasks placed near the person they concern. A closed gate shows whose turn it is |
+| 人 (People) | A pond for each person. The water sits with whoever holds the task now, and flows on to the next person when it is done |
 
 Settings also opens three other views: the project list, a map of everything, and the order of steps down to a goal.
 

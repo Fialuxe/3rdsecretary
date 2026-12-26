@@ -913,6 +913,48 @@ try {
     },
   );
   await check(
+    '予定で項目を開いて終えると、紙はひとりでに閉じ、同じ場所に終わった形で残る。丸でも終わり、どちらも戻せる',
+    async () => {
+      await phone.click('nav [data-tab=plan]');
+      const line = phone.locator('#page .check-row').first();
+      const title = await line.locator('.item-row span').first().innerText();
+      const place = () =>
+        phone
+          .locator('#page .check-row', {hasText: title})
+          .first()
+          .evaluate((e) => Math.round(e.getBoundingClientRect().top));
+      const top = await place();
+      const size = await line.locator('.check').boundingBox();
+      assert.ok(size.width >= 44 && size.height >= 44, '丸が小さい');
+      await line.locator('.item-row').click();
+      await phone.click('#panel-body [data-action=done]');
+      await wait(300);
+      assert.ok(!(await phone.isVisible('#panel.is-open')), '紙が開いたまま');
+      assert.equal(await phone.getAttribute('body', 'data-tab'), 'plan');
+      assert.ok(
+        (await phone.locator('#page .is-done').first().innerText()).includes(
+          title,
+        ),
+      );
+      assert.ok(Math.abs((await place()) - top) < 4, '行がずれた');
+      await phone.click('#toast button');
+      await wait(300);
+      assert.equal(await phone.locator('#page .is-done').count(), 0);
+      await phone
+        .locator('#page .check-row', {hasText: title})
+        .first()
+        .locator('.check')
+        .click();
+      await wait(300);
+      assert.equal(await phone.locator('#page .is-done').count(), 1);
+      await wait(700);
+      await phone.locator('#page .is-done .check').click();
+      await wait(300);
+      assert.equal(await phone.locator('#page .is-done').count(), 0);
+      await phone.click('nav [data-tab=todo]');
+    },
+  );
+  await check(
     'Museが変えたことが行に出て、開くと前と今が見え、戻せる。見た後は消える',
     async () => {
       await arrive([{what: 'by', item: 't1', day: day(1)}], {

@@ -332,6 +332,27 @@ try {
       assert.deepEqual(await near(phone, '丁さん'), ['お礼を書く']);
     },
   );
+  await check(
+    '終わった時: 紙はひとりでに閉じ、地図は元の場所に戻る。今の番の人の池にだけ水がある',
+    async () => {
+      const own = await open({width: 390, height: 844}, {isMobile: true});
+      assert.ok(!(await person(own, '').evaluate((e) => e.matches('.is-dry'))));
+      assert.ok(
+        !(await person(own, '甲さん').evaluate((e) => e.matches('.is-dry'))),
+      );
+      const start = await centerOf(person(own, ''));
+      await card(own, 'rent').click();
+      await own.click('#panel-body [data-action=done]');
+      await own.waitForSelector('#panel:not(.is-open)', {state: 'attached'});
+      await own.waitForTimeout(400);
+      assert.equal(await card(own, 'rent').count(), 0);
+      const end = await centerOf(person(own, ''));
+      assert.ok(Math.hypot(end.x - start.x, end.y - start.y) < 60);
+      await own.click('#toast button');
+      await card(own, 'rent').waitFor();
+      await own.context().close();
+    },
+  );
   await check('広い画面: マウスでも、人とタスクを動かせる', async () => {
     const desktop = await open({width: 1280, height: 860});
     await desktop.click('[data-tab=people]');

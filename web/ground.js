@@ -58,7 +58,7 @@ export function wander(points, seed, sway, pitch = 9) {
  * @param {number} radius
  * @return {!Array<{x: number, y: number}>}
  */
-function round(points, radius) {
+export function round(points, radius) {
   const out = [points[0]];
   for (let index = 1; index < points.length - 1; index++) {
     const [before, corner, after] = points.slice(index - 1, index + 2);
@@ -360,64 +360,5 @@ export function buildGround(page, {look, today}) {
     gateSize: 0.82,
     base,
     scale,
-  };
-}
-
-/**
- * 人の画面の水。1人が1つの池。だれの番で止まっているかを、間の水門で見せる。
- * @param {!Array<{id: string, x: number, y: number, w: number, h: number, isWaiting: boolean, isOwed: boolean, isMe: boolean}>} people
- * @return {!import('./river.js').River}
- */
-export function buildPonds(people) {
-  const pools = new Map();
-  const channels = [];
-  const marks = [];
-  const mine = people.find((person) => person.isMe);
-  for (const {id, isWaiting, isOwed, isMe, ...box} of people) {
-    const isClear = !isWaiting && !isOwed;
-    pools.set(id, {
-      id,
-      node: null,
-      more: [],
-      gate: 'none',
-      // 相手の番なら、水は相手の池にある。わたしの番なら、まだ届いていない
-      fill: isMe || isWaiting || isClear ? 1 : 0,
-      behind: 0,
-      isSea: false,
-      isLoose: false,
-      goal: '',
-      wide: 1.62,
-      x: box.x + box.w / 2,
-      y: box.y + box.h / 2,
-      r: box.h / 2 - 1,
-    });
-    if (isMe || !mine) {
-      continue;
-    }
-    channels.push({
-      from: isWaiting && !isOwed ? id : mine.id,
-      to: isWaiting && !isOwed ? mine.id : id,
-      when: 'pond',
-      isWet: isClear,
-      isOff: false,
-      isFall: false,
-      isFree: true,
-      half: 5,
-      points: [],
-    });
-    if (isWaiting) {
-      marks.push({at: id, toward: mine.id, gate: 'other'});
-    }
-    if (isOwed) {
-      marks.push({at: mine.id, toward: id, gate: 'mine'});
-    }
-  }
-  return {
-    pools,
-    channels,
-    marks,
-    lake: {left: 0, right: 0, top: 0},
-    loose: null,
-    hasCliff: false,
   };
 }

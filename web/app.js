@@ -47,7 +47,8 @@ import {
   listGates,
   listOpenedBy,
 } from './river.js';
-import {buildGround, buildPonds} from './ground.js';
+import {buildGround} from './ground.js';
+import {arrangeHandovers, buildRelay} from './relay.js';
 import {createWater} from './water.js';
 import {createWelcome} from './welcome.js';
 /**
@@ -1489,6 +1490,8 @@ function clampCamera() {
     Math.max(keep - bottom, camera.y),
   );
 }
+/** 人の地図で、外側の名前を伸ばせる幅。style.css の .is-outer と合わせる。 */
+const SIDE_ROOM = 110;
 /** 人の地図で、寄って見ているか。寄ると、札を多く出す。 */
 let isClose = false;
 /**
@@ -1501,6 +1504,18 @@ const applyCamera = () => {
   }
   const world = getElement('world');
   world.style.setProperty('--k', Math.max(1, 1 / camera.z));
+  if (mapMode === 'people') {
+    // 全体が見えている時は、外側の名前を、画面の端まで伸ばす
+    const all = [...positions.values()];
+    const left = (4 - camera.x) / camera.z;
+    const right = (getElement('board').clientWidth - 4 - camera.x) / camera.z;
+    world.classList.toggle(
+      'has-room',
+      all.every((box) => box.x >= left && box.x + box.w <= right),
+    );
+    world.style.setProperty('--left', `${left}px`);
+    world.style.setProperty('--right', `${right}px`);
+  }
   // 引いた時も、文字は画面の上で同じ大きさを保つ
   const keep = (size, least, most) =>
     `${Math.min(most, Math.max(size, least / camera.z))}px`;
@@ -1779,7 +1794,11 @@ function liftItem() {
   if (personNames.has(gesture.id)) {
     // 人を動かすと、近くのタスクと線も一緒に動く
     const near = CSS.escape(personNames.get(gesture.id));
-    gesture.el = [...document.querySelectorAll(`#world [data-near="${near}"]`)];
+    gesture.el = [
+      ...document.querySelectorAll(
+        `#world .person[data-near="${near}"], #world [data-column="${near}"], #world g[data-near="${near}"], #world .is-more[data-near="${near}"]`,
+      ),
+    ];
   }
   gesture.el.forEach((x) => x.classList.add('is-dragging'));
 }
@@ -1972,10 +1991,6 @@ function handlePointerUp(event) {
   if (ended.id) {
     lastTap = null;
     openPanel(personNames.has(ended.id) ? 'person' : 'item', ended.id);
-    // 引いて見ていた時は、押したものへ寄る
-    if (mapMode === 'people' && camera.z < FAR_ZOOM) {
-      centerOn(ended.id);
-    }
     return;
   }
   // 空いている所の2回目で、その場所に生やす。ここで焦点を当てないと、スマホのキーボードが開かない
@@ -2263,7 +2278,13 @@ function computePeople() {
   // 引いた時と寄った時では、札の数が違う。自動の置き場所は別々に覚える
   const {places, mine} = groupByPerson(state, view, listKept());
   const all = [...places, mine];
-  const shape = layoutPeople(all, {
+  const handovers = arrangeHandovers(
+    state,
+    view,
+    all,
+    (id) => !!store.places[toTaskSpotId(id, '')],
+  );
+  const shape = layoutPeople(handovers.places, {
     width: getElement('board').clientWidth - 20,
     height: getElement('board').clientHeight - 24,
     isClose,
@@ -2302,7 +2323,11 @@ function computePeople() {
     positions.set(id, {x, y, ...CARD, leaf: true, d: 1});
   }
   localStore.set('near-spots', autoSpots);
-  return {all, ...shape};
+  // わたしの用事を、だれかの列に出していても、わたしのもののまま
+  const owners = new Map(
+    all.flatMap(({name, items}) => items.map((node) => [node.id, name])),
+  );
+  return {all, owners, pairs: handovers.pairs, ...shape};
 }
 /**
  * 人の真ん中から札の真ん中までの線を返す。
@@ -2345,7 +2370,35 @@ function isBeside(center, spot, name) {
  * 人の地図を描く。人もタスクも、好きな所に動かせる。
  */
 function drawPeople() {
-  const {all, people, tasks, folds, counts} = computePeople();
+  const {all, owners, pairs, people, tasks, folds, counts} = computePeople();
+  const holding = new Map(
+    all.map(({name, items}) => [
+      name,
+      items.some((node) => getGate(state, view, node) === 'other'),
+    ]),
+  );
+  holding.set(
+    '',
+    all.some(({items}) =>
+      items.some((node) => isYours(getGate(state, view, node))),
+    ),
+  );
+  const relay = buildRelay(state, view, {
+    people: new Map(
+      all.map(({name}) => [
+        name,
+        positions.get(toSpotId('near', toPersonKey(name))),
+      ]),
+    ),
+    tasks: new Map(
+      [...tasks].map(([id, {name}]) => [id, {...positions.get(id), name}]),
+    ),
+    pairs,
+    toPondId: (name) => toSpotId('near', toPersonKey(name)),
+    countBehind: countWaitingBehind,
+    isHolding: (name) => !!holding.get(name),
+  });
+  // わたしの用事は、いつも水でつながっているので、線を足さない
   const lines = all
     .map(({name}) => {
       const paths = [...tasks]
@@ -2356,23 +2409,34 @@ function drawPeople() {
               .filter((other) => people.has(other))
               .map(
                 (other) =>
-                  `<path class="near-line is-other" d="${toNearLine(people.get(other), task)}"/>`,
+                  `<path class="near-line is-other ${id === selectedId ? 'is-shown' : ''}" d="${toNearLine(people.get(other), task)}"/>`,
               )
               .join(
                 '',
-              )}<path class="near-line ${isBeside(people.get(name), task, name) ? 'is-quiet' : ''}" data-line="${escapeHtml(id)}" d="${toNearLine(people.get(name), task)}"/>`,
+              )}<path class="near-line ${!name || isBeside(people.get(name), task, name) ? 'is-quiet' : ''}" data-line="${escapeHtml(id)}" d="${toNearLine(people.get(name), task)}"/>`,
         );
       return `<g data-near="${escapeHtml(name)}">${paths.join('')}</g>`;
     })
     .join('');
   const cards = [...tasks]
-    .map(([id, {x, y, name}]) => {
+    .map(([id, {x, y, name: column}]) => {
       const node = core.findItem(state, id);
+      const name = owners.get(id);
       const {status, old} = getAppearance(node);
       const {day, left} = describeWhen(node);
       // 目で分かることは書かず、読み上げにだけ残す
+      const isLeaning = relay.leaning.has(id);
+      const isOuter = [...positions].every(
+        ([other, box]) =>
+          other === id ||
+          box.y >= y + 76 ||
+          box.y + box.h <= y ||
+          (isLeaning
+            ? box.x >= x || box.x + box.w <= x - SIDE_ROOM
+            : box.x + box.w <= x + 168 || box.x >= x + 168 + SIDE_ROOM),
+      );
       const spoken = [node.title, name, core.STATUS_LABELS[status], day, left];
-      return `<div class="node ${status} ${old ? 'is-stale' : ''} ${node.top ? 'is-top' : ''} ${id === selectedId ? 'is-selected' : ''} ${day ? '' : 'is-undated'}" data-node-id="${escapeHtml(id)}" data-near="${escapeHtml(name)}" tabindex="0" role="button" aria-label="${escapeHtml(spoken.filter(Boolean).join('。'))}" style="left:${x}px;top:${y}px"><b>${escapeHtml(node.title)}</b><small><span>${left.startsWith('今日') ? '' : day}</span> <i>${left}</i></small></div>`;
+      return `<div class="node ${status} ${old ? 'is-stale' : ''} ${node.top ? 'is-top' : ''} ${id === selectedId ? 'is-selected' : ''} ${day ? '' : 'is-undated'} ${isLeaning ? 'is-leaning' : ''} ${isOuter ? 'is-outer' : ''}" data-node-id="${escapeHtml(id)}" data-near="${escapeHtml(name)}" data-column="${escapeHtml(column)}" tabindex="0" role="button" aria-label="${escapeHtml(spoken.filter(Boolean).join('。'))}" style="--x:${x}px;left:${x}px;top:${y}px"><b>${escapeHtml(node.title)}</b><small><span>${left.startsWith('今日') ? '' : day}</span> <i>${left}</i></small></div>`;
     })
     .join('');
   const more = [...folds]
@@ -2385,33 +2449,18 @@ function drawPeople() {
     .map(({name}) => {
       const id = toSpotId('near', toPersonKey(name));
       const box = positions.get(id);
-      return `<div class="person ${name ? '' : 'is-me'} ${name && isDryPond(name, all) ? 'is-dry' : ''} ${counts.get(name) ? 'has-more' : ''}" data-node-id="${id}" data-near="${escapeHtml(name)}" tabindex="0" role="button" style="left:${box.x}px;top:${box.y}px"><b style="--length:${(name || 'わたし').length}">${escapeHtml(name || 'わたし')}</b>${counts.get(name) ? `<small>${tasks.size ? 'ほか' : ''}${counts.get(name)}件</small>` : ''}</div>`;
+      return `<div class="person ${name ? '' : 'is-me'} ${holding.get(name) ? '' : 'is-dry'} ${counts.get(name) ? 'has-more' : ''}" data-node-id="${id}" data-near="${escapeHtml(name)}" tabindex="0" role="button" style="left:${box.x}px;top:${box.y}px"><b style="--length:${(name || 'わたし').length}">${escapeHtml(name || 'わたし')}</b>${counts.get(name) ? `<small>${tasks.size ? 'ほか' : ''}${counts.get(name)}件</small>` : ''}</div>`;
     })
     .join('');
   getElement('world').innerHTML =
     `<svg width="1" height="1">${lines}<path id="pull"/></svg>${cards}${more}${circles}`;
   getElement('map-hint').hidden = true;
-  water.show(
-    buildPonds(
-      all.map(({name, items}) => {
-        const id = toSpotId('near', toPersonKey(name));
-        const turns = items.map((node) => getGate(state, view, node));
-        return {
-          ...positions.get(id),
-          id,
-          isMe: !name,
-          isWaiting: turns.includes('other'),
-          isOwed: turns.some(isYours),
-        };
-      }),
-    ),
-    {
-      selectedId: null,
-      isFirst: false,
-      place: 'people',
-      host: getElement('board'),
-    },
-  );
+  water.show(relay.river, {
+    selectedId: null,
+    isFirst: false,
+    place: 'people',
+    host: getElement('board'),
+  });
   applyCamera();
 }
 /**
@@ -2458,18 +2507,6 @@ function findNearestPerson(point, now, start) {
     : nearest;
 }
 /**
- * わたしの番で止まっていて、その人の池に、まだ水が届いていないかどうか。
- * @param {string} name
- * @param {!Array<*>} all
- * @return {boolean}
- */
-function isDryPond(name, all) {
-  const turns = all
-    .find((place) => place.name === name)
-    .items.map((node) => getGate(state, view, node));
-  return turns.some(isYours) && !turns.includes('other');
-}
-/**
  * 人の地図で、持ち上げたものを動かす。どの人の近くになるかを、線で見せる。
  * @param {number} moveX 画面で動いた幅。
  * @param {number} moveY
@@ -2477,9 +2514,14 @@ function isDryPond(name, all) {
 function carryNear(moveX, moveY) {
   if (personNames.has(gesture.id)) {
     // 人を動かすと、池ごと動く
-    water.hold(gesture.id, moveX / camera.z, moveY / camera.z);
+    water.hold(
+      gesture.el.map((element) => element.dataset.nodeId).filter(Boolean),
+      moveX / camera.z,
+      moveY / camera.z,
+    );
     return;
   }
+  water.hold(gesture.id, moveX / camera.z, moveY / camera.z);
   const box = positions.get(gesture.id);
   const spot = {x: box.x + moveX / camera.z, y: box.y + moveY / camera.z};
   const {near} = gesture.el[0].dataset;
@@ -2902,8 +2944,6 @@ getElement('sprout-name').onkeydown = (event) => {
     finishSprout(false);
   }
 };
-/** 掘っている間に、地図をずらした分。書き終えたら戻す。 */
-let digLift = 0;
 const dig = createDig({
   form: /** @type {!HTMLFormElement} */ (getElement('dig')),
   getState: () => state,
@@ -2936,15 +2976,6 @@ function startDig(clientX, clientY, link = {near: '', isAfter: true}) {
   const hole = {...link, x: point.x, y: Math.max(SOIL_TOP, point.y)};
   isNaming = true;
   riverFocus = '';
-  digLift = 0;
-  const lowest = rect.height * 0.1;
-  const y = hole.y * camera.z + camera.y;
-  if (y > lowest && matchMedia('(pointer:coarse)').matches) {
-    // キーボードに隠れない所まで、地図ごと上げる
-    digLift = y - lowest;
-    camera.y -= digLift;
-    applyCamera();
-  }
   water.dig(hole);
   dig.open(
     hole,
@@ -2958,8 +2989,6 @@ function startDig(clientX, clientY, link = {near: '', isAfter: true}) {
  */
 function finishDig(found) {
   isNaming = false;
-  camera.y += digLift;
-  digLift = 0;
   water.dig(null);
   applyCamera();
   const partner = found?.hole.near && core.findItem(state, found.hole.near);
@@ -3115,12 +3144,15 @@ getElement('naming-input').onkeydown = (e) => {
 };
 
 /* ---------- 横の紙 ---------- */
+/** 紙に隠れないように、地図をずらした分。自分で動かしていなければ、閉じる時に戻す。 */
+let peeked = null;
 /**
  * 横の紙（スマホでは下の紙）を開く。
  * @param {string} name
  * @param {string=} id
  */
 function openPanel(name, id) {
+  const start = panel ? null : {...camera};
   leaveDig();
   clearMessage();
   clearFind();
@@ -3139,11 +3171,14 @@ function openPanel(name, id) {
   renderPanel();
   getElement('panel-body').scrollTop = 0;
   if (name === 'item' && mapMode !== 'river') {
-    const q = positions.get(id);
-    const y = q && q.y * camera.z + camera.y;
+    const card = positions.get(id);
+    const y = card && card.y * camera.z + camera.y;
     if (innerWidth < 860 && y > getElement('board').clientHeight * 0.22) {
       camera.y -= y - getElement('board').clientHeight * 0.08;
       applyCamera();
+      if (start && mapMode === 'people') {
+        peeked = {from: start, to: {...camera}};
+      }
     }
   }
 }
@@ -3158,6 +3193,13 @@ function closePanel() {
   addNear = '';
   selectedId = null;
   getElement('panel').classList.remove('is-open');
+  if (
+    peeked &&
+    ['x', 'y', 'z'].every((key) => camera[key] === peeked.to[key])
+  ) {
+    camera = peeked.from;
+  }
+  peeked = null;
   markShown();
   drawMap();
   if (wasAdding) {
@@ -3221,6 +3263,7 @@ function switchTab(nextTab, id = null) {
     keepGuard();
   }
   held = null;
+  heldPlan = null;
   projectId = id;
   planOffset = 0;
   if (panel) {
@@ -4066,6 +4109,35 @@ function renderProject() {
   ${left.length ? (kids.length || node ? renderFold(`lone${projectId ?? ''}`, `${node ? 'ここにあるタスク' : 'プロジェクトに入っていないタスク'} ${left.length}件`, left.map(line).join('')) : left.map(line).join('')) : ''}${done.length ? renderFold(`done${projectId ?? ''}`, `終わったもの ${done.length}件`, done.map(line).join('')) : ''}`,
   ];
 }
+/** 予定に今出ている行。日ごとに持つ。 */
+let lastPlan = new Map();
+/** 終えた時に予定に出ていた行。終えたものも、画面を移るまで同じ所に残す。 */
+let heldPlan = null;
+/** 終える前に、予定の並びを覚える。 */
+function holdPlan() {
+  if (currentTab === 'plan') {
+    heldPlan ??= lastPlan;
+  }
+}
+/**
+ * その日の行に、今終えたばかりのものを、元の場所へ戻す。
+ * @param {{date: string, rows: !Array<*>}} day
+ * @return {*}
+ */
+function keepFinished(day) {
+  const rows = [...day.rows];
+  const findRow = ({node, what}) =>
+    rows.findIndex((row) => row.node.id === node.id && row.what === what);
+  const before = heldPlan?.get(day.date) ?? [];
+  before.forEach((row, index) => {
+    const node = core.findItem(state, row.node.id);
+    if (node?.done && findRow(row) < 0) {
+      const last = before.slice(0, index).findLast((x) => findRow(x) >= 0);
+      rows.splice(last ? findRow(last) + 1 : 0, 0, {...row, node});
+    }
+  });
+  return {...day, rows};
+}
 /** 予定で見る長さを選ぶ帯。川の画面の帯と同じ所に出す。 */
 function renderSpanBar() {
   return `<div class="span-switch">${[
@@ -4102,10 +4174,12 @@ function renderPlan() {
         : '';
   };
   const renderDayRows = (plannedDay) => {
-    const rows = plannedDay.rows.map(
-      (r) =>
-        `<div class="schedule-row" data-time="${escapeHtml(r.time || '')}"><time>${escapeHtml(r.time || '')}</time>${renderItemRow(r.node, what[r.what] + who(r.node)).replace(/ data-flow="[^"]*"/, '')}</div>`,
-    );
+    const rows = plannedDay.rows.map(({node, time, what: kind}) => {
+      const row = node.done
+        ? renderDoneRow(node)
+        : renderCheckRow(node, what[kind] + who(node));
+      return `<div class="schedule-row" data-time="${escapeHtml(time || '')}"><time>${escapeHtml(time || '')}</time>${row.replace(/ data-flow="[^"]*"/, '')}</div>`;
+    });
     // 今がどこかを、予定の間に線で見せる
     if (plannedDay.date === view.day && plannedDay.rows.some((r) => r.time)) {
       const now = core.getTimestamp().slice(11);
@@ -4129,7 +4203,8 @@ function renderPlan() {
         over: [],
         mins: 0,
       },
-  );
+  ).map(keepFinished);
+  lastPlan = new Map(all.map(({date, rows}) => [date, rows]));
   // 空いている日は、続く分を1行にまとめる
   const renderDays = () => {
     const out = [];
@@ -4356,7 +4431,7 @@ function renderHelp() {
     `<div class="legend-row"><span class="node ${c}"></span><p>${t}</p></div>`;
   return [
     '使い方',
-    `${mapMode === 'river' ? '<p>上の滝が今、下の大きい水たまりが行き先。終わった所まで水が流れています。黄色い水門はあなたの番、赤紫の水門は相手の番。乾いた川底は、まだ先です。</p><p>大きい水たまりほど、先で多くの用事が待っています。押すと、聞くことが1つ出ます。答えると、水が進みます。</p><p>土を2回続けて押すと、穴が掘れて、新しい用事になります。水たまりの上と下の丸を引くと、水が伸びます。土の上で離すと次の用事ができ、別の水たまりで離すとつながります。長く押すと動かせます。</p>' : ''}${mapMode === 'people' ? '<p>1人が1つの池。真ん中が自分。間が赤紫の水門で閉じていれば相手の番、黄色ならあなたの番です。待っているタスクは相手の近く、自分の番のタスクは自分の近くにあります。人を押すと、その人のタスクが出ます。</p><p>長く押すと動かせます。別の人の近くに置くと、その人とのタスクになります。</p>' : ''}${mapMode === 'free' ? '<p>つまむと、締切、次にやること、項目の順に近づきます。山は締切で、高い所ほど同じ日に重なっています。</p><p>長く押すと動かせます。別の項目に重ねるとその中に入り、上に出ている名前に重ねるとそこへ出ます。</p><p>札の下の丸から線を引いて、次の札につなぎます。何もない所で離すと、次の札ができます。線の先をつかんで捨てると、外れます。</p>' : ''}${mapMode === 'path' ? '<p>上が今、下が行き先。矢印の元が終わると、先へ進めます。項目を押すと、その前と先だけが残ります。金色の帯は、決める所。矢印の上の言葉は、その道に進む条件です。</p><p>札の下の丸から線を引いて、次の札につなぎます。何もない所で離すと、次の札ができます。線の先をつかんで捨てると、外れます。</p>' : `<p>2本の指で移動、つまんで拡大。${mapMode === 'river' ? '' : '空いている所を2回続けて押すと、そこに作れます。'}</p>`}${mapMode === 'river' ? '' : `<h3>札の色</h3>${renderLegendRow('ready', `${mapMode === 'people' ? '下が黄色' : '塗りつぶし'}: 今できる`)}${renderLegendRow('wait', `${mapMode === 'people' ? '下が赤紫' : '太い枠'}: 返事を待っている`)}${renderLegendRow('theirs', '点線: ほかの人の番か、担当が決まっていない')}${renderLegendRow('rest', '細い枠: まだ先。前のものが終わると始められる')}${renderLegendRow('block', '破線: 使えない時間')}${renderLegendRow('is-stale ready', `灰色: ${core.LIMIT_DAYS.stale}日以上、動きがない`)}${renderLegendRow('rest is-top', '黄色い印: 最優先')}`}`,
+    `${mapMode === 'river' ? '<p>上の滝が今、下の大きい水たまりが行き先。終わった所まで水が流れています。黄色い水門はあなたの番、赤紫の水門は相手の番。乾いた川底は、まだ先です。</p><p>大きい水たまりほど、先で多くの用事が待っています。押すと、聞くことが1つ出ます。答えると、水が進みます。</p><p>土を2回続けて押すと、穴が掘れて、新しい用事になります。水たまりの上と下の丸を引くと、水が伸びます。土の上で離すと次の用事ができ、別の水たまりで離すとつながります。長く押すと動かせます。</p>' : ''}${mapMode === 'people' ? '<p>水は、今その用事を持っている人の池から出て、水門で止まっています。乾いた川底は、水門が開いた後に行く所です。黄色い水門はあなたの番、赤紫は相手の番。</p><p>待っているタスクは相手の近く、自分の番のタスクは自分の近くにあります。人を押すと、その人のタスクが出ます。</p><p>長く押すと動かせます。別の人の近くに置くと、その人とのタスクになります。</p>' : ''}${mapMode === 'free' ? '<p>つまむと、締切、次にやること、項目の順に近づきます。山は締切で、高い所ほど同じ日に重なっています。</p><p>長く押すと動かせます。別の項目に重ねるとその中に入り、上に出ている名前に重ねるとそこへ出ます。</p><p>札の下の丸から線を引いて、次の札につなぎます。何もない所で離すと、次の札ができます。線の先をつかんで捨てると、外れます。</p>' : ''}${mapMode === 'path' ? '<p>上が今、下が行き先。矢印の元が終わると、先へ進めます。項目を押すと、その前と先だけが残ります。金色の帯は、決める所。矢印の上の言葉は、その道に進む条件です。</p><p>札の下の丸から線を引いて、次の札につなぎます。何もない所で離すと、次の札ができます。線の先をつかんで捨てると、外れます。</p>' : `<p>2本の指で移動、つまんで拡大。${mapMode === 'river' ? '' : '空いている所を2回続けて押すと、そこに作れます。'}</p>`}${mapMode === 'river' ? '' : `<h3>札の色</h3>${renderLegendRow('ready', `${mapMode === 'people' ? '下が黄色' : '塗りつぶし'}: 今できる`)}${renderLegendRow('wait', `${mapMode === 'people' ? '下が赤紫' : '太い枠'}: 返事を待っている`)}${renderLegendRow('theirs', '点線: ほかの人の番か、担当が決まっていない')}${renderLegendRow('rest', '細い枠: まだ先。前のものが終わると始められる')}${renderLegendRow('block', '破線: 使えない時間')}${renderLegendRow('is-stale ready', `灰色: ${core.LIMIT_DAYS.stale}日以上、動きがない`)}${renderLegendRow('rest is-top', '黄色い印: 最優先')}`}`,
   ];
 }
 /**
@@ -4504,7 +4579,13 @@ for (const id of ['panel-body', 'page', 'path', 'found', 'map-bar']) {
     if (panel === 'item' && document.activeElement?.blur) {
       document.activeElement.blur();
     }
-    if (['done', 'reopen', 'did', 'reply', 'check'].includes(actionName)) {
+    if (['done', 'did', 'reply'].includes(actionName)) {
+      holdPlan();
+      // 用が済んだら、自分で閉じなくても元の画面へ戻る
+      if (recordSelected(actionName) && panel === 'item') {
+        closePanel();
+      }
+    } else if (['reopen', 'check'].includes(actionName)) {
       recordSelected(actionName);
     } else if (actionName === 'tomorrow') {
       recordSelected('by', {
@@ -4621,6 +4702,7 @@ for (const id of ['panel-body', 'page', 'path', 'found', 'map-bar']) {
         heldFromNext = lastFromNext;
       }
       held = [...lastListed];
+      holdPlan();
       water.ripple(event.clientX, event.clientY);
       lastFinish = {id: argument, at: performance.now()};
       record([{kind: 'done', item: argument, data: {}}]);
@@ -4657,15 +4739,19 @@ for (const id of ['panel-body', 'page', 'path', 'found', 'map-bar']) {
         });
       }
     } else if (actionName === 'decide') {
-      recordSelected('decide', {result: argument});
+      if (recordSelected('decide', {result: argument}) && panel === 'item') {
+        closePanel();
+      }
     } else if (actionName === 'void') {
       record([{kind: 'void', item: selectedId, data: {ids: [argument]}}]);
     } else if (actionName === 'span') {
       planDays = +argument;
       planOffset = 0;
+      heldPlan = null;
       renderPage();
     } else if (actionName === 'shift') {
       planOffset = +argument ? planOffset + +argument : 0;
+      heldPlan = null;
       renderPage();
     } else if (actionName === 'yes') {
       record([
@@ -4690,6 +4776,7 @@ for (const id of ['panel-body', 'page', 'path', 'found', 'map-bar']) {
     } else if (actionName === 'drop') {
       const t = node.title;
       if (recordSelected('drop', {})) {
+        closePanel();
         showToast(`「${t}」をやめました。`, ['戻す', undoLast]);
       }
     } else if (actionName === 'show-on-map') {
