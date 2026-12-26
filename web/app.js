@@ -2215,7 +2215,9 @@ function finishSprout(isAccepted) {
         w: CARD_WIDTH,
         h: CARD_HEIGHT,
       };
-      const shift = findFreeShift([box], [...positions.values()]);
+      // 上下の端子が、隣の札の端子と重ならないだけ空ける
+      const roomy = {...box, y: box.y - GAP, h: box.h + GAP * 2};
+      const shift = findFreeShift([roomy], [...positions.values()]);
       store.places[id] = {
         x: Math.round(box.x + shift.x),
         y: Math.round(box.y + shift.y),

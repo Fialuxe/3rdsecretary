@@ -645,6 +645,20 @@ try {
           y > board.y && y < board.y + board.height,
           '作った札が見えない',
         );
+        const ports = await page.locator('.port:visible').evaluateAll((all) =>
+          all.map((e) => {
+            const box = e.getBoundingClientRect();
+            return [box.x + box.width / 2, box.y + box.height / 2];
+          }),
+        );
+        assert.ok(
+          ports.every(([x, top], index) =>
+            ports
+              .slice(index + 1)
+              .every(([left, low]) => Math.hypot(x - left, top - low) > 20),
+          ),
+          '端子が重なる',
+        );
         await snap(`w-${mode}-4`);
         await page.click('#toast button');
         await until(
