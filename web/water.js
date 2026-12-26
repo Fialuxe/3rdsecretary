@@ -4,6 +4,7 @@
  * 根拠は docs/07-river.md にある。
  */
 
+import {createCurrent} from './current.js';
 import {isYours, toJitter} from './river.js';
 
 /** 触らない間、これだけたったら水面を止める。短いと、見ている間に流れが止まる。 */
@@ -34,6 +35,10 @@ uniform vec2 uSize,uCam;
 uniform float uZoom,uTime,uDark;
 uniform vec3 uLand,uBank,uStone,uShallow,uDeep,uLight;
 uniform vec4 uRing;
+/* 計算した水。uLive が0なら使わない */
+uniform sampler2D uMove,uWave,uFoam;
+uniform vec2 uCell;
+uniform float uLive;
 
 vec2 hash(vec2 p){
   p=vec2(dot(p,vec2(127.1,311.7)),dot(p,vec2(269.5,183.3)));
@@ -106,6 +111,58 @@ vec3 ground(vec2 w,float far){
   tone*=1.+.12*(.45-big.x);
   return uStone*mix(tone,.93,far);
 }
+/* 流れに運ばれる細かい模様。伸び切る前に2枚を入れ替える */
+float drifted(vec2 w,vec2 v,float size,float t){
+  float ph=t*.9,a=fract(ph),b=fract(ph+.5),m=abs(a*2.-1.);
+  return mix(noise((w-v*a*1.1)/size),noise((w-v*b*1.1)/size+17.3),m);
+}
+/* 計算した波と流れと泡から、水の色を決める */
+vec3 living(vec2 uv,vec2 w,vec2 s,float far){
+  vec2 v=texture2D(uMove,uv).xy/uZoom;
+  float speed=min(1.6,length(v)/118.);
+  vec2 dx=vec2(uCell.x,0.),dy=vec2(0.,uCell.y);
+  float h=texture2D(uWave,uv).x;
+  float l=texture2D(uWave,uv-dx).x,r=texture2D(uWave,uv+dx).x;
+  float b=texture2D(uWave,uv-dy).x,t=texture2D(uWave,uv+dy).x;
+  vec2 slope=vec2(r-l,t-b)*.62;
+  /* 格子より細かいさざ波。流れに沿って伸びる */
+  float e=1.1;
+  float n0=drifted(w,v,4.6,uTime),nx=drifted(w+vec2(e,0.),v,4.6,uTime),ny=drifted(w+vec2(0.,e),v,4.6,uTime);
+  slope+=vec2(nx-n0,ny-n0)*(.55+1.1*speed)*(1.-far);
+  float big=drifted(w,v*.8,15.,uTime*.8);
+  slope+=(vec2(drifted(w+vec2(3.,0.),v*.8,15.,uTime*.8),drifted(w+vec2(0.,3.),v*.8,15.,uTime*.8))-big)*.7;
+
+  float depth=smoothstep(.08,.95,s.r);
+  /* 波が集める光。山の下は明るく、谷の下は暗い */
+  float focus=clamp((4.*h-l-r-b-t)*.55,-.35,.9);
+  vec3 bed=ground(w+slope*(9.+14.*depth),far);
+  bed*=1.+focus*.8*(1.-.5*depth)+.16*(big-.5);
+  /* 深いほど、赤から先に消える */
+  vec3 clear=exp(-vec3(2.5,.95,.6)*(.16+1.05*depth));
+  vec3 water=bed*clear*1.12+mix(uShallow,uDeep,.25+.75*pow(depth,.7))*(1.-clear.r)*mix(.62,.6,uDark);
+
+  vec3 n=normalize(vec3(-slope*1.25,1.));
+  vec3 sun=normalize(vec3(-.42,-.62,.72));
+  vec3 back=reflect(vec3(0.,0.,-1.),n);
+  float sky=pow(1.-n.z,1.4);
+  water=mix(water,mix(uShallow,uLight,.55),clamp(sky*2.2,0.,.42)*mix(1.,.5,uDark));
+  float shine=pow(max(dot(back,sun),0.),26.);
+  water+=uLight*(shine*.95+pow(max(dot(n,sun),0.),90.)*.0)*mix(1.,.7,uDark);
+
+  /* 泡。流れが集めた所に寄り、細かい粒に割れて消える */
+  vec2 f=texture2D(uFoam,uv).xy;
+  float grain=drifted(w,v,2.7,uTime)*.62+drifted(w+9.,v,6.5,uTime)*.5;
+  float white=smoothstep(.2,.62,f.x*(.42+grain))*.92;
+  float line=smoothstep(.05,.3,f.y)*.9;
+  float edge=(1.-smoothstep(.2,.36,s.r))*smoothstep(.42,.7,grain)*(.3+.5*speed);
+  float cover=clamp(max(max(white,line),edge),0.,.96);
+  vec3 froth=uLight*(1.+.1*clamp(dot(slope,vec2(-.6,-.7)),-.6,.6));
+  water=mix(water,froth,cover);
+  /* 高い岸の影が、左上から水に落ちる */
+  float bank=texture2D(uShape,uv+vec2(-7.,-9.)*uZoom/uSize).r;
+  water*=1.-.3*(1.-smoothstep(.04,.24,bank));
+  return water;
+}
 void main(){
   vec2 px=vec2(gl_FragCoord.x,uSize.y-gl_FragCoord.y);
   vec2 uv=px/uSize;
@@ -121,6 +178,10 @@ void main(){
     col=mix(col,dry,bed);
   }
   float wet=smoothstep(.07,.15,s.r);
+  /* 川底は掘れている。左上からの光で、縁の片側が明るく、片側が影になる */
+  vec2 gap=3.5/uSize;
+  float relief=(texture2D(uShape,uv+gap).g-texture2D(uShape,uv-gap).g);
+  col*=1.-clamp(relief,-.3,.3)*.75*(1.-far);
   /* 岸の砂は、水ぎわだけ湿って濃い */
   col*=1.-.22*smoothstep(.0,.07,s.r)*(1.-wet);
   if(wet>0.){
@@ -152,6 +213,7 @@ void main(){
     vec3 below=ground(w+slope*(7.+9.*depth)*max(1.,grow*.7),far);
     vec3 tint=mix(uShallow,uDeep,pow(depth,.55));
     vec3 water=mix(below*uShallow*1.15,tint,.5+.46*depth);
+    vec3 alive=uLive>.5?living(uv,w,s,far):water;
     water+=uLight*light*mix(.2,.12,depth)*mix(1.,.55,uDark);
     /* 斜めの光を返す面 */
     float glint=smoothstep(.55,1.25,dot(slope,vec2(-.7,-.72))*1.5);
@@ -165,6 +227,7 @@ void main(){
       float line=smoothstep(.66,.86,noise(r)*.7+noise(r*vec2(2.1,1.)+9.)*.36);
       water=mix(water,uLight,line*.62*smoothstep(.3,.8,speed));
     }
+    water=mix(water,alive,uLive);
     /* 上の海と、滝と、滝つぼ */
     if(w.y<-24.){
       vec3 fall=cascade(w,uTime);
@@ -176,6 +239,7 @@ void main(){
     float lap=.018*sin(uTime*1.3+noise(w/42.)*9.);
     float foam=smoothstep(.17+lap,.21+lap,s.r)*(1.-smoothstep(.24+lap,.33+lap,s.r));
     foam*=smoothstep(.3,.62,noise(w/(9.*grow)+uTime*.25));
+    foam*=1.-uLive;
     water=mix(water,uLight,clamp(foam*.75+fl.b*smoothstep(.35,.6,noise(w/6.+uTime*2.)+.2),0.,.95));
     col=mix(col,water,wet);
   }
@@ -188,7 +252,9 @@ void main(){
  * @return {?{draw: function(*): void}}
  */
 function createSurface(canvas) {
-  const glass = canvas.getContext('webgl', {alpha: false, antialias: false});
+  const options = {alpha: false, antialias: false};
+  const modern = canvas.getContext('webgl2', options);
+  const glass = modern ?? canvas.getContext('webgl', options);
   if (!glass) {
     return null;
   }
@@ -206,6 +272,7 @@ function createSurface(canvas) {
     }
     glass.attachShader(program, shader);
   }
+  glass.bindAttribLocation(program, 0, 'p');
   glass.linkProgram(program);
   glass.useProgram(program);
   glass.bindBuffer(glass.ARRAY_BUFFER, glass.createBuffer());
@@ -234,11 +301,17 @@ function createSurface(canvas) {
       'uDeep',
       'uLight',
       'uRing',
+      'uMove',
+      'uWave',
+      'uFoam',
+      'uCell',
+      'uLive',
     ].map((name) => [name, locate(name)]),
   );
-  [0, 1].forEach((unit) => {
+  const images = [0, 1].map((unit) => {
+    const image = glass.createTexture();
     glass.activeTexture(glass.TEXTURE0 + unit);
-    glass.bindTexture(glass.TEXTURE_2D, glass.createTexture());
+    glass.bindTexture(glass.TEXTURE_2D, image);
     for (const [key, value] of [
       [glass.TEXTURE_MIN_FILTER, glass.LINEAR],
       [glass.TEXTURE_MAG_FILTER, glass.LINEAR],
@@ -247,17 +320,25 @@ function createSurface(canvas) {
     ]) {
       glass.texParameteri(glass.TEXTURE_2D, key, value);
     }
+    return image;
   });
+  const current = modern && createCurrent(modern);
+  glass.useProgram(program);
   glass.uniform1i(names.uShape, 0);
   glass.uniform1i(names.uFlow, 1);
+  glass.uniform1i(names.uMove, 2);
+  glass.uniform1i(names.uWave, 3);
+  glass.uniform1i(names.uFoam, 4);
   return {
-    draw({shape, flow, camera, ratio, time, colors, ring, isFresh}) {
+    canFlow: !!current,
+    draw({shape, flow, camera, ratio, time, colors, ring, isFresh, live}) {
       if (glass.isContextLost()) {
         return;
       }
       if (isFresh) {
         [shape, flow].forEach((image, unit) => {
           glass.activeTexture(glass.TEXTURE0 + unit);
+          glass.bindTexture(glass.TEXTURE_2D, images[unit]);
           glass.texImage2D(
             glass.TEXTURE_2D,
             0,
@@ -268,6 +349,23 @@ function createSurface(canvas) {
           );
         });
       }
+      if (live) {
+        current.advance({
+          ...live,
+          shape: images[0],
+          flow: images[1],
+          camera,
+          time,
+        });
+        glass.useProgram(program);
+        const {move, wave, foam} = current.getImages();
+        [images[0], images[1], move, wave, foam].forEach((image, unit) => {
+          glass.activeTexture(glass.TEXTURE0 + unit);
+          glass.bindTexture(glass.TEXTURE_2D, image);
+        });
+        glass.uniform2f(names.uCell, 3 / live.wide, 3 / live.high);
+      }
+      glass.uniform1f(names.uLive, live ? 1 : 0);
       glass.viewport(0, 0, canvas.width, canvas.height);
       glass.uniform2f(names.uSize, canvas.width, canvas.height);
       glass.uniform2f(names.uCam, camera.x * ratio, camera.y * ratio);
@@ -379,6 +477,9 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
   let touchedAt = 0;
   /** 水面の細かさ。描くのが間に合わない端末では下げて、動きを優先する。 */
   let fineness = 1.5;
+  /** 水の動きを計算するかどうか。間に合わない端末では、模様だけの水にする。 */
+  let isLive = !!surface?.canFlow;
+  let step = 0.016;
   let pace = 16;
   let ring = {x: 0, y: 0, start: -9, power: 0};
   /** 持ち上げて動かしている水たまり。 */
@@ -800,7 +901,8 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
         ink.setLineDash(drift.dash.map((part) => part * grow));
         ink.lineDashOffset = phase - clock * drift.speed * Math.sqrt(grow);
         ink.lineWidth = drift.width * grow;
-        ink.globalAlpha = fade * (index % 2 ? 0.95 : 0.8);
+        // 計算した泡が流れている時は、控えめに添える
+        ink.globalAlpha = fade * (index % 2 ? 0.95 : 0.8) * (isLive ? 0.16 : 1);
         ink.stroke();
       });
     }
@@ -1092,6 +1194,19 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
         time: clock,
         colors,
         isFresh,
+        live:
+          isLive && !calm.matches
+            ? {
+                wide: area.clientWidth,
+                high: area.clientHeight,
+                step,
+                touch: {
+                  x: ring.x,
+                  y: ring.y,
+                  power: clock - ring.start < 0.12 ? ring.power : 0,
+                },
+              }
+            : null,
         ring: {
           x: ring.x,
           y: ring.y,
@@ -1110,13 +1225,16 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
       return;
     }
     const gap = now - last;
-    const step = Math.min(0.1, gap / 1000 || 0.016);
+    step = Math.min(0.1, gap / 1000 || 0.016);
     pace += (Math.min(200, gap) - pace) * 0.08;
     if (pace > 38 && fineness > 0.6) {
       fineness = Math.max(
         0.6,
         Math.min(devicePixelRatio || 1, fineness) * 0.75,
       );
+      pace = 16;
+    } else if (pace > 38 && isLive) {
+      isLive = false;
       pace = 16;
     }
     last = now;

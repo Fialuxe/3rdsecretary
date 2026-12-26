@@ -18,6 +18,7 @@ const FILES = [
   '/river.js',
   '/style.css',
   '/water.js',
+  '/current.js',
   '/welcome.js',
 ];
 

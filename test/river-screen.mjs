@@ -39,6 +39,12 @@ const open = async (options) => {
   const context = await browser.newContext(options);
   const page = await context.newPage();
   page.on('pageerror', (e) => errors.push(e.message));
+  // 水の計算式が読めない時は、ここに出る
+  page.on('console', (line) => {
+    if (line.type() === 'error' && /ERROR: 0:/.test(line.text())) {
+      errors.push(line.text());
+    }
+  });
   await page.addInitScript(() => localStorage.setItem('has-moved', 'true'));
   await page.goto(`${baseUrl}/#key=${KEY}`);
   await page.click('[data-tab=map]');
@@ -360,6 +366,26 @@ try {
       }
     },
   );
+  await check('水の動きを計算できない端末でも、水が見える', async () => {
+    const context = await browser.newContext({
+      viewport: {width: 900, height: 700},
+    });
+    await context.addInitScript(() => {
+      const {getContext} = HTMLCanvasElement.prototype;
+      HTMLCanvasElement.prototype.getContext = function (kind, ...rest) {
+        return kind === 'webgl2' ? null : getContext.call(this, kind, ...rest);
+      };
+    });
+    const old = await context.newPage();
+    await old.addInitScript(() => localStorage.setItem('has-moved', 'true'));
+    old.on('pageerror', (error) => errors.push(error.message));
+    await old.goto(`${baseUrl}/#key=${KEY}`);
+    await old.click('[data-tab=map]');
+    await old.click('[data-map-mode=river]');
+    await old.waitForSelector('.pool[data-node-id=book]');
+    await until(() => hasWater(old, 'book'), '水が見えない');
+    await context.close();
+  });
   await check('画面の誤りがない', async () => assert.deepEqual(errors, []));
 } finally {
   await browser.close();
