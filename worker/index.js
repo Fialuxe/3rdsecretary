@@ -6,7 +6,7 @@ import * as C from '../web/core.js';
 import { look, change, undo, PARTS } from './muse.js';
 import page from './page.js';
 
-/* ---------- 通帳。1冊だけ。読み書きは1つずつ順番に行われる。出来事は足すだけで、書き換えも削除もしない ---------- */
+/* ---------- Acasic。1冊だけ。読み書きは1つずつ順番に行われる。出来事は足すだけで、書き換えも削除もしない ---------- */
 export class Book extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env); this.sql = ctx.storage.sql;
@@ -67,7 +67,7 @@ const hash = async t => new Uint8Array(await crypto.subtle.digest('SHA-256', new
 async function isKey(t, env) { if (typeof t !== 'string' || !t || !env.KEY) return false; const [x, y] = [await hash(t), await hash(env.KEY)]; let d = 0; for (let i = 0; i < 32; i++) d |= x[i] ^ y[i]; return d === 0; }
 
 /* ---------- MCP ---------- */
-const ABOUT = `本人が抱えていることの通帳です。起きたことを出典と一緒に積み、今の状態はそこから導きます。
+const ABOUT = `Acasic。本人が抱えていることの記録です。起きたことを出典と一緒に積み、今の状態はそこから導きます。
 使う時: 本人がやることや予定を話した時、「終わった」「返事が来た」「日程が変わった」と分かった時、「何からやればいい？」「誰を待っている？」と聞かれた時。
 使い方: look で読み、change で出来事を積み、違ったら undo。
 
@@ -101,7 +101,7 @@ const EVENT = z.object({
   happened: z.string().optional().describe('この1件だけ違う時'), by: z.string().optional().describe('誰が言ったか。本人、相手の名前、Muse。省くと Muse'), certainty: z.enum(['said', 'record', 'guess']).optional().describe('この1件だけ違う時'),
 });
 function mcp(env) {
-  const server = new McpServer({ name: 'third-secretary', title: '通帳', version: '1.0.0' }, { instructions: ABOUT });
+  const server = new McpServer({ name: 'acasic', title: 'Acasic', version: '1.0.0' }, { instructions: ABOUT });
   const out = r => ({ content: [{ type: 'text', text: r.text }], ...(r.ok ? {} : { isError: true }) });
   server.registerTool('look', { title: '見る', description: '今の状態を読む。引数なしで、今できること（急ぐ順と理由）、待ち（誰を何日）、予定と締切の重なり、分かれ目、使えない時間、古い項目、確かめること、点検、最近の出来事をまとめて返す。今日や今週の話なら part: "today" か "week"。変える前に必ず呼び、1行目の seen の番号を change に付ける。',
     inputSchema: { part: z.enum(Object.keys(PARTS)).optional().describe(`1つの欄だけを全部読む。${Object.entries(PARTS).map(([k, v]) => `${k} ${v}`).join(' / ')}`), within: z.string().optional().describe('この入れ物の中だけ'), find: z.string().optional().describe('名前、相手、担当者で探す'), item: z.string().optional().describe('1件の詳しい状態と、出来事の履歴、出典') },

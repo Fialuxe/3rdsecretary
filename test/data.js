@@ -2,7 +2,7 @@
 import * as C from '../web/core.js';
 export const NOW = Date.parse('2026-12-26T03:00:00Z'), T = C.today(NOW);
 export const ago = n => C.addDays(T, -n), SRC = { by: 'Muse', certainty: 'record', happened: T, source: { type: 'mail', ref: '試験のメール' } };
-/** [[番号, 名前以外の中身], …] と [[前, 次, 条件], …] から通帳を作る */
+/** [[番号, 名前以外の中身], …] と [[前, 次, 条件], …] からAcasicを作る */
 export function book(items, links = [], now = NOW) {
   let ev = []; const put = (ops, src = {}) => { const r = C.add(ev, ops, { ...SRC, ...src }, { now }); if (!r.ok) throw new Error(r.message); ev = [...ev, ...r.events]; };
   for (const [id, o = {}] of items) {

@@ -8,7 +8,7 @@ let S = C.build([]), V = C.view(S), L = new Map(), cam = { x: 0, y: 0, z: 1 }, s
 const day = () => C.today();
 
 /* ---------- 積む ---------- */
-// 画面の操作は、それ自体が出典になる。先に手元へ積んで見せ、通帳へ送る
+// 画面の操作は、それ自体が出典になる。先に手元へ積んで見せ、Acasicへ送る
 function mine(ops, when) {
   const batch = C.newId('p'), happened = when || C.stamp(), r = C.add(sp.ev, ops, { by: '本人', certainty: 'said', source: { type: 'screen', ref: '画面操作' }, happened }, { batch, start: S });
   if (!r.ok) { toast(r.message); return false; }
@@ -217,7 +217,7 @@ function item() {
   ${g.map(e => `<div class="last"><span class="soft">Museの推測。まだ反映していません</span><b>${esc(C.say(S, e))}</b>${esc(e.source.ref)}<div class="row">${btn(`yes:${e.id}`, 'そう', 'main')}${btn(`no:${e.id}`, '違う')}</div></div>`).join('')}
   <div class="row">${acts.join('')}${btn('check', '今もこのまま')}</div>
   <label>別の日に起きたなら、その日<input id="f-when" type="date" max="${V.day}"></label>
-  <h3>通帳</h3><div class="book">${hist.map(e => `<div class="${S.dead.has(e.id) ? 'dead' : ''}"><time>${C.md(e.happened)}</time><span>${esc(C.say(S, e))}<small>${src(e)}${S.dead.has(e.id) ? '・打ち消した' : S.late.has(e.id) ? '・後から届いた古い出来事なので、今の状態は変えていない' : ''}</small></span>${S.dead.has(e.id) || e.kind === 'make' ? '' : `<button data-a="void:${esc(e.id)}">打ち消す</button>`}</div>`).join('')}</div>
+  <h3>出来事</h3><div class="book">${hist.map(e => `<div class="${S.dead.has(e.id) ? 'dead' : ''}"><time>${C.md(e.happened)}</time><span>${esc(C.say(S, e))}<small>${src(e)}${S.dead.has(e.id) ? '・打ち消した' : S.late.has(e.id) ? '・後から届いた古い出来事なので、今の状態は変えていない' : ''}</small></span>${S.dead.has(e.id) || e.kind === 'make' ? '' : `<button data-a="void:${esc(e.id)}">打ち消す</button>`}</div>`).join('')}</div>
   <h3>決めてあること</h3>
   <label>名前<input id="f-name" value="${esc(n.title)}" maxlength="80"></label>
   <div class="two"><label>種類<select id="f-type">${Object.entries(C.TYPE).map(([k, v]) => `<option value="${k}" ${k === n.kind ? 'selected' : ''}>${v}</option>`).join('')}</select></label><label>待つ相手<input id="f-who" value="${esc(n.who)}"></label>
@@ -260,18 +260,18 @@ function list() {
 const Q = ['今やること、上から3つ', '誰の返事を待っているか、何日か', '予定が重なっている日'];
 function askFirst() { return ['見る前に、思い出す', `<p>合っていなくて大丈夫です。飛ばしても構いません。</p>${Q.map((q, i) => `<label>${q}<input id="q${i}" autocomplete="off"></label>`).join('')}<div class="row">${btn('answer', '記録と比べる', 'main')}${btn('skip', '飛ばして一覧へ')}</div>`]; }
 function compare() {
-  const r = recall; return ['思い出した答えと、記録', `${Q.map((q, i) => `<div class="ans"><b>${q}</b><p>自分: ${esc(r.answers[i] || '空欄')}</p><p>記録: ${esc(r.record[i])}</p><div class="row">${['合っていた', '違った', '記録の方が古い'].map(x => `<button data-a="judge:${i}:${x}" aria-pressed="${r.verdicts[i] === x}">${x}</button>`).join('')}</div></div>`).join('')}<p class="soft">かかった時間は${Math.round(r.ms / 1000)}秒。答えは通帳に残り、後で比べられます。</p><div class="row">${btn('list', '一覧へ', 'main')}</div>`];
+  const r = recall; return ['思い出した答えと、記録', `${Q.map((q, i) => `<div class="ans"><b>${q}</b><p>自分: ${esc(r.answers[i] || '空欄')}</p><p>記録: ${esc(r.record[i])}</p><div class="row">${['合っていた', '違った', '記録の方が古い'].map(x => `<button data-a="judge:${i}:${x}" aria-pressed="${r.verdicts[i] === x}">${x}</button>`).join('')}</div></div>`).join('')}<p class="soft">かかった時間は${Math.round(r.ms / 1000)}秒。答えはAcasicに残り、後で比べられます。</p><div class="row">${btn('list', '一覧へ', 'main')}</div>`];
 }
 const saveRecall = () => book.recall({ id: recall.id, at: recall.at, ms: recall.ms, answers: recall.answers, record: recall.record, verdicts: recall.verdicts.map(v => v ?? ''), seq: S.seq });
 function text() {
-  const out = [`頭の中の通帳　${V.day}`, ''], walk = (n, d) => { out.push(`${'　'.repeat(d)}・${n.title}（${caption(n)}）`); C.inside(S, n.id).forEach(k => walk(k, d + 1)); };
+  const out = [`Acasic　${V.day}`, ''], walk = (n, d) => { out.push(`${'　'.repeat(d)}・${n.title}（${caption(n)}）`); C.inside(S, n.id).forEach(k => walk(k, d + 1)); };
   S.nodes.filter(n => !n.in).forEach(n => walk(n, 0)); out.push('', '順番'); S.links.forEach(l => out.push(`・${C.find(S, l.from).title} → ${C.find(S, l.to).title}${l.when ? `（${l.when}場合）` : ''}`));
   out.push('', '出来事'); S.all.forEach(e => out.push(`${e.happened} ${e.by} ${S.all.find(x => x.kind === 'make' && x.item === e.item)?.data.title ?? ''} ${C.say(S, e)}［${C.SURE[e.certainty]}、${C.SOURCE[e.source.type] ?? ''} ${e.source.ref}］${S.dead.has(e.id) ? '（打ち消した）' : ''}`)); return out.join('\n');
 }
 function outPage() {
   return ['記録', `<p>全項目と全出来事を書き出せます。道具がなくても読めます。</p><div class="row">${btn('o-text', '文章で保存', 'main')}${btn('o-json', 'JSONで保存')}${btn('o-copy', '文章を写す')}</div>
   <div id="measure">${measured()}</div>
-  <h3>通帳（新しい順）</h3><div class="book">${[...S.all].reverse().slice(0, 60).map(e => `<div class="${S.dead.has(e.id) ? 'dead' : ''}"><time>${C.md(e.happened)}</time><span>${esc(C.find(S, e.item)?.title ?? '')} ${esc(C.say(S, e))}<small>${src(e)}</small></span></div>`).join('')}</div>${S.all.length > 60 ? `<p class="soft">ほか${S.all.length - 60}件は、書き出しに入ります。</p>` : ''}
+  <h3>出来事（新しい順）</h3><div class="book">${[...S.all].reverse().slice(0, 60).map(e => `<div class="${S.dead.has(e.id) ? 'dead' : ''}"><time>${C.md(e.happened)}</time><span>${esc(C.find(S, e.item)?.title ?? '')} ${esc(C.say(S, e))}<small>${src(e)}</small></span></div>`).join('')}</div>${S.all.length > 60 ? `<p class="soft">ほか${S.all.length - 60}件は、書き出しに入ります。</p>` : ''}
   <h3>つなぐ</h3><p class="soft">リンクを知っている人は、中身を読んで変えられます。</p><div class="row">${btn('l-muse', 'Museに渡すリンクを写す')}${btn('l-screen', '別の端末で開くリンクを写す')}${btn('forget', 'この端末から消す')}</div>`];
 }
 // 思い出した答えの記録。道具が想起を弱めていないかを、自分で見るための数
@@ -308,7 +308,7 @@ $('body').addEventListener('click', e => {
   else if (k === 'again') { recall = { t: Date.now() }; open('recall'); }
   else if (k === 'judge') { const j = +x[0]; recall.verdicts[j] = x.slice(2); saveRecall(); show(); }
   else if (k === 'o-copy') copy(text());
-  else if (k === 'o-text') save(`tsucho-${V.day}.txt`, text(), 'text/plain;charset=utf-8'); else if (k === 'o-json') save(`tsucho-${V.day}.json`, JSON.stringify({ v: 1, events: sp.ev, layout: sp.pos }, null, 1), 'application/json');
+  else if (k === 'o-text') save(`acasic-${V.day}.txt`, text(), 'text/plain;charset=utf-8'); else if (k === 'o-json') save(`acasic-${V.day}.json`, JSON.stringify({ v: 1, events: sp.ev, layout: sp.pos }, null, 1), 'application/json');
   else if (k === 'l-muse') copy(book.links().muse); else if (k === 'l-screen') copy(book.links().screen);
   else if (k === 'forget') { if (book.waiting()) toast(`まだ送れていない変更が${book.waiting()}件あります。つながってから消してください。`); else { book.forget(); location.reload(); } }
 });
@@ -333,7 +333,7 @@ $('body').addEventListener('focusout', () => setTimeout(() => { if (stalePanel &
 let quiet;
 function toast(t, a) { const el = $('toast'); el.innerHTML = `<span></span>${a ? '<button></button>' : ''}`; el.firstChild.textContent = t; if (a) { el.lastChild.textContent = a[0]; el.lastChild.onclick = () => { el.style.display = 'none'; a[1](); }; } el.style.display = 'flex'; clearTimeout(quiet); quiet = setTimeout(() => { el.style.display = 'none'; }, 6000); }
 
-/* ---------- 通帳とつなぐ ---------- */
+/* ---------- Acasicとつなぐ ---------- */
 function lastSeen() {
   const e = [...S.all].reverse().find(e => e.source.type === 'screen' && C.find(S, e.item)), b = $('back'); b.hidden = !e; if (!e) return;
   b.textContent = `前に触ったのは「${C.find(S, e.item).title}」。${C.say(S, e)}`; b.onclick = () => { b.hidden = true; open('item', e.item); go(e.item); };

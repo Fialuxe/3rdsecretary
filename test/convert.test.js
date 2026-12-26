@@ -8,7 +8,7 @@ const M = { nodes: [{ id: 'p', title: '共同研究', kind: 'task', touched: ms(
   { id: 'd', title: '日程を決める', kind: 'task', in: 'p', touched: ms(ago(2)), since: ms(ago(2)) }, { id: 'h', title: '散歩', kind: 'habit', did: T, touched: ms(T), since: ms(ago(5)) }, { id: 'r', title: '原稿を出す', kind: 'task', by: '2027-01-05', touched: ms(ago(5)), since: ms(ago(5)), x: 3, y: 4 }], links: [{ from: 'd', to: 'v', sure: true }] };
 const A = { version: 2, projects: [{ id: 'k', name: '学会' }], people: [{ id: 'u1', name: '乙さん', off: [], ok: [] }], nodes: [{ id: 'a', project: 'k', kind: 'work', title: '原稿を出す', status: 'todo', who: ['u1'], cond: { by: '2027-01-07' }, dur: { min: 2, max: 5 }, updatedAt: ago(1) }, { id: 'b', project: 'k', kind: 'branch', title: '出すか決める', status: 'todo', branch: { decided: false, options: [{ id: 'x', label: '出す' }, { id: 'y', label: '見送る' }] }, updatedAt: ago(1) }, { id: 'c', project: 'k', kind: 'work', title: '図を作る', status: 'unconfirmed', cond: { by: '2027-01-03' }, guesses: ['日付の条件'], doneWhen: '3枚' }, { id: 'e', project: 'k', kind: 'work', title: '散歩する', status: 'done', updatedAt: ago(1) }], edges: [{ id: 'e1', from: 'b', to: 'a', option: 'x' }, { id: 'e2', from: 'c', to: 'a', assumed: true }] };
 
-test('地図とAiroを1つの通帳へ。返信済みは待ちに残らず、候補は締切にならない', () => {
+test('地図とAiroを1つのAcasicへ。返信済みは待ちに残らず、候補は締切にならない', () => {
   const m = fromMap(M, NOW), a = fromAiro(A, NOW), { sure, ask } = match(m, a);
   assert.deepEqual(sure.map(([x, y]) => [x.id, y.id]), [['g-r', 'a-a']]); assert.deepEqual(ask.map(([x, y]) => [x.title, y.title]), [['散歩', '散歩する']]); // 似ているだけのものは、くっつけずに聞く
   const r = toEvents(m, a, sure, { 'g-w': { day: T, ref: 'Mainチャット' } }, NOW), s = state(r), n = t => s.nodes.find(n => n.title === t); assert.equal(C.intake(r.events, NOW), '');

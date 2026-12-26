@@ -24,13 +24,13 @@ async function readAiro(key) {
   r = await call(`${AIRO}/v1/look?view=graph`, key); if (!r.ok) return r;
   const { text } = await r.json(); try { return { data: JSON.parse(text.slice(text.indexOf('\n') + 1)) }; } catch { return { status: '形が違う' }; }
 }
-const send = async (to, key, body) => { const r = await call(`${to}/api/import`, key, body); return r.ok ? r.json() : halt(`新しい通帳が ${r.status} を返しました。`); };
+const send = async (to, key, body) => { const r = await call(`${to}/api/import`, key, body); return r.ok ? r.json() : halt(`新しいAcasicが ${r.status} を返しました。`); };
 
 export async function move(to, k3) {
   try { await run(to, k3); } catch (e) { if (!(e instanceof Stop)) throw e; console.log(`移行はしていません。${e.message}もう一度するなら npm run setup。`); }
 }
 async function run(to, k3) {
-const state = await call(`${to}/api/state`, k3); if (!state.ok) halt('新しい通帳に届きませんでした。');
+const state = await call(`${to}/api/state`, k3); if (!state.ok) halt('新しいAcasicに届きませんでした。');
 if ((await state.json()).events.some(e => e.source.type === 'import')) return console.log('移行はもう済んでいます。');
 console.log('\n前の2つから取り込みます。読むだけで、元は変えません。入れた文字は画面に出ません。');
 const old = existsSync(NOTE) ? /^AIRO_KEY=(.+)$/m.exec(readFileSync(NOTE, 'utf8'))?.[1].trim() : ''; if (old) console.log('Airoの鍵は、このMacにあるもの（.airo.env）を試します。');

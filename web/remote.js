@@ -1,4 +1,4 @@
-// 通帳とのやりとり。鍵、手元の写し、まだ送れていない変更は、この端末だけに置く
+// Acasicとのやりとり。鍵、手元の写し、まだ送れていない変更は、この端末だけに置く
 const get = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 入り切らなければ、次に全部読む */ } };
 export function remote({ got, key: ask, state, refused }) {
   // リンクで開くと、鍵が # の後に付いてくる。サーバーには送られない。すぐ住所から消す
