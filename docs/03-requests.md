@@ -1,6 +1,6 @@
 # 要望の扱い方
 
-Claude Code の環境「3rdsecretary」で動かす。初めに `export CLOUDFLARE_API_TOKEN=proxy-injected`（本物の値ではない）。
+Claude Code の環境「3rdsecretary」で動かす。初めに `export CLOUDFLARE_API_TOKEN=proxy-injected`（本物の値ではない）と `export NODE_USE_ENV_PROXY=1`（無いと、置いた後の確認が本番につながらず、前の版に戻る）。
 
 1. `npm run requests -- next` で、古い順に1件だけ読む。無ければ終わる
 2. 要るかを考える。迷ったら断る
