@@ -3,7 +3,13 @@ import assert from 'node:assert/strict';
 import * as core from '../web/core.js';
 import {createCare, isUnusual, linkPhones} from '../web/care.js';
 import {buildPath, layoutPath, listGoals, traceStop} from '../web/path.js';
-import {findPerson, groupByPerson} from '../web/people.js';
+import {
+  CARD,
+  PERSON,
+  findPerson,
+  groupByPerson,
+  layoutPeople,
+} from '../web/people.js';
 import {look, change, undo} from '../worker/muse.js';
 import {
   TEST_NOW,
@@ -1490,4 +1496,45 @@ test('人の地図: 置いた所、待つ相手、担当者、題の名前の順
     ],
   );
   assert.equal(map.mine.items.length, 3);
+});
+test('人の地図: 置いた所は動かさず、まだのものは空いた所に入り、200件でも重ならない', () => {
+  const state = core.buildState(createLargeBook(200));
+  const {places, mine} = groupByPerson(state, core.buildView(state, TEST_DAY), [
+    '甲さん',
+    '乙山',
+  ]);
+  const all = [...places, mine];
+  const lay = (opened, people = {}, tasks = {}) =>
+    layoutPeople(all, {
+      width: 360,
+      opened: new Set(opened),
+      isPlaced: (id) => !!tasks[id],
+      findPersonSpot: (name) => people[name] ?? null,
+      findTaskSpot: (id) => tasks[id] ?? null,
+    });
+  const began = performance.now();
+  const {people, tasks, folds} = lay(all.map((p) => p.name));
+  assert.ok(performance.now() - began < 1000);
+  assert.equal(folds.size, 0);
+  const boxes = [
+    ...[...people.values()].map((p) => ({
+      x: p.x - PERSON.w / 2,
+      y: p.y - PERSON.h / 2,
+      ...PERSON,
+    })),
+    ...[...tasks.values()].map((t) => ({...t, ...CARD})),
+  ];
+  const isApart = (a, b) =>
+    a.x + a.w <= b.x ||
+    b.x + b.w <= a.x ||
+    a.y + a.h <= b.y ||
+    b.y + b.h <= a.y;
+  assert.ok(
+    boxes.every((a, i) => boxes.slice(i + 1).every((b) => isApart(a, b))),
+  );
+  const far = mine.items.at(-1).id;
+  const kept = lay([], {'': {x: 900, y: -300}}, {[far]: {x: 40, y: 500}});
+  assert.deepEqual(kept.people.get(''), {x: 900, y: -300});
+  assert.deepEqual(kept.tasks.get(far), {x: 940, y: 200, name: ''});
+  assert.ok(kept.folds.get('').count > 0);
 });

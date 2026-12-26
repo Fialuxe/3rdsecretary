@@ -123,8 +123,8 @@ body[data-tab='map'] .page {
   display: none;
 }
 body:not([data-tab='map']) :is(.board, .path),
-body:not([data-map='free']) :is(.board, #fit-button),
-body[data-map='free'] .path {
+body[data-map='path'] :is(.board, #fit-button),
+body:not([data-map='path']) .path {
   display: none;
 }
 :is(.page, .path) h2 {
@@ -1163,143 +1163,79 @@ header button:focus-visible {
 .map-tools #legend-button {
   margin-left: auto;
 }
-.people {
-  columns: 340px;
-  column-gap: 20px;
-  margin: 0 0 20px;
-}
-.place {
-  break-inside: avoid;
-  background: var(--box);
-  border-radius: 28px;
-  padding: 14px;
-  margin: 0 0 20px;
-}
-.place-head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin: 0 0 12px;
-}
-.place-head h3 {
-  flex: 1;
-  margin: 0;
-  font-size: 26px;
-  line-height: 1.2;
-  font-weight: 900;
-  overflow-wrap: anywhere;
-}
-.place-head small {
-  display: block;
-  font-size: 14px;
-  font-weight: 400;
-  color: var(--soft);
-}
-.place-face {
-  flex: none;
-  width: 52px;
-  height: 52px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
+.person {
+  position: absolute;
+  width: 140px;
+  height: 88px;
+  border-radius: 44px;
+  padding: 4px 12px;
   background: var(--band);
   color: #fff;
-  font-size: 24px;
-  font-weight: 900;
-}
-.place-tasks {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.place-tasks button {
-  flex: 1 1 132px;
+  border: 3px solid var(--bg);
   display: flex;
   flex-direction: column;
+  align-items: center;
   justify-content: center;
-  text-align: left;
-  padding: 9px 12px;
-  border-radius: 14px;
-  background: var(--bg);
-  color: var(--ink);
-  border: 1px solid var(--line);
-  font-weight: 400;
-  -webkit-touch-callout: none;
-  user-select: none;
+  text-align: center;
+  cursor: grab;
 }
-.place-tasks b {
-  font-size: 16px;
-  line-height: 1.35;
+.person b {
+  font-size: calc(22px * min(var(--k, 1), 1.25));
+  line-height: 1.15;
+  font-weight: 900;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   overflow-wrap: anywhere;
 }
-.place-tasks small {
-  font-size: 14px;
-  line-height: 19px;
+.person small {
+  font-size: 13px;
+  line-height: 1.3;
 }
-.place-tasks .ready {
-  background: var(--fill);
-  border-color: var(--fill);
-  color: var(--on);
-}
-.place-tasks .wait {
-  border: 3px solid var(--wait);
-  padding: 7px 10px;
-}
-.place-tasks .wait small {
-  color: var(--wait);
-  font-weight: 700;
-}
-.place-tasks .theirs {
-  border: 2px dotted var(--ai);
-}
-.place-tasks .is-selected {
-  outline: 4px solid var(--gold);
-  outline-offset: 2px;
-}
-.place-tasks .is-lifted {
-  opacity: 0.35;
-}
-.place.is-target,
-.drop-bar .is-target {
-  outline: 4px solid var(--gold);
-}
-.drop-bar {
-  position: absolute;
-  z-index: 30;
-  inset: 0 0 auto;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 12px;
-  background: var(--bg);
-  border-bottom: 3px solid var(--gold);
-  max-height: 45%;
-  overflow: hidden;
-}
-.drop-bar[hidden] {
+.is-zoomed-out .person small {
   display: none;
 }
-.drop-bar span {
-  min-height: 52px;
-  padding: 0 16px;
-  display: grid;
-  place-items: center;
-  border-radius: 26px;
-  background: var(--box2);
-  font-size: 18px;
-  font-weight: 700;
+.person.is-me {
+  background: var(--ink);
+  color: var(--bg);
 }
-.lifted-task {
-  position: fixed;
-  z-index: 40;
-  pointer-events: none;
-  max-width: 220px;
-  padding: 10px 14px;
-  border-radius: 14px;
-  background: var(--fill);
-  color: var(--on);
-  font-weight: 700;
-  transform: translate(-50%, -120%);
+.person.is-dragging {
+  box-shadow: 0 10px 26px #0005;
+  z-index: 9;
+}
+.person.is-drop-target {
+  outline: 5px solid var(--gold);
+}
+.node.is-more {
+  background: var(--box);
+  border-color: transparent;
+  color: var(--ai);
+  justify-content: center;
+}
+.world path.near-line {
+  fill: none;
+  stroke: var(--route);
+  stroke-width: 4;
+}
+.world path.near-line.is-other {
+  stroke-width: 3;
+  stroke-dasharray: 2 8;
+  stroke-linecap: round;
+}
+.world path.near-line.is-target {
+  stroke: var(--gold);
+  stroke-width: 6;
+}
+.person-button {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 5;
+  background: var(--bg);
+}
+body:not([data-tab='map'][data-map='people']) .person-button {
+  display: none;
 }
 .map-tools button {
   flex: none;
