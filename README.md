@@ -93,9 +93,11 @@ Scan the QR code. The welcome screen asks for your name and your first task, the
 | Tab | What it shows |
 |---|---|
 | 今日 (Today) | Today's tasks, people you are waiting for, and open decisions |
-| プロジェクト (Projects) | The same three lists for each project, at any depth |
+| 川 (River) | Water falls from today and runs as far as things are done. Each closed gate is someone's turn; your answer opens yours. Double-tap the ground to dig a new task, or pull water out of a pool to make the next one |
 | 予定 (Schedule) | One day, a week, a month, or everything up to the last deadline |
-| 地図 (Map) | Four views. Waterway: water runs as far as things are done, and your answer opens the next gate. People: tasks placed near the person they concern. Whole: deadlines, then next steps, then items as you zoom in; double-tap to add, drag to connect. Order: a directed graph from what you can do now down to the goal |
+| 人 (People) | Tasks placed near the person they concern |
+
+Settings also opens three other views: the project list, a map of everything, and the order of steps down to a goal.
 
 **1つずつ見る** (One at a time) on the Today tab hides everything but one task. **調子のメモ** (Notes for low days), in Settings, keeps your own plan and phone numbers; the assistant's tools do not show it.
 

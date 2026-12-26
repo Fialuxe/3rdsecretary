@@ -48,7 +48,6 @@ const open = async (options) => {
   await page.addInitScript(() => localStorage.setItem('has-moved', 'true'));
   await page.goto(`${baseUrl}/#key=${KEY}`);
   await page.click('[data-tab=map]');
-  await page.click('[data-map-mode=river]');
   await page.waitForSelector('.pool');
   await page.waitForTimeout(600);
   return page;
@@ -149,59 +148,6 @@ try {
       (await countWater(phone, await aroundPool(phone, 'draft'))) < 0.1,
     );
   });
-  await check('流れは、滝から下へ動いて見える', async () => {
-    const pool = await phone.locator('.pool[data-node-id=fig]').boundingBox();
-    const shift = await phone.evaluate(
-      async ({x, bottom}) => {
-        const canvas = document.querySelector('#gates');
-        const ratio = canvas.width / canvas.clientWidth;
-        const top = canvas.getBoundingClientRect().top;
-        const high = Math.round(70 * ratio);
-        const wide = Math.round(50 * ratio);
-        // 水たまりのすぐ上の川で、段ごとの筋の濃さを読む
-        const read = () => {
-          const {data} = canvas
-            .getContext('2d')
-            .getImageData(
-              Math.round(x * ratio - wide / 2),
-              Math.round((bottom - top) * ratio) - high,
-              wide,
-              high,
-            );
-          return Array.from({length: high}, (_, row) => {
-            let sum = 0;
-            for (let spot = 0; spot < wide; spot++) {
-              sum += data[(row * wide + spot) * 4 + 3];
-            }
-            return sum;
-          });
-        };
-        const nextFrame = () => new Promise(requestAnimationFrame);
-        const reach = Math.round(14 * ratio);
-        let total = 0;
-        let before = read();
-        for (let turn = 0; turn < 20; turn++) {
-          await nextFrame();
-          const now = read();
-          let best = {gap: Infinity, move: 0};
-          for (let move = -reach; move <= reach; move++) {
-            let gap = 0;
-            for (let row = reach; row < high - reach; row++) {
-              gap += Math.abs(now[row] - before[row - move]);
-            }
-            if (gap < best.gap) {
-              best = {gap, move};
-            }
-          }
-          total += best.move / ratio;
-          before = now;
-        }
-        return total;
-      },
-      {x: pool.x + pool.width / 2, bottom: pool.y},
-    );
-    assert.ok(shift > 15, `下へ動いた長さ: ${shift}`);
-  });
   await check('聞くことは1つ。答えると、次の水たまりまで水が来る', async () => {
     await phone.locator('.pool[data-node-id=fig]').tap();
     await phone.waitForTimeout(700);
@@ -280,19 +226,171 @@ try {
   }
 
   const desktop = await open({viewport: {width: 1280, height: 800}});
-  await check('空いた所を2回押すと、そこに用事ができる', async () => {
-    const board = await desktop.locator('#board').boundingBox();
-    const [x, y] = [board.x + board.width - 260, board.y + 420];
-    await desktop.mouse.dblclick(x, y);
-    await desktop.fill('#naming-input', '宿を取る');
-    await desktop.keyboard.press('Enter');
-    await desktop.waitForTimeout(900);
-    const pool = desktop.locator('.pool', {hasText: '宿を取る'});
-    assert.equal(await pool.count(), 1);
+  await check('流れは、滝から下へ動いて見える', async () => {
+    const pool = await desktop
+      .locator('.pool[data-node-id=draft]')
+      .boundingBox();
+    // 2つの水たまりの間の川で、描いた直後の絵を読み、筋がどちらへずれたかを足す
+    const shift = await desktop.evaluate(async (box) => {
+      const canvas = document.querySelector('#water');
+      const top = canvas.getBoundingClientRect().top;
+      const ratio = canvas.width / canvas.clientWidth;
+      const copy = document.createElement('canvas');
+      [copy.width, copy.height] = [12, 46];
+      const pen = copy.getContext('2d', {willReadFrequently: true});
+      const read = () => {
+        pen.clearRect(0, 0, 12, 46);
+        pen.drawImage(
+          canvas,
+          (box.x + box.width / 2 - 6) * ratio,
+          (box.y - top - 50) * ratio,
+          12 * ratio,
+          46 * ratio,
+          0,
+          0,
+          12,
+          46,
+        );
+        const {data} = pen.getImageData(0, 0, 12, 46);
+        return Array.from({length: 46}, (_, row) => {
+          let sum = 0;
+          for (let spot = 0; spot < 12; spot++) {
+            sum += data[(row * 12 + spot) * 4];
+          }
+          return sum / 12;
+        });
+      };
+      const rows = [];
+      for (let turn = 0; turn < 90; turn++) {
+        await new Promise(requestAnimationFrame);
+        const now = read();
+        // 描かなかったこまは、空か、前と同じ絵が返る
+        if (now.some((v, row) => v > 0 && v !== rows.at(-1)?.[row])) {
+          rows.push(now);
+        }
+      }
+      // 岸のように動かないものを引き、動く筋だけを残す
+      const still = rows[0].map(
+        (_, row) => rows.reduce((sum, one) => sum + one[row], 0) / rows.length,
+      );
+      const moving = rows.map((one) => one.map((v, row) => v - still[row]));
+      // 全部のこまを通して、ずらした時に合わない量。まん中の8が、動かさない時
+      const gaps = Array.from({length: 17}, (_, index) => {
+        const move = index - 8;
+        let gap = 0;
+        for (let turn = 1; turn < moving.length; turn++) {
+          for (let row = 8; row < 38; row++) {
+            gap += (moving[turn][row] - moving[turn - 1][row - move]) ** 2;
+          }
+        }
+        return gap;
+      });
+      // 下へずらした時の合い方が、上へずらした時より、どれだけ良いか
+      const sum = (list) => list.reduce((total, gap) => total + gap, 0);
+      return sum(gaps.slice(4, 8)) / sum(gaps.slice(9, 13));
+    }, pool);
+    assert.ok(shift > 1.5, `下への動きの強さ: ${shift}`);
   });
+  await check(
+    '土を2回押すと穴が掘れ、文から日を読み、決めると水が満ちる。書かずに外を押すと埋まる',
+    async () => {
+      // ほかの水たまりと名前から離れた、何もない土
+      const {x, y} = await desktop.evaluate(() => {
+        const board = document.querySelector('#board').getBoundingClientRect();
+        const taken = [...document.querySelectorAll('.pool, .pool span')].map(
+          (e) => e.getBoundingClientRect(),
+        );
+        for (let y = board.top + 330; y > board.top + 200; y -= 10) {
+          for (let x = board.right - 180; x > board.left + 400; x -= 20) {
+            const isFree = taken.every(
+              (box) =>
+                x < box.left - 160 ||
+                x > box.right + 60 ||
+                y < box.top - 60 ||
+                y > box.bottom + 60,
+            );
+            if (isFree) {
+              return {x, y};
+            }
+          }
+        }
+        return {};
+      });
+      assert.ok(x, '空いた土がない');
+      const count = (await readEvents()).length;
+      await desktop.mouse.dblclick(x, y);
+      if (shots) {
+        await desktop.screenshot({path: `${shots}/river-dig.png`});
+      }
+      await desktop.waitForSelector('#dig:not([hidden])', {timeout: 3000});
+      await desktop.mouse.click(x - 300, y);
+      assert.ok(!(await desktop.isVisible('#dig')));
+      assert.equal((await readEvents()).length, count);
+      await desktop.waitForTimeout(500);
+      await desktop.mouse.dblclick(x, y);
+      await desktop.keyboard.type('宿を取る 明日まで');
+      assert.equal(
+        await desktop
+          .locator('[data-dig^="day:"]', {hasText: '明日'})
+          .getAttribute('aria-pressed'),
+        'true',
+      );
+      await desktop.keyboard.press('Enter');
+      const pool = desktop.locator('.pool', {hasText: '宿を取る'});
+      await pool.waitFor();
+      await desktop.waitForTimeout(700);
+      const box = await pool.boundingBox();
+      assert.ok(Math.hypot(box.x + box.width / 2 - x, box.y + 22 - y) < 30);
+      const id = await pool.getAttribute('data-node-id');
+      await until(() => hasWater(desktop, id), '水が満ちない');
+      const made = (await readEvents()).slice(-2);
+      assert.deepEqual(
+        made.map((e) => [e.kind, e.data.title ?? e.data.day]),
+        [
+          ['make', '宿を取る'],
+          ['by', core.addDays(core.getToday(), 1)],
+        ],
+      );
+    },
+  );
+  await check(
+    '丸から水を引き、土の上で離すと、小さい水たまりができてつながる。相手を待つ設定もその場でできる',
+    async () => {
+      const pool = desktop.locator('.pool', {hasText: '宿を取る'});
+      const id = await pool.getAttribute('data-node-id');
+      const port = await desktop
+        .locator(`.port.is-out[data-port="${id}"]`)
+        .boundingBox();
+      const [x, y] = [port.x + port.width / 2, port.y + port.height / 2];
+      await desktop.mouse.move(x, y);
+      await desktop.mouse.down();
+      await desktop.mouse.move(x + 30, y + 90, {steps: 8});
+      assert.ok(await desktop.locator('.wire path.is-water').isVisible());
+      await desktop.mouse.up();
+      await desktop.keyboard.type('予約の返事');
+      await desktop.click('[data-dig="turn:wait"]');
+      await desktop.click('#dig .primary');
+      assert.ok(await desktop.isVisible('#dig'), '相手がないのに閉じた');
+      await desktop.fill('#dig-who', '丙さん');
+      await desktop.click('#dig .primary');
+      await until(
+        async () => (await readEvents()).at(-1).kind === 'link',
+        'つながらない',
+      );
+      const [made, joined] = (await readEvents()).slice(-2);
+      assert.deepEqual(
+        [made.data.title, made.data.kind, made.data.who],
+        ['予約の返事', 'wait', '丙さん'],
+      );
+      assert.deepEqual([joined.item, joined.data.to], [id, made.item]);
+      assert.equal(await desktop.locator('.pool.is-sea').count(), 1);
+    },
+  );
   await check(
     '引いて動かした水たまりは、開き直しても同じ所にある',
     async () => {
+      await desktop.click('[data-river=all]');
+      await desktop.waitForTimeout(600);
       const pool = desktop.locator('.pool[data-node-id=book]');
       const read = () =>
         desktop.evaluate(
@@ -381,7 +479,6 @@ try {
     old.on('pageerror', (error) => errors.push(error.message));
     await old.goto(`${baseUrl}/#key=${KEY}`);
     await old.click('[data-tab=map]');
-    await old.click('[data-map-mode=river]');
     await old.waitForSelector('.pool[data-node-id=book]');
     await until(() => hasWater(old, 'book'), '水が見えない');
     await context.close();

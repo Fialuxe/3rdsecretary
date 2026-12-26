@@ -4,7 +4,7 @@ import {createRequire} from 'node:module';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import * as core from '../web/core.js';
-import {startServer} from './boot.mjs';
+import {openView, startServer} from './boot.mjs';
 const {chromium} = createRequire(import.meta.url)('playwright');
 const shots = process.env.SHOTS;
 const {at: baseUrl, KEY, stop} = await startServer(8796);
@@ -76,8 +76,11 @@ try {
   };
   const goBoard = async (mode, level) => {
     await close();
-    await page.click('[data-tab=map]');
-    await page.click(`[data-map-mode=${mode}]`);
+    if (mode === 'people') {
+      await page.click('[data-tab=people]');
+    } else {
+      await openView(page, mode);
+    }
     if (level) {
       await page.click(`.levels >> text=${level}`);
     }
@@ -399,7 +402,7 @@ try {
         ),
       });
       await page.reload({waitUntil: 'domcontentloaded'});
-      for (const tab of ['todo', 'project', 'plan', 'map']) {
+      for (const tab of ['todo', 'map', 'plan', 'people']) {
         await page.click(`nav [data-tab=${tab}]`);
         await page.waitForSelector('#ask-button >> text=4件');
       }
@@ -516,7 +519,7 @@ try {
       assert.match(await page.innerText('.way'), /保険の更新/);
       const other = await context.newPage();
       await other.goto(baseUrl, {waitUntil: 'domcontentloaded'});
-      await other.click('[data-tab=map]');
+      await openView(other, 'free');
       await other.waitForSelector('.node >> text=保険を比べる');
       await other.close();
     },
@@ -675,7 +678,7 @@ try {
       await page.click('#panel-body [data-action=done]');
       await until(async () => (await find('家賃を払う')).done, '終わらない');
       await close();
-      for (const tab of ['todo', 'project', 'plan', 'map']) {
+      for (const tab of ['todo', 'map', 'plan', 'people']) {
         await page.click(`nav [data-tab=${tab}]`);
         assert.match(
           await page.innerText('#toast'),
@@ -754,7 +757,7 @@ try {
       assert.ok((text.match(/^なし$/gm) ?? []).length <= 4, text);
       assert.doesNotMatch(text, /今日の日付のものは/);
       await snap('s-plan');
-      for (const tab of ['todo', 'project', 'plan', 'map']) {
+      for (const tab of ['todo', 'map', 'plan', 'people']) {
         await page.click(`nav [data-tab=${tab}]`);
         assert.ok(
           await page.evaluate(

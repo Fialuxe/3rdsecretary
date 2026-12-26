@@ -33,9 +33,7 @@
     <div id="news-slot" class="news-slot"></div>
     <div id="found" class="found" hidden></div>
     <div id="map-tools" class="map-tools">
-      <button data-map-mode="river">水路</button
-      ><button data-map-mode="people">人</button
-      ><button data-map-mode="free">全体</button
+      <button data-map-mode="free">全体</button
       ><button data-map-mode="path">順番</button
       ><button id="person-button">人を足す</button
       ><button id="legend-button">使い方</button>
@@ -51,6 +49,21 @@
         <div id="river-names" class="river-names"></div>
         <div id="world" class="world"></div>
         <div id="map-hint" class="map-hint" hidden></div>
+        <form id="dig" class="dig" aria-label="掘った穴の設定" hidden>
+          <input
+            id="dig-name"
+            aria-label="何をする"
+            placeholder="何をする？"
+            autocomplete="off"
+            enterkeyhint="done"
+            maxlength="120"
+          />
+          <div id="dig-choices"></div>
+          <div class="button-row">
+            <button class="primary">できた</button
+            ><button type="button" id="dig-cancel">埋める</button>
+          </div>
+        </form>
         <form id="naming-form" class="naming-form">
           <input
             id="naming-input"
@@ -86,20 +99,22 @@
           <path d="M4 12l5 5L20 6" /></svg
         >今日
       </button>
-      <button data-tab="project">
+      <button data-tab="map">
         <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M3 6h7l2 2h9v11H3z" /></svg
-        >プロジェクト
+          <path d="M8 2v5c0 4 8 4 8 9v6M4 2v6c0 5 8 5 8 9v5M2 2h8" /></svg
+        >川
       </button>
       <button data-tab="plan">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4" /></svg
         >予定
       </button>
-      <button data-tab="map">
+      <button data-tab="people">
         <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14M15 6v14" /></svg
-        >地図
+          <path
+            d="M12 11a4 4 0 100-8 4 4 0 000 8zM4 21c0-5 4-7 8-7s8 2 8 7"
+          /></svg
+        >人
       </button>
     </nav>
     <script type="module" src="app.js"></script>

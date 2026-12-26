@@ -4,7 +4,7 @@ import {createRequire} from 'node:module';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import * as core from '../web/core.js';
-import {startServer} from './boot.mjs';
+import {openView, startServer} from './boot.mjs';
 const {chromium, devices} = createRequire(import.meta.url)('playwright');
 const shots = process.env.SHOTS;
 const {at: baseUrl, KEY, stop} = await startServer(8788);
@@ -17,8 +17,7 @@ const api = async (p) =>
     })
   ).json();
 const openFreeMap = async (target) => {
-  await target.click('[data-tab=map]');
-  await target.click('[data-map-mode=free]');
+  await openView(target, 'free');
   await target.click('.levels >> text=項目');
 };
 const check = async (name, fn) => {
@@ -675,7 +674,7 @@ try {
   await check(
     '追加できない時: どの画面からも、押す、書く、決定の3手で入る。中断される時: 書きかけが残る',
     async () => {
-      for (const t of ['todo', 'project', 'plan', 'map']) {
+      for (const t of ['todo', 'map', 'plan', 'people']) {
         await page.click(`[data-tab=${t}]`);
         assert.ok(await page.isVisible('#add-button'));
       }
@@ -717,7 +716,7 @@ try {
   await check(
     'プロジェクトは、どの段でも同じ3つの欄で見え、中へ1段ずつ入って戻れる',
     async () => {
-      await page.click('[data-tab=project]');
+      await openView(page, 'project');
       await snap(page, 'project');
       await page.click('.card >> text=学会の発表');
       assert.deepEqual(
@@ -747,7 +746,11 @@ try {
             .allTextContents()
         ).map((t) => t.trim());
       for (const text of ['todo', 'project', 'plan']) {
-        await page.click(`[data-tab=${text}]`);
+        if (text === 'project') {
+          await openView(page, text);
+        } else {
+          await page.click(`[data-tab=${text}]`);
+        }
         assert.ok(!/枠|見る前に/.test(await page.textContent('#page')), text);
         assert.deepEqual(
           await page.evaluate(() =>
@@ -770,14 +773,12 @@ try {
           '使い方',
           '人',
           '順番',
-          '水路',
           '人を足す',
           '確かめること6件',
           '全体',
           '今日',
-          'プロジェクト',
           '予定',
-          '地図',
+          '川',
           '＋ 追加',
         ].sort(),
       );
@@ -960,7 +961,7 @@ try {
     },
   );
   await check('戻るボタンは1段ずつ戻り、途中でアプリの外へ出ない', async () => {
-    await phone.click('[data-tab=project]');
+    await openView(phone, 'project');
     await phone.click('.card >> text=学会の発表');
     await phone.click('#page [data-item]');
     assert.ok(await isPanelOpen());
@@ -1015,7 +1016,7 @@ try {
   await check(
     'どこにあるか忘れた時は探せる。引っぱらなくても、次にやることと入れ先を選べる',
     async () => {
-      await phone.click('[data-tab=project]');
+      await openView(phone, 'project');
       await phone.fill('#find', '面談');
       await phone.click('#found .item-row');
       await phone.click('details[data-fold=edit] summary');
@@ -1087,7 +1088,7 @@ try {
       await lost.click('[data-tab=plan]');
       await lost.click('[data-action="span:1"]');
       assert.match(await read(), /なし・今できる 3件/);
-      await lost.click('[data-tab=project]');
+      await openView(lost, 'project');
       const card = (name) =>
         lost.innerText(`.card >> text=${name} >> xpath=..`);
       assert.match(await card('企画'), /中に2件/);
@@ -1101,9 +1102,9 @@ try {
     '注意が逸れた時: ほかの画面を見て戻っても、見ていたプロジェクトのまま。もう一度押すと一覧に戻る',
     async () => {
       await lost.click('[data-tab=todo]');
-      await lost.click('[data-tab=project]');
+      await openView(lost, 'project');
       assert.equal(await lost.innerText('#page h2'), '企画');
-      await lost.click('nav [data-tab=project]');
+      await openView(lost, 'project');
       assert.equal(await lost.innerText('#page h2'), 'プロジェクト');
     },
   );
@@ -1145,7 +1146,7 @@ try {
     await page.setViewportSize({width: 360, height: 700});
     for (const second of [
       '[data-tab=todo]',
-      '[data-tab=project]',
+      '[data-tab=map]',
       '[data-tab=plan]',
       '#add-button',
       '#settings-button',

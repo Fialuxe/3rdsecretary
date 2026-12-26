@@ -7,17 +7,19 @@ import * as core from './core.js';
 import {buildPath, listGoals, orderRows} from './path.js';
 
 /** 段と段の間。水路がゆるく曲がれるだけ空ける。 */
-const ROW_PITCH = 178;
+const ROW_PITCH = 138;
 /** 水たまりの右に、名前を書く分。 */
-const NAME_ROOM = 142;
+const NAME_ROOM = 140;
 const LANE_ROOM = 44;
-const BASIN_GAP = 84;
+const BASIN_GAP = 64;
 /** 湖の岸から、最初の水たまりまで。 */
-const SHORE_GAP = 128;
-const LEAST_RADIUS = 23;
-const MOST_RADIUS = 58;
+const SHORE_GAP = 92;
+const LEAST_RADIUS = 16;
+const MOST_RADIUS = 34;
 /** つながりのない用事を、1段にいくつ置くか。 */
 const LOOSE_COLUMNS = 3;
+/** 手前にこれだけの用事がある行き先を、海として大きく見せる。引いて作ったばかりの先は、小さいまま。 */
+const SEA_FEEDERS = 3;
 
 /**
  * 水門。だれの番で閉じているか。
@@ -126,7 +128,7 @@ export function buildRiver(state, view, opened, findPlace) {
   const channels = [];
   let left = 0;
   const live = (node) => core.findItem(state, node.id) ?? node;
-  const toPool = (stop, goal, behind) => {
+  const toPool = (stop, goal, behind, isSea = false) => {
     const node = stop.node && live(stop.node);
     const more = stop.more.map(live);
     const gates = (node ? [node] : more).map((n) => getGate(state, view, n));
@@ -142,14 +144,14 @@ export function buildRiver(state, view, opened, findPlace) {
       gate,
       fill: 0,
       behind,
-      isSea: stop.isGoal,
+      isSea,
       isLoose: false,
       goal,
       x: 0,
       y: 0,
-      r: stop.isGoal
-        ? 92
-        : Math.min(MOST_RADIUS, LEAST_RADIUS + 8 * Math.sqrt(behind)),
+      r: isSea
+        ? 62
+        : Math.min(MOST_RADIUS, LEAST_RADIUS + 5 * Math.sqrt(behind)),
     };
   };
 
@@ -157,11 +159,22 @@ export function buildRiver(state, view, opened, findPlace) {
     const path = buildPath(morning, morningView, goal.roots, opened);
     const next = Map.groupBy(path.steps, (e) => e.from);
     const before = Map.groupBy(path.steps, (e) => e.to);
+    const feeders = new Set();
+    const collect = (id) => {
+      for (const {from} of before.get(id) ?? []) {
+        if (!feeders.has(from)) {
+          feeders.add(from);
+          collect(from);
+        }
+      }
+    };
+    collect(goal.id);
     const mine = [...path.stops.values()].map((stop) =>
       toPool(
         stop,
         goal.id,
         countBehind(stop.id, next, path.stops, state, view),
+        stop.isGoal && feeders.size >= SEA_FEEDERS,
       ),
     );
     mine.forEach((p) => pools.set(p.id, p));
@@ -189,7 +202,7 @@ export function buildRiver(state, view, opened, findPlace) {
         isOff: false,
         half: toHalf(pool.behind),
         points: [
-          {x: pool.x, y: -36},
+          {x: pool.x, y: -24},
           {x: pool.x, y: pool.y},
         ],
       });
@@ -228,7 +241,7 @@ export function buildRiver(state, view, opened, findPlace) {
         (index % LOOSE_COLUMNS) * (LEAST_RADIUS * 2 + NAME_ROOM + 10);
     pool.y =
       placed?.y ??
-      SHORE_GAP + Math.floor(index / LOOSE_COLUMNS) * (ROW_PITCH * 0.6);
+      SHORE_GAP + Math.floor(index / LOOSE_COLUMNS) * (ROW_PITCH * 0.62);
     pools.set(pool.id, pool);
   });
   if (loose) {
@@ -274,7 +287,7 @@ export function buildRiver(state, view, opened, findPlace) {
     loose,
   };
 }
-const toHalf = (behind) => 5 + Math.min(9, 1.9 * Math.sqrt(behind));
+const toHalf = (behind) => 4 + Math.min(7, 1.5 * Math.sqrt(behind));
 
 /**
  * ここが開くのを、先で待っている用事を数える。
@@ -362,10 +375,10 @@ function spreadRows(rows, chains, pools) {
     let x = 0;
     for (const id of row) {
       const pool = pools.get(id);
-      const before = pool ? (pool.isSea ? 150 : pool.r + 8) : LANE_ROOM / 2;
+      const before = pool ? (pool.isSea ? 112 : pool.r + 8) : LANE_ROOM / 2;
       const after = pool
         ? pool.isSea
-          ? 150
+          ? 112
           : pool.r + NAME_ROOM
         : LANE_ROOM / 2;
       x += before;
@@ -375,7 +388,7 @@ function spreadRows(rows, chains, pools) {
         y:
           SHORE_GAP +
           level * ROW_PITCH +
-          (pool?.isSea ? 34 : toJitter(id) * 20),
+          (pool?.isSea ? 20 : toJitter(id) * 14),
         before,
         after,
       });

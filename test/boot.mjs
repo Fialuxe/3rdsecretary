@@ -72,3 +72,15 @@ export async function startServer(port) {
     },
   };
 }
+/**
+ * 下の並びに出ない見かたを、設定の「ほかの見かた」から開く。
+ * @param {*} page
+ * @param {string} view project, free, path のどれか。
+ */
+export async function openView(page, view) {
+  if (await page.isVisible('#panel-close')) {
+    await page.click('#panel-close');
+  }
+  await page.click('#settings-button');
+  await page.click(`#panel-body [data-action="view:${view}"]`);
+}

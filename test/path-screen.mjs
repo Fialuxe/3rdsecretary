@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import * as core from '../web/core.js';
-import {startServer} from './boot.mjs';
+import {openView, startServer} from './boot.mjs';
 const {chromium} = createRequire(import.meta.url)('playwright');
 const shots = process.env.SHOTS;
 const {at: baseUrl, KEY, stop} = await startServer(8792);
@@ -112,8 +112,7 @@ try {
     '先が見えない時: 今できることから行き先まで、前のものが必ず上に来る。交差がなく、横にはみ出さない',
     async () => {
       await snap(phone, 'path-home');
-      await phone.click('[data-tab=map]');
-      await phone.click('[data-map-mode=path]');
+      await openView(phone, 'path');
       await phone.waitForSelector('.stop');
       await snap(phone, 'path');
       const before = [
@@ -241,8 +240,7 @@ try {
   );
   await check('広い画面でも、道すじが中央に収まる', async () => {
     const desktop = await open({width: 1280, height: 860});
-    await desktop.click('[data-tab=map]');
-    await desktop.click('[data-map-mode=path]');
+    await openView(desktop, 'path');
     await desktop.waitForSelector('.stop');
     await snap(desktop, 'path-wide');
     assert.equal(
@@ -250,8 +248,7 @@ try {
       '0',
     );
     const dark = await open({width: 360, height: 640}, {colorScheme: 'dark'});
-    await dark.click('[data-tab=map]');
-    await dark.click('[data-map-mode=path]');
+    await openView(dark, 'path');
     await dark.waitForSelector('.stop');
     await snap(dark, 'path-dark');
     assert.deepEqual(errors, []);

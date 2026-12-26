@@ -23,6 +23,7 @@ const EDGE_WAIT_MS = 400;
  *   pan: function(number, number): void,
  *   setBusy: function(boolean): void,
  *   say: function(string): void,
+ *   isWater: function(): boolean,
  * }} WireActions
  */
 
@@ -39,6 +40,54 @@ export function renderPorts(id, box, source = '') {
 }
 
 /**
+ * 引き伸ばした水の形。元は太く、伸びるほど真ん中が細くなり、先に小さい水たまりができる。
+ * @param {{x: number, y: number}} start
+ * @param {{x: number, y: number}} middle 遅れて付いてくる、真ん中の点。
+ * @param {{x: number, y: number}} end
+ * @return {string} SVGの道。
+ */
+export function drawStrand(start, middle, end) {
+  const long = Math.hypot(end.x - start.x, end.y - start.y);
+  const thin = Math.max(2.2, 8 - long / 38);
+  const drop = Math.min(15, 6 + long / 9);
+  const count = 18;
+  const sides = [[], []];
+  for (let index = 0; index <= count; index++) {
+    const along = index / count;
+    const rest = 1 - along;
+    const spotOf = (axis) =>
+      rest * rest * start[axis] +
+      2 * rest * along * middle[axis] +
+      along * along * end[axis];
+    const slope = (axis) =>
+      2 * rest * (middle[axis] - start[axis]) +
+      2 * along * (end[axis] - middle[axis]);
+    const [x, y, slopeX, slopeY] = [
+      spotOf('x'),
+      spotOf('y'),
+      slope('x'),
+      slope('y'),
+    ];
+    const size = Math.hypot(slopeX, slopeY) || 1;
+    // 両端はふくらみ、真ん中は張って細い
+    const half =
+      thin + (rest ** 5 * 9 + along ** 7 * drop) * (long > 24 ? 0.8 : 0.4);
+    sides[0].push(
+      `${x - (slopeY / size) * half} ${y + (slopeX / size) * half}`,
+    );
+    sides[1].unshift(
+      `${x + (slopeY / size) * half} ${y - (slopeX / size) * half}`,
+    );
+  }
+  // 先は、しずくのように丸く閉じる
+  const [left, right] = [sides[0].at(-1), sides[1][0]];
+  const tip = Math.hypot(
+    ...left.split(' ').map((part, axis) => +part - +right.split(' ')[axis]),
+  );
+  return `M${sides[0].join('L')}A${tip * 0.54} ${tip * 0.54} 0 1 0 ${right}L${sides[1].join('L')}Z`;
+}
+
+/**
  * 端子を触れるようにする。
  * @param {!HTMLElement} area 地図の全体。
  * @param {!SVGPathElement} line 引いている線。
@@ -49,6 +98,7 @@ export function startWires(area, line, actions) {
   /** @type {*} */
   let wire = null;
   let frame = 0;
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
   const findPort = (id, isOut) =>
     /** @type {!Array<!HTMLElement>} */ ([
       ...area.querySelectorAll(
@@ -107,6 +157,35 @@ export function startWires(area, line, actions) {
     return best;
   };
 
+  /**
+   * 指に遅れて付いてきて、行き過ぎて戻る。伸びる水の手ごたえ。
+   * @param {{x: number, y: number}} start
+   * @param {{x: number, y: number}} end
+   */
+  const pullStrand = (start, end) => {
+    const goals = [
+      end,
+      {
+        x: (start.x + end.x) / 2,
+        y: (start.y + end.y) / 2 + Math.abs(end.x - start.x) * 0.18,
+      },
+    ];
+    wire.springs ??= goals.map(() => ({...start, goX: 0, goY: 0}));
+    const [tip, middle] = wire.springs.map((spring, index) => {
+      const goal = goals[index];
+      if (calm.matches) {
+        return Object.assign(spring, goal);
+      }
+      const [pull, slow] = index ? [0.16, 0.8] : [0.42, 0.58];
+      spring.goX = (spring.goX + (goal.x - spring.x) * pull) * slow;
+      spring.goY = (spring.goY + (goal.y - spring.y) * pull) * slow;
+      spring.x += spring.goX;
+      spring.y += spring.goY;
+      return spring;
+    });
+    line.setAttribute('d', drawStrand(start, middle, tip));
+  };
+
   const draw = () => {
     const anchor = findPort(wire.id, wire.isOut);
     if (!anchor) {
@@ -121,6 +200,11 @@ export function startWires(area, line, actions) {
     const end = wire.target
       ? middleOf(findPort(wire.target, !wire.isOut))
       : {x: wire.x, y: wire.y};
+    line.classList.toggle('is-water', actions.isWater());
+    if (actions.isWater()) {
+      pullStrand(start, end);
+      return;
+    }
     const bend =
       Math.max(28, Math.abs(end.y - start.y) / 2) * (wire.isOut ? 1 : -1);
     line.setAttribute(
@@ -145,6 +229,8 @@ export function startWires(area, line, actions) {
     wire.edgeSince ||= performance.now();
     if ((x || y) && performance.now() - wire.edgeSince > EDGE_WAIT_MS) {
       actions.pan(x, y);
+      draw();
+    } else if (actions.isWater()) {
       draw();
     }
     frame = requestAnimationFrame(step);
@@ -222,7 +308,10 @@ export function startWires(area, line, actions) {
       }
       begin();
     }
-    draw();
+    // 水は、毎こまの方で描く。指の知らせの数で、伸び方が変わらない
+    if (!actions.isWater()) {
+      draw();
+    }
   });
   document.addEventListener('pointerup', (event) => {
     if (!wire || wire.isArmed || event.pointerId !== wire.pointer) {
@@ -235,6 +324,7 @@ export function startWires(area, line, actions) {
       actions.say(wire.isOut ? '次の札を押す' : '前の札を押す');
       return;
     }
+    draw();
     const {id, isOut, cut, target, x, y} = wire;
     const link = target && toLink(target);
     const isInside = area.contains(document.elementFromPoint(x, y));

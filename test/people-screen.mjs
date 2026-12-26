@@ -61,8 +61,7 @@ try {
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(`${baseUrl}/#key=${KEY}`, {waitUntil: 'domcontentloaded'});
     await page.waitForSelector('#page .item-row');
-    await page.click('[data-tab=map]');
-    await page.click('[data-map-mode=people]');
+    await page.click('[data-tab=people]');
     await page.waitForSelector('.person');
     return page;
   };
@@ -190,7 +189,7 @@ try {
           () => document.querySelector('#map-tools').scrollWidth <= innerWidth,
         ),
       );
-      await phone.click('[data-map-mode=people]');
+      await phone.click('[data-tab=people]');
       await snap(phone, 'people-whole');
     },
   );
@@ -251,7 +250,7 @@ try {
   await check(
     '人ごとに整理する時: タスクをほかの人の近くに置くと、線が付け替わる。返事待ちは、わたしには移らない',
     async () => {
-      await phone.click('[data-map-mode=people]');
+      await phone.click('[data-tab=people]');
       const to = await centerOf(person(phone, '丙川'));
       const from = await centerOf(card(phone, 'room'));
       const home = await gapOf(person(phone, '乙山'), card(phone, 'room'));
@@ -335,7 +334,7 @@ try {
   );
   await check('広い画面: マウスでも、人とタスクを動かせる', async () => {
     const desktop = await open({width: 1280, height: 860});
-    await desktop.click('[data-map-mode=people]');
+    await desktop.click('[data-tab=people]');
     await snap(desktop, 'people-wide');
     const from = await centerOf(card(desktop, 'rent'));
     const to = await centerOf(person(desktop, '乙山'));

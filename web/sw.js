@@ -18,7 +18,8 @@ const FILES = [
   '/river.js',
   '/style.css',
   '/water.js',
-  '/current.js',
+  '/surface.js',
+  '/dig.js',
   '/welcome.js',
 ];
 

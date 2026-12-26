@@ -2,23 +2,23 @@
 
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#fff, #0f1322);
-  --ink: light-dark(#181b2b, #edeffa);
-  --soft: light-dark(#565b73, #aab0cc);
-  --ai: light-dark(#24408f, #9db4ff);
-  --band: light-dark(#24408f, #1b2f6d);
-  --fill: light-dark(#24408f, #a9bcff);
-  --on: light-dark(#fff, #0f1322);
-  --box: light-dark(#edf1fb, #181e36);
-  --box2: light-dark(#dfe6f7, #222a49);
-  --rest: light-dark(#fff, #262e4d);
-  --line: light-dark(#75819f, #6875a3);
+  --bg: light-dark(#fbf8f0, #12151d);
+  --ink: light-dark(#1c2230, #eceff5);
+  --soft: light-dark(#5d5748, #b3b6c2);
+  --ai: light-dark(#0f5c8c, #8fd0f2);
+  --band: light-dark(#0f5c8c, #174a6e);
+  --fill: light-dark(#0f5c8c, #8fd0f2);
+  --on: light-dark(#fff, #0d1a26);
+  --box: light-dark(#efe8d8, #1d212c);
+  --box2: light-dark(#e0d6c0, #2b303d);
+  --rest: light-dark(#fffdf8, #272c39);
+  --line: light-dark(#857a62, #737a8e);
   --wait: light-dark(#8a2f7e, #f0a3e4);
   --gold: light-dark(#f2b705, #f2b705);
   --old: light-dark(#d9d6cf, #4a4a4d);
   --oldink: light-dark(#4b483f, #dedbd2);
-  --route: light-dark(#a9b3cc, #55618c);
-  --teal: light-dark(#cdeceb, #1d4a4c);
+  --route: light-dark(#c4b798, #565c6e);
+  --teal: light-dark(#cfeaf6, #1c4258);
   /* 水路。土、岸、川底の石、浅い水、深い水、泡、水門の柱 */
   --land: light-dark(#eee8da, #14171f);
   --bank: light-dark(#cdbf9f, #2b2c33);
@@ -27,6 +27,7 @@
   --deep: light-dark(#2587c4, #0f4f80);
   --foam: light-dark(#fff, #dff5ff);
   --post: light-dark(#4a3512, #0b0d14);
+  --rock: light-dark(#a3937c, #474a57);
 }
 * {
   box-sizing: border-box;
@@ -472,6 +473,12 @@ main {
   height: 100%;
   pointer-events: none;
 }
+.wire path.is-water.is-water {
+  fill: var(--shallow);
+  stroke: var(--deep);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+}
 .wire path {
   fill: none;
   stroke: var(--gold);
@@ -526,7 +533,9 @@ main {
   padding: 0 12px 6px;
 }
 body:not([data-tab='map']) .map-bar,
-body:not([data-tab='map']) .map-tools {
+body:not([data-tab='map']) .map-tools,
+body[data-map='river'] .map-tools,
+body[data-map='people'] .map-tools [data-map-mode] {
   display: none;
 }
 nav {
@@ -943,7 +952,7 @@ pre {
     border-left: 1px solid var(--box2);
   }
   nav {
-    grid-template-columns: repeat(5, 130px);
+    grid-template-columns: repeat(4, 130px);
   }
 }
 
@@ -1660,7 +1669,6 @@ body:not([data-map='people']) .map-tools #person-button + #legend-button {
 .river-names {
   position: absolute;
   inset: 0;
-  overflow: hidden;
 }
 body[data-map='river'] .minimap,
 body:not([data-map='river']) :is(.water, .river-names, .lake-name) {
@@ -1785,6 +1793,9 @@ body[data-map='river'] #person-button {
   display: flex;
   gap: 6px;
 }
+.map-bar .river-bar button {
+  padding: 0 10px;
+}
 .river-bar button {
   display: flex;
   align-items: center;
@@ -1806,7 +1817,7 @@ body[data-map='river'] #person-button {
 .river-bar b {
   font-size: 17px;
 }
-.river-bar button:last-child {
+.river-bar .is-other + button {
   margin-left: auto;
 }
 .gate-ask {
@@ -1824,4 +1835,143 @@ body[data-map='river'] #person-button {
 .gate-goal button {
   margin-left: 6px;
   color: var(--ink);
+}
+
+/* 掘った穴の紙。穴のすぐ下に出て、名前、だれの番、いつまでを決める */
+.dig {
+  position: absolute;
+  z-index: 20;
+  padding: 12px;
+  border-radius: 16px;
+  border: 1.5px solid var(--line);
+  background: var(--bg);
+  box-shadow: 0 10px 30px #0004;
+  cursor: default;
+  touch-action: manipulation;
+}
+.dig[hidden] {
+  display: none;
+}
+#dig-name {
+  min-height: 50px;
+  font-size: 18px;
+  font-weight: 700;
+}
+.dig-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.dig-row button {
+  flex: 1 0 auto;
+  padding: 0 10px;
+  font-size: 15px;
+}
+.dig-row [aria-pressed='true'] {
+  border-color: var(--fill);
+  background: var(--fill);
+  color: var(--on);
+}
+#dig-who {
+  flex: 1 1 110px;
+  width: 110px;
+}
+#dig-day {
+  margin-top: 8px;
+}
+.dig .button-row {
+  margin-top: 12px;
+}
+.dig .button-row .primary {
+  flex: 1;
+}
+
+/* 「日」は、上から下へ流れる1本の川。今いる日まで水が来ている */
+@media (width < 860px) {
+  .days {
+    position: relative;
+    padding-left: 34px;
+  }
+  .days > * {
+    position: relative;
+  }
+  .days > *::before {
+    content: '';
+    position: absolute;
+    left: -26px;
+    top: 0;
+    bottom: -22px;
+    width: 10px;
+    border-inline: 2px solid var(--bank);
+    background: var(--stone);
+  }
+  .days > :last-child::before {
+    bottom: 0;
+  }
+  .days > *::after {
+    content: '';
+    position: absolute;
+    left: -32px;
+    top: 7px;
+    width: 22px;
+    height: 22px;
+    border: 2px solid var(--bank);
+    border-radius: 50%;
+    background: var(--stone);
+  }
+  .days > .empty-days::after {
+    left: -28px;
+    top: 5px;
+    width: 14px;
+    height: 14px;
+  }
+  .days > :first-child::before {
+    background: linear-gradient(var(--deep) 26px, var(--stone) 26px);
+  }
+  .days > :first-child::after {
+    background: var(--deep);
+  }
+}
+
+/* 今日の行の左に、川と同じ水たまりを置く。大きいほど、先で多くが待っている */
+.item-row.has-pool {
+  position: relative;
+  padding-left: 48px;
+}
+.pool-mark {
+  position: absolute;
+  left: 20px;
+  top: 50%;
+  width: var(--pool);
+  height: var(--pool);
+  border: 2px solid var(--bank);
+  border-radius: 50%;
+  background: var(--deep);
+  transform: translate(-50%, -50%);
+}
+.pool-mark::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -5px;
+  width: 14px;
+  height: 5px;
+  background: var(--gold);
+  outline: 1.5px solid var(--post);
+  transform: translateX(-50%);
+}
+h3.is-mine::before,
+h3.is-theirs::before {
+  content: '';
+  display: inline-block;
+  width: 16px;
+  height: 8px;
+  margin-right: 8px;
+  vertical-align: 0.12em;
+  background: var(--gold);
+  outline: 1.5px solid var(--post);
+}
+h3.is-theirs::before {
+  background: var(--wait);
 }
