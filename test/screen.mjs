@@ -53,6 +53,10 @@ try {
     await p.click('[data-a="span:30"]'); assert.ok(!/遠い締切2\//.test(await p.textContent('.axis'))); assert.match(await p.textContent('#body'), /ほかの人の番.*動画/s); await snap(p, 'month'); await p.click('[data-a="shift:1"]'); assert.match(await p.textContent('#body'), /今日へ/); await p.click('[data-a="span:0"]'); assert.match(await p.textContent('.axis'), /遠い締切.*あと65日、使える日58日/); await snap(p, 'until');
     assert.ok(await p.evaluate(() => document.querySelector('#body').scrollWidth <= document.querySelector('#body').clientWidth)); await p.click('#close'); const s = await saved(); await p.click('#b-undo'); await until(async () => (await saved()).seq > s.seq, '戻らない');
   });
+  await ok('項目を開いた時、何に効くか分からない「別の日に起きたなら」の日付欄が出ない。終わったは今日で積まれる', async () => {
+    const id = (await saved()).nodes.find(n => n.title === '動画').id; await p.evaluate(i => document.querySelector(`.n[data-id="${i}"]`).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })), id); await p.waitForSelector('[data-a=done]'); assert.ok(!/別の日に起きた/.test(await p.textContent('#body')));
+    await p.click('[data-a=done]'); await until(async () => C.find(await saved(), id).doneAt === C.today(), '今日で積まれない'); await p.click('#close'); await p.click('#b-undo'); await until(async () => !C.find(await saved(), id).done, '戻らない');
+  });
   await ok('一覧は、先に思い出してから。飛ばせる。戻すと直前だけ消える', async () => {
     await p.click('#b-list'); await p.fill('#q0', '一つ目'); await p.click('[data-a=answer]'); await p.click('[data-a="judge:0:合っていた"]'); await until(async () => (await api('/recall')).list[0]?.verdicts[0] === '合っていた', '残らない'); await p.click('[data-a=list]'); assert.match(await p.textContent('#body'), /今できること/); await snap(p, 'list'); await p.click('#close');
     await p.click('#b-out'); await until(async () => /合っていた1/.test(await p.textContent('#measure')), '測れない'); const [f] = await Promise.all([p.waitForEvent('download'), p.click('[data-a=o-json]')]); assert.match(f.suggestedFilename(), /\.json$/); await snap(p, 'out'); await p.click('#close');

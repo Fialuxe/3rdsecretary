@@ -9,8 +9,8 @@ const day = () => C.today();
 
 /* ---------- 積む ---------- */
 // 画面の操作は、それ自体が出典になる。先に手元へ積んで見せ、Acasicへ送る
-function mine(ops, when) {
-  const batch = C.newId('p'), happened = when || C.stamp(), r = C.add(sp.ev, ops, { by: '本人', certainty: 'said', source: { type: 'screen', ref: '画面操作' }, happened }, { batch, start: S });
+function mine(ops) {
+  const batch = C.newId('p'), happened = C.stamp(), r = C.add(sp.ev, ops, { by: '本人', certainty: 'said', source: { type: 'screen', ref: '画面操作' }, happened }, { batch, start: S });
   if (!r.ok) { toast(r.message); return false; }
   fresh = false; sp.ev = [...sp.ev, ...r.events]; book.add({ batch, ops, happened, events: r.events }); refresh(); return true;
 }
@@ -216,7 +216,6 @@ function item() {
   <p>${C.STATE[st]}${n.kind === 'block' ? `。効く範囲は${esc(C.reach(S, n).name)}` : `。担当は${esc(C.charge(S, n).text || '未定')}${C.charge(S, n).from ? `（「${esc(C.charge(S, n).from.title)}」から）` : ''}`}${st === 'wait' ? `。${esc(n.who || '相手は未記入')}を${C.waited(S, n, V.day)}日${n.until ? `。${n.until.day ? `${C.wt(n.until.day)}まで待つ` : ''}${n.until.then ? `。来なければ「${esc(n.until.then)}」` : ''}` : ''}` : ''}${st === 'rest' ? (C.blockers(S, n).length ? `。先に${C.blockers(S, n).map(b => `「${esc(b.title)}」`).join('')}` : '。決まった日はまだ来ていない') : ''}${d && d.node !== n ? `。この先に「${esc(d.node.title)}」（${C.wt(d.date)}）` : ''}${n.checked && n.checked !== l ? `。最後に確かめたのは${C.md(n.checked.happened)}（${src(n.checked)}）` : ''}</p>
   ${g.map(e => `<div class="last"><span class="soft">Museの推測。まだ反映していません</span><b>${esc(C.say(S, e))}</b>${esc(e.source.ref)}<div class="row">${btn(`yes:${e.id}`, 'そう', 'main')}${btn(`no:${e.id}`, '違う')}</div></div>`).join('')}
   <div class="row">${acts.join('')}${btn('check', '今もこのまま')}</div>
-  <label>別の日に起きたなら、その日<input id="f-when" type="date" max="${V.day}"></label>
   <h3>出来事</h3><div class="book">${hist.map(e => `<div class="${S.dead.has(e.id) ? 'dead' : ''}"><time>${C.md(e.happened)}</time><span>${esc(C.say(S, e))}<small>${src(e)}${S.dead.has(e.id) ? '・打ち消した' : S.late.has(e.id) ? '・後から届いた古い出来事なので、今の状態は変えていない' : ''}</small></span>${S.dead.has(e.id) || e.kind === 'make' ? '' : `<button data-a="void:${esc(e.id)}">打ち消す</button>`}</div>`).join('')}</div>
   <h3>決めてあること</h3>
   <label>名前<input id="f-name" value="${esc(n.title)}" maxlength="80"></label>
@@ -309,7 +308,7 @@ const copy = t => navigator.clipboard.writeText(t).then(() => toast('写しま�
 $('body').addEventListener('click', e => {
   const g = e.target.closest('[data-go]'); if (g) { const id = g.dataset.go; open('item', id); go(id); return; }
   const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return; const i = a.indexOf(':'), k = i < 0 ? a : a.slice(0, i), x = i < 0 ? '' : a.slice(i + 1);
-  const w = $('f-when')?.value || undefined, one = (kind, data) => mine([{ kind, item: sel, data }], w), n = C.find(S, sel);
+  const one = (kind, data) => mine([{ kind, item: sel, data }]), n = C.find(S, sel);
   if (panel === 'item' && document.activeElement?.blur) document.activeElement.blur();
   if (['done', 'reopen', 'did', 'reply', 'check'].includes(k)) one(k);
   else if (k === 'ask') { if (!$('f-who').value.trim()) { $('f-who').focus(); toast('待つ相手を書いてから、もう一度押してください。'); } else one('ask', { who: $('f-who').value.trim() }); }
