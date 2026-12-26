@@ -17,6 +17,7 @@
   --gold: light-dark(#f2b705, #f2b705);
   --old: light-dark(#d9d6cf, #4a4a4d);
   --oldink: light-dark(#4b483f, #dedbd2);
+  --route: light-dark(#a9b3cc, #55618c);
   --teal: light-dark(#cdeceb, #1d4a4c);
 }
 * {
@@ -121,20 +122,23 @@ header button {
 body[data-tab='map'] .page {
   display: none;
 }
-body:not([data-tab='map']) .board {
+body:not([data-tab='map']) :is(.board, .path),
+body[data-map='path'] :is(.board, #fit-button),
+body[data-map='free'] .path {
   display: none;
 }
-.page h2 {
-  font-size: 22px;
-  line-height: 1.25;
+:is(.page, .path) h2 {
+  font-size: 32px;
+  line-height: 1.2;
   font-weight: 900;
   margin: 4px 0 8px;
   overflow-wrap: anywhere;
 }
 .page h3 {
-  font-size: 17px;
+  font-size: 23px;
+  line-height: 1.3;
   font-weight: 900;
-  margin: 14px 0 2px;
+  margin: 20px 0 2px;
 }
 h4 {
   margin: 12px 0 0;
@@ -165,7 +169,7 @@ details[open] > summary::after {
   content: '閉じる';
 }
 .item-row {
-  font-weight: 700;
+  font-weight: 500;
   min-height: 48px;
   padding: 6px 0;
 }
@@ -533,7 +537,7 @@ aside.is-open {
 .panel-header h2 {
   flex: 1;
   margin: 4px 0 0;
-  font-size: 22px;
+  font-size: 28px;
   line-height: 1.25;
   font-weight: 900;
   overflow-wrap: anywhere;
@@ -544,9 +548,10 @@ aside.is-open {
   overscroll-behavior: contain;
 }
 .panel-body h3 {
-  font-size: 16px;
+  font-size: 21px;
+  line-height: 1.3;
   font-weight: 900;
-  margin: 22px 0 6px;
+  margin: 28px 0 6px;
 }
 .panel-body p {
   margin: 6px 0;
@@ -914,7 +919,13 @@ header button:focus-visible {
     padding-top: 4px;
   }
   .three-columns h3 {
-    margin-top: 8px;
+    margin-top: 6px;
+    font-size: 21px;
+    line-height: 1.2;
+  }
+  .three-columns .item-row {
+    min-height: 44px;
+    padding: 5px 0;
   }
   .three-columns .item-row span {
     white-space: nowrap;
@@ -930,6 +941,7 @@ header button:focus-visible {
   gap: 8px;
 }
 .today-line button {
+  padding: 0 9px;
   margin-left: auto;
 }
 .today-line > * {
@@ -987,4 +999,157 @@ header button:focus-visible {
 /* 引いた地図では、小さくなって押し間違えるので出さない */
 .is-zoomed-out .box button {
   display: none;
+}
+
+/* 道すじ。上が今、下が行き先の有向グラフ */
+.path {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px 16px 48px;
+  overscroll-behavior: contain;
+}
+.goal-list {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 3px 3px 14px;
+  margin: 0 -3px;
+}
+.goal-list button {
+  flex: none;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.path > p {
+  margin: 0 0 14px;
+}
+.path-graph {
+  position: relative;
+  margin: 0 0 32px;
+}
+.path-graph svg {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+.path-graph path {
+  fill: var(--route);
+}
+.path-graph .lane {
+  fill: none;
+  stroke: var(--route);
+  stroke-width: 4;
+}
+.path-graph .is-main path {
+  fill: var(--ai);
+}
+.path-graph .is-main .lane {
+  fill: none;
+  stroke: var(--ai);
+}
+.path-graph .is-dim {
+  opacity: 0.22;
+}
+.path-graph .link-label {
+  background: var(--ink);
+  color: var(--bg);
+  font-size: 14px;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stop {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  text-align: left;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--bg);
+  font-weight: 400;
+}
+.stop b {
+  font-size: 17px;
+  line-height: 1.35;
+  font-weight: 700;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.stop em,
+.stop small {
+  font-size: 14px;
+  line-height: 19px;
+  font-style: normal;
+}
+.stop small {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.stop.ready {
+  background: var(--fill);
+  border-color: var(--fill);
+  color: var(--on);
+}
+.stop.wait {
+  border: 3px solid var(--wait);
+  padding: 8px 12px;
+}
+.stop.wait :is(em, small) {
+  color: var(--wait);
+  font-weight: 700;
+}
+.stop:is(.theirs, .unset) {
+  border: 2px dotted var(--ai);
+}
+.stop.rest {
+  color: var(--soft);
+}
+.stop.is-box {
+  background: var(--box2);
+  border-color: transparent;
+  color: var(--ink);
+}
+.stop.more {
+  background: var(--box);
+  border-color: transparent;
+  box-shadow:
+    4px 4px 0 var(--box2),
+    8px 8px 0 var(--box);
+  color: var(--ai);
+}
+.stop.is-choice {
+  border-left: 10px solid var(--gold);
+}
+.stop.is-top::before {
+  content: '';
+  position: absolute;
+  right: 12px;
+  top: -5px;
+  width: 14px;
+  height: 24px;
+  background: var(--gold);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 75%, 0 100%);
+}
+.stop.is-goal {
+  background: var(--band);
+  border-color: var(--band);
+  color: #fff;
+  border-radius: 24px;
+  padding: 10px 20px;
+}
+.stop.is-goal b {
+  font-size: 24px;
+  font-weight: 900;
+}
+.stop.is-selected {
+  outline: 4px solid var(--gold);
+  outline-offset: 3px;
 }

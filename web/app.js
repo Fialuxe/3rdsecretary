@@ -11,6 +11,7 @@ import {
   PLAN_FIELDS,
 } from './care.js';
 import * as core from './core.js';
+import {buildPath, layoutPath, listGoals, traceStop} from './path.js';
 import {connectServer} from './remote.js';
 import {createWelcome} from './welcome.js';
 /**
@@ -357,11 +358,205 @@ function describeItem(node) {
   }
   return out.join('・');
 }
+/** 地図の見せ方。path は道すじ、free は自由に並べる地図。 */
+let mapMode = localStore.get('map-mode') === 'free' ? 'free' : 'path';
+/** 道すじで見ている行き先と、まとめずに開いた点。 */
+let goalId = null;
+const openedStops = new Set();
+/**
+ * 文字が何行になるかを見積もる。半角は全角の半分ほどの幅で数える。
+ * @param {string} text
+ * @param {number} width
+ * @param {number} size 文字の大きさ。
+ * @return {number}
+ */
+const countLines = (text, width, size) =>
+  Math.ceil(
+    [...text].reduce((t, c) => t + (c.charCodeAt(0) < 256 ? 0.6 : 1), 0) /
+      Math.max(1, Math.floor(width / size)),
+  );
+/**
+ * 道すじの点に書く文を返す。
+ * @param {*} stop
+ * @return {{over: string, title: string, sub: string}}
+ */
+function describeStop(stop) {
+  if (stop.more.length) {
+    return {over: '', title: `ほか${stop.more.length}件`, sub: '開く'};
+  }
+  const {node} = stop;
+  if (stop.isGoal) {
+    const due = core.findNearestDue(state, node, view.day);
+    return {
+      over: '行き先',
+      title: node.title,
+      sub:
+        due && due.node === node
+          ? `${core.formatDateTime(due.date)}${due.left > 0 ? `　あと${due.left}日` : due.left === 0 ? '　今日' : ''}`
+          : '',
+    };
+  }
+  const isBox = core.getChildren(state, node.id).length > 0;
+  const options = core.getDecisionOptions(state, node).length > 0;
+  return {
+    over: options
+      ? '決める'
+      : isBox
+        ? 'まとまり'
+        : ({ready: '今できる', wait: '待ち'}[stop.status] ?? ''),
+    title: node.title,
+    sub: isBox
+      ? node.by
+        ? `${core.formatDateTime(node.by)}まで`
+        : ''
+      : describeItem(node).replace(/^(今できる|まだ先)・?/, ''),
+  };
+}
+/**
+ * 道すじを描く。上が今、下が行き先。横幅に収め、縦にだけ送る。
+ */
+function drawPath() {
+  const {goals, alone} = listGoals(state, view);
+  const goal = goals.find((g) => g.id === goalId) ?? goals[0];
+  const page = getElement('path');
+  if (!goal) {
+    page.innerHTML = `<h2>道すじ</h2><p>つながっている項目が、まだありません。</p><p class="muted">項目を開いて「小さく分ける」か、次にやることを選ぶと、ここに道ができます。</p>`;
+    return;
+  }
+  const path = buildPath(state, view, goal.roots, openedStops);
+  const width = Math.min(page.clientWidth - 32, 1040);
+  const shape = layoutPath(path, width, (stop, cardWidth) => {
+    const {over, title, sub} = describeStop(stop);
+    const size = stop.isGoal ? 24 : 17;
+    const inner = cardWidth - 30;
+    return (
+      22 +
+      (over ? 19 : 0) +
+      Math.min(3, countLines(title, inner, size)) * size * 1.35 +
+      (sub ? Math.min(2, countLines(sub, inner, 14)) * 19 : 0)
+    );
+  });
+  const lit =
+    selectedId && path.stops.has(selectedId)
+      ? traceStop(path, selectedId)
+      : null;
+  const isLit = (line) =>
+    !lit || (lit.has(line.step.from) && lit.has(line.step.to));
+  const names = (id, side, other) =>
+    path.steps
+      .filter((e) => e[side] === id)
+      .map((e) => describeStop(path.stops.get(e[other])).title)
+      .join('、');
+  const lines = shape.lines
+    .toSorted((a, b) => +a.step.isMain - +b.step.isMain)
+    .map(
+      (line) =>
+        `<g class="${line.step.isMain ? 'is-main' : ''} ${isLit(line) ? '' : 'is-dim'}"><path d="${line.d}"/>${line.passing ? `<path class="lane" d="${line.passing}"/>` : ''}${line.isEnd ? `<path d="M${line.tipX - 9} ${line.tipY - 12}H${line.tipX + 9}L${line.tipX} ${line.tipY}Z"/>` : ''}</g>`,
+    )
+    .join('');
+  // 読み上げの順が、上から下への順と同じになるように並べる
+  const cards = [...path.stops.values()]
+    .toSorted(
+      (a, b) =>
+        shape.spots.get(a.id).y - shape.spots.get(b.id).y ||
+        shape.spots.get(a.id).x - shape.spots.get(b.id).x,
+    )
+    .map((stop) => {
+      const spot = shape.spots.get(stop.id);
+      const {over, title, sub} = describeStop(stop);
+      const before = names(stop.id, 'to', 'from');
+      const after = names(stop.id, 'from', 'to');
+      const css = [
+        'stop',
+        stop.status,
+        stop.isGoal && 'is-goal',
+        over === 'まとまり' && 'is-box',
+        over === '決める' && 'is-choice',
+        stop.node?.top && 'is-top',
+        lit && !lit.has(stop.id) && 'is-dim',
+        stop.id === selectedId && 'is-selected',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      return `<button class="${css}" ${stop.more.length ? `data-open-stop="${escapeHtml(stop.id)}"` : `data-item="${escapeHtml(stop.id)}"`} aria-label="${escapeHtml([over, title, sub, before && `前: ${before}`, after && `次: ${after}`].filter(Boolean).join('。'))}" style="left:${spot.x}px;top:${spot.y}px;width:${spot.w}px;height:${spot.h}px">${over ? `<em>${over}</em>` : ''}<b>${escapeHtml(title)}</b>${sub ? `<small>${escapeHtml(sub)}</small>` : ''}</button>`;
+    })
+    .join('');
+  const labels = shape.lines
+    .filter((line) => line.isEnd && line.step.when)
+    .map(
+      (line) =>
+        `<span class="link-label" style="left:${line.labelX}px;top:${line.labelY}px">${escapeHtml(line.step.when)}</span>`,
+    )
+    .join('');
+  const hasMain = path.steps.some((e) => e.isMain);
+  page.innerHTML = `${
+    goals.length > 1
+      ? `<div class="goal-list" role="group" aria-label="行き先">${goals.map((g) => `<button data-goal="${escapeHtml(g.id)}" aria-pressed="${g === goal}" class="${g === goal ? 'primary' : ''}">${escapeHtml(g.title)}</button>`).join('')}</div>`
+      : ''
+  }<h2>今</h2><p class="muted">${path.done ? `ここまでに${path.done}件終わった。` : ''}${hasMain ? '濃い線は、残りの段がいちばん多い道。' : '上から下へ進みます。'}</p><div class="path-graph" data-crossings="${shape.crossings}" style="width:${width}px;height:${shape.height}px"><svg width="${width}" height="${shape.height}" aria-hidden="true">${lines}</svg>${cards}${labels}</div>${
+    alone.length
+      ? renderFold(
+          'alone',
+          `つながりのないもの ${alone.length}件`,
+          alone.map((n) => renderItemRow(n, describeItem(n))).join(''),
+        )
+      : ''
+  }`;
+  rememberFolds(page);
+  // 選んだ行き先の名前が、横に隠れないようにする
+  const chosen = page.querySelector('[data-goal].primary');
+  if (chosen) {
+    chosen.parentElement.scrollLeft = chosen.offsetLeft - 60;
+  }
+}
+/**
+ * 項目が道すじに出るように、行き先を選び、まとめた所を開く。
+ * @param {string} id
+ */
+function revealOnPath(id) {
+  const {goals} = listGoals(state, view);
+  const top = core.getAncestors(state, id).at(-1)?.id ?? id;
+  const goal = goals.find((g) => g.roots.includes(top));
+  if (!goal) {
+    return;
+  }
+  goalId = goal.id;
+  const {stops} = buildPath(state, view, goal.roots, openedStops);
+  for (const stop of stops.values()) {
+    if (stop.more.some((n) => n.id === id)) {
+      openedStops.add(stop.id);
+    }
+  }
+}
+/**
+ * 道すじと、自由に並べる地図を切り替える。
+ * @param {string} mode
+ */
+function setMapMode(mode) {
+  mapMode = mode;
+  localStore.set('map-mode', mode);
+  showMapMode();
+  drawMap();
+  if (mode === 'free' && !hasFitted && state.nodes.length) {
+    hasFitted = true;
+    fitMap();
+  }
+}
+/** 今の見せ方を、画面とボタンの言葉に反映する。 */
+function showMapMode() {
+  document.body.dataset.map = mapMode;
+  getElement('map-mode').textContent =
+    mapMode === 'path' ? '自由に並べる' : '道すじで見る';
+}
 /**
  * 地図を描く。
  */
 function drawMap() {
   if (currentTab !== 'map') {
+    return;
+  }
+  if (mapMode === 'path') {
+    drawPath();
     return;
   }
   positions = computeLayout();
@@ -472,6 +667,12 @@ function centerOn(id) {
     drawMap();
   }
   if (currentTab !== 'map') {
+    return;
+  }
+  if (mapMode === 'path') {
+    document
+      .querySelector(`#path [data-item="${CSS.escape(id)}"]`)
+      ?.scrollIntoView({block: 'start'});
     return;
   }
   const box = positions.get(id);
@@ -920,6 +1121,20 @@ getElement('world').addEventListener('keydown', (e) => {
   }
 });
 getElement('fit-button').onclick = () => fitMap(true);
+getElement('map-mode').onclick = () =>
+  setMapMode(mapMode === 'path' ? 'free' : 'path');
+getElement('path').addEventListener('click', (event) => {
+  const goal = event.target.closest('[data-goal]')?.dataset.goal;
+  const stop = event.target.closest('[data-open-stop]')?.dataset.openStop;
+  if (goal) {
+    goalId = goal;
+    drawPath();
+  } else if (stop) {
+    openedStops.add(stop);
+    drawPath();
+  }
+});
+showMapMode();
 getElement('legend-button').onclick = () => openPanel('help');
 
 let naming = null;
@@ -1106,7 +1321,13 @@ function switchTab(nextTab, id = null) {
   drawMap();
   renderPage();
   getElement('page').scrollTop = 0;
-  if (nextTab === 'map' && !hasFitted && state.nodes.length) {
+  getElement('path').scrollTop = 0;
+  if (
+    nextTab === 'map' &&
+    mapMode === 'free' &&
+    !hasFitted &&
+    state.nodes.length
+  ) {
     hasFitted = true;
     fitMap();
   }
@@ -1790,7 +2011,7 @@ function renderProject() {
     : '';
   return [
     node ? escapeHtml(node.title) : 'プロジェクト',
-    `${way}${node ? `${renderThreeColumns(core.buildView(state, view.day, projectId))}<div class="button-row">${`<button data-item="${escapeHtml(node.id)}">「${escapeHtml(node.title)}」のメモと日付</button>`}</div>` : ''}${kids.length ? `${node ? '<h3>中のまとまり</h3>' : ''}<div class="cards">${kids.map(renderCard).join('')}</div>` : node ? '' : '<p class="muted">まだありません。項目を別の項目の中に入れると、ここに出ます。</p>'}
+    `${way}${node ? `${renderThreeColumns(core.buildView(state, view.day, projectId))}<div class="button-row">${`<button data-path="${escapeHtml(node.id)}">道すじを見る</button><button data-item="${escapeHtml(node.id)}">「${escapeHtml(node.title)}」のメモと日付</button>`}</div>` : ''}${kids.length ? `${node ? '<h3>中のまとまり</h3>' : ''}<div class="cards">${kids.map(renderCard).join('')}</div>` : node ? '' : '<p class="muted">まだありません。項目を別の項目の中に入れると、ここに出ます。</p>'}
   ${left.length ? renderFold(`lone${projectId ?? ''}`, `${node ? 'ここにある項目' : 'どこにも入っていない項目'} ${left.length}件`, left.map(line).join('')) : ''}${done.length ? renderFold(`done${projectId ?? ''}`, `終わったもの ${done.length}件`, done.map(line).join('')) : ''}`,
   ];
 }
@@ -1969,8 +2190,8 @@ function renderHelp() {
     `<div class="legend-row"><span class="node ${c}"></span><p>${t}</p></div>`;
   return [
     '地図の見かた',
-    `${renderLegendRow('ready', '塗りつぶし: 今できる')}${renderLegendRow('wait', '太い枠: 返事を待っている')}${renderLegendRow('theirs', '点線: ほかの人の番か、担当が決まっていない')}${renderLegendRow('rest', '細い枠: まだ先。前のものが終わると始められる')}${renderLegendRow('block', '破線: 使えない時間')}${renderLegendRow('is-stale ready', `灰色: ${core.LIMIT_DAYS.stale}日以上、動きがない`)}${renderLegendRow('rest is-top', '黄色い印: 最優先')}
-  <h3>矢印</h3><p>元が終わったら、先へ進む。矢印の上の言葉は、その道に進む条件。</p><h3>動かしかた</h3><p>2本の指でつまむと、大きさが変わる。長く押してから動かすと、置き場所が変わる。別の項目に重ねると、その中に入る。下の丸から線を引くと、順番になる。</p>`,
+    `${mapMode === 'path' ? '<h3>道すじ</h3><p>上が今、下が行き先。矢印は、元が終わると先へ進めること。太い方が元、細い方が先。濃い矢印は、残りの段がいちばん多い道。</p><p>項目を押すと、その前と先だけが濃く残る。「ほか9件」のような札を押すと、まとめた項目が全部出る。</p><p>色の付いた大きい札が行き先。金色の帯は、どちらにするか決める所。矢印の上の言葉は、その道に進む条件。</p><h3>札</h3>' : ''}${renderLegendRow('ready', '塗りつぶし: 今できる')}${renderLegendRow('wait', '太い枠: 返事を待っている')}${renderLegendRow('theirs', '点線: ほかの人の番か、担当が決まっていない')}${renderLegendRow('rest', '細い枠: まだ先。前のものが終わると始められる')}${renderLegendRow('block', '破線: 使えない時間')}${renderLegendRow('is-stale ready', `灰色: ${core.LIMIT_DAYS.stale}日以上、動きがない`)}${renderLegendRow('rest is-top', '黄色い印: 最優先')}
+  ${mapMode === 'path' ? '' : '<h3>矢印</h3><p>元が終わったら、先へ進む。矢印の上の言葉は、その道に進む条件。</p><h3>動かしかた</h3><p>2本の指でつまむと、大きさが変わる。長く押してから動かすと、置き場所が変わる。別の項目に重ねると、その中に入る。下の丸から線を引くと、順番になる。</p>'}`,
   ];
 }
 /**
@@ -2082,11 +2303,18 @@ const copyText = (t) =>
     () => showToast('写せませんでした。'),
   );
 
-for (const id of ['panel-body', 'page']) {
+for (const id of ['panel-body', 'page', 'path']) {
   getElement(id).addEventListener('click', (event) => {
     const projectButton = event.target.closest('[data-project]');
     if (projectButton) {
       return switchTab('project', projectButton.dataset.project || null);
+    }
+    const pathButton = event.target.closest('[data-path]');
+    if (pathButton) {
+      setMapMode('path');
+      switchTab('map');
+      revealOnPath(pathButton.dataset.path);
+      return drawPath();
     }
     const itemButton = event.target.closest('[data-item]');
     if (itemButton) {
@@ -2235,6 +2463,7 @@ for (const id of ['panel-body', 'page']) {
     } else if (actionName === 'show-on-map') {
       const id = selectedId;
       switchTab('map');
+      revealOnPath(id);
       openPanel('item', id);
       centerOn(id);
     } else if (actionName === 'outside') {
@@ -2509,7 +2738,9 @@ addEventListener('resize', () => {
     lastWidth = innerWidth;
     if (!naming && currentTab === 'map') {
       drawMap();
-      fitMap();
+      if (mapMode === 'free') {
+        fitMap();
+      }
     }
   }
 });
@@ -2555,11 +2786,16 @@ const welcome = createWelcome({
  */
 const server = connectServer({
   // 初めは手元の写しをすぐ見せ、届いた分だけを足す
-  got(ev, pos) {
-    store.events = ev;
+  got(events, pos) {
+    store.events = events;
     store.places = pos;
     refresh();
-    if (currentTab === 'map' && !hasFitted && state.nodes.length) {
+    if (
+      currentTab === 'map' &&
+      mapMode === 'free' &&
+      !hasFitted &&
+      state.nodes.length
+    ) {
       hasFitted = true;
       fitMap();
     }

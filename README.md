@@ -72,7 +72,7 @@ Scan the QR code. The welcome screen asks for your name and your first task, the
 | わたし (Me) | Today's tasks, people you are waiting for, and open decisions |
 | プロジェクト (Projects) | The same three lists for each project, at any depth |
 | 予定 (Schedule) | One day, a week, a month, or everything up to the last deadline |
-| 地図 (Map) | Every item and its order. Double-tap to add, drag to connect |
+| 地図 (Map) | A directed graph from what you can do now down to the goal. A second view lets you place items freely, double-tap to add and drag to connect |
 
 **1つずつ見る** (One at a time) on the Me tab hides everything but one task. **調子の控え** (Notes for low days), in Settings, keeps your own plan and phone numbers; the assistant's tools do not show it.
 

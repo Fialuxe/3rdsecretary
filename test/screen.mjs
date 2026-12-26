@@ -16,6 +16,12 @@ const api = async (p) =>
       headers: {authorization: `Bearer ${KEY}`},
     })
   ).json();
+const openFreeMap = async (target) => {
+  await target.click('[data-tab=map]');
+  if (await target.isVisible('#path')) {
+    await target.click('#map-mode');
+  }
+};
 const check = async (name, fn) => {
   try {
     await fn();
@@ -180,7 +186,7 @@ try {
         '打ち消せない',
       );
       await page.reload({waitUntil: 'domcontentloaded'});
-      await page.click('[data-tab=map]');
+      await openFreeMap(page);
     },
   );
   await check('ダブルタップした場所に項目が生え、名前を書ける', async () => {
@@ -321,7 +327,7 @@ try {
       );
       await page.reload({waitUntil: 'domcontentloaded'});
       await page.waitForSelector('#page .item-row >> text=圏外で置いた');
-      await page.click('[data-tab=map]');
+      await openFreeMap(page);
       await page.waitForSelector('.node >> text=圏外で置いた');
     },
   );
@@ -382,7 +388,7 @@ try {
         await until(async () => (await saved()).seq > s.seq, '戻らない');
       }
       await page.reload({waitUntil: 'domcontentloaded'});
-      await page.click('[data-tab=map]');
+      await openFreeMap(page);
       await page.waitForSelector('.node');
     },
   );
@@ -445,7 +451,7 @@ try {
       await page.click('[data-action=undo]');
       await until(async () => (await saved()).seq > state.seq, '戻らない');
       await page.click('#panel-close');
-      await page.click('[data-tab=map]');
+      await openFreeMap(page);
     },
   );
   await check(
@@ -502,7 +508,7 @@ try {
         '残らない',
       );
       await page.reload({waitUntil: 'domcontentloaded'});
-      await page.click('[data-tab=map]');
+      await openFreeMap(page);
       await page.waitForSelector('.node');
       await show();
       assert.equal(
@@ -563,7 +569,7 @@ try {
       await snap(desktop, 'wide');
       await desktop.click('[data-tab=plan]');
       await snap(desktop, 'wide-plan');
-      await desktop.click('[data-tab=map]');
+      await openFreeMap(desktop);
       await desktop.waitForSelector('.node');
       const cam = () =>
         desktop.evaluate(
@@ -752,13 +758,14 @@ try {
           text,
         );
       }
-      await page.click('[data-tab=map]');
+      await openFreeMap(page);
       assert.deepEqual(
         (await words()).sort(),
         [
           '設定',
           '全体を見る',
           '見かた',
+          '道すじで見る',
           'わたし',
           'プロジェクト',
           '予定',

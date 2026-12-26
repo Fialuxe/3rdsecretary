@@ -13,6 +13,7 @@
   },
   "include": [
     "web/core.js",
+    "web/path.js",
     "web/remote.js",
     "web/welcome.js",
     "worker/*.js",
