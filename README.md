@@ -42,7 +42,7 @@ npm run setup
 
 ## 改善の要望
 
-Museは `request` で要望を出す。出した直後から、返事がなくても読み戻せる。1日1回、Claudeの定期実行が古い順に1件ずつ見て、直すか断る。手順は [docs/03-requests.md](docs/03-requests.md)。
+Museは `request` で要望を出す。出した直後から、返事がなくても読み戻せる。週1回（月曜の朝）、Claudeの定期実行が古い順に1件ずつ見て、直すか断る。手順は [docs/03-requests.md](docs/03-requests.md)。
 
 ## 移行の決まり
 
