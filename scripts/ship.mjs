@@ -29,6 +29,7 @@ const tests = ['core.test.js', 'convert.test.js', 'request.test.js', 'worker.mjs
 if (bad >= 0) stop(`置いていません。${tests[bad]} が落ちました。\n${results[bad].out.slice(-3000)}`);
 const added = [...sh('git', 'diff', base, head, '--', 'test').matchAll(/^\+\s*(?:await )?(?:test|ok)\('([^']+)'/gm)].map(m => m[1]);
 const checked = `${added.length ? `足した試験「${added.join('」「')}」` : '書き足した試験'}が、直す前は落ち、直した後は通った。ほかの試験も全部通った`;
+sh('git', 'push', '--dry-run', '-q', 'origin', `HEAD:${BRANCH}`); // pushできないまま置くと、本番とリポジトリがずれる
 if (dry) { console.log(`関門を通りました（置いていません）。\n${checked}`); process.exit(0); }
 
 const wr = (...a) => spawnSync('npx', ['wrangler', ...a], { encoding: 'utf8', env: { ...process.env, WRANGLER_SEND_METRICS: 'false' }, maxBuffer: 1e8 }), now = wr('deployments', 'status', '--json').stdout, before = JSON.parse(now.slice(now.indexOf('{'))).versions[0].version_id;
