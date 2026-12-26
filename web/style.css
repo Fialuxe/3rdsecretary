@@ -123,7 +123,7 @@ body[data-tab='map'] .page {
   display: none;
 }
 body:not([data-tab='map']) :is(.board, .path),
-body[data-map='path'] :is(.board, #fit-button),
+body:not([data-map='free']) :is(.board, #fit-button),
 body[data-map='free'] .path {
   display: none;
 }
@@ -1152,4 +1152,163 @@ header button:focus-visible {
 .stop.is-selected {
   outline: 4px solid var(--gold);
   outline-offset: 3px;
+}
+
+/* 人の地図。人を場所にして、その近くにタスクを置く */
+.map-tools [aria-pressed='true'] {
+  border-color: var(--ai);
+  background: var(--fill);
+  color: var(--on);
+}
+.map-tools #legend-button {
+  margin-left: auto;
+}
+.people {
+  columns: 340px;
+  column-gap: 20px;
+  margin: 0 0 20px;
+}
+.place {
+  break-inside: avoid;
+  background: var(--box);
+  border-radius: 28px;
+  padding: 14px;
+  margin: 0 0 20px;
+}
+.place-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 12px;
+}
+.place-head h3 {
+  flex: 1;
+  margin: 0;
+  font-size: 26px;
+  line-height: 1.2;
+  font-weight: 900;
+  overflow-wrap: anywhere;
+}
+.place-head small {
+  display: block;
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--soft);
+}
+.place-face {
+  flex: none;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--band);
+  color: #fff;
+  font-size: 24px;
+  font-weight: 900;
+}
+.place-tasks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.place-tasks button {
+  flex: 1 1 132px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  text-align: left;
+  padding: 9px 12px;
+  border-radius: 14px;
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  font-weight: 400;
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+.place-tasks b {
+  font-size: 16px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.place-tasks small {
+  font-size: 14px;
+  line-height: 19px;
+}
+.place-tasks .ready {
+  background: var(--fill);
+  border-color: var(--fill);
+  color: var(--on);
+}
+.place-tasks .wait {
+  border: 3px solid var(--wait);
+  padding: 7px 10px;
+}
+.place-tasks .wait small {
+  color: var(--wait);
+  font-weight: 700;
+}
+.place-tasks .theirs {
+  border: 2px dotted var(--ai);
+}
+.place-tasks .is-selected {
+  outline: 4px solid var(--gold);
+  outline-offset: 2px;
+}
+.place-tasks .is-lifted {
+  opacity: 0.35;
+}
+.place.is-target,
+.drop-bar .is-target {
+  outline: 4px solid var(--gold);
+}
+.drop-bar {
+  position: absolute;
+  z-index: 30;
+  inset: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px;
+  background: var(--bg);
+  border-bottom: 3px solid var(--gold);
+  max-height: 45%;
+  overflow: hidden;
+}
+.drop-bar[hidden] {
+  display: none;
+}
+.drop-bar span {
+  min-height: 52px;
+  padding: 0 16px;
+  display: grid;
+  place-items: center;
+  border-radius: 26px;
+  background: var(--box2);
+  font-size: 18px;
+  font-weight: 700;
+}
+.lifted-task {
+  position: fixed;
+  z-index: 40;
+  pointer-events: none;
+  max-width: 220px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--fill);
+  color: var(--on);
+  font-weight: 700;
+  transform: translate(-50%, -120%);
+}
+.map-tools button {
+  flex: none;
+  padding: 0 8px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+@media (width <= 480px) {
+  .map-tools {
+    gap: 5px;
+  }
 }

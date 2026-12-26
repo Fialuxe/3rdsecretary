@@ -56,6 +56,7 @@ The app draws from its local copy first, then asks the server only for newer eve
 | `web/core.js` | Rules: events in, state out |
 | `web/app.js`, `web/welcome.js` | Screens, and the first-run guide |
 | `web/care.js` | Personal notes for low days |
+| `web/people.js` | People as places: which person each task sits near |
 | `web/path.js` | Directed graph from now to the goal: model and layout |
 | `web/remote.js`, `web/sw.js` | Sync, the offline queue, and opening offline |
 | `worker/index.js` | Routes and storage |

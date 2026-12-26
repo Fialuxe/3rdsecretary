@@ -150,6 +150,7 @@ const tests = [
   'screen.mjs',
   'care-screen.mjs',
   'path-screen.mjs',
+  'people-screen.mjs',
 ].map((f) => `test/${f}`);
 const results = await Promise.all(
   tests.map((f) => runNode('.', getTestArguments(f))),
@@ -206,6 +207,7 @@ const isLive = async () => {
       'welcome.js',
       'care.js',
       'path.js',
+      'people.js',
       'sw.js',
       'index.html',
       'style.css',

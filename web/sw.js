@@ -10,6 +10,7 @@ const FILES = [
   '/care.js',
   '/core.js',
   '/path.js',
+  '/people.js',
   '/remote.js',
   '/style.css',
   '/welcome.js',

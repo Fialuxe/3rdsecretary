@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as core from '../web/core.js';
 import {createCare, isUnusual, linkPhones} from '../web/care.js';
 import {buildPath, layoutPath, listGoals, traceStop} from '../web/path.js';
+import {findPerson, groupByPerson} from '../web/people.js';
 import {look, change, undo} from '../worker/muse.js';
 import {
   TEST_NOW,
@@ -1427,4 +1428,66 @@ test('道すじ: 200件あっても、幅に収まり、1つの行き先に出�
     }
   }
   assert.ok(performance.now() - began < 1500);
+});
+test('人の地図: 置いた所、待つ相手、担当者、題の名前の順で、だれの近くかが決まる', () => {
+  const book = [
+    {
+      kind: 'make',
+      item: 'w',
+      data: {title: '返事', kind: 'wait', who: '甲さん'},
+    },
+    {kind: 'make', item: 'o', data: {title: '会場', owner: '乙山'}},
+    {
+      kind: 'make',
+      item: 'h',
+      data: {title: '花を選ぶ', kind: 'wait', who: 'さくら'},
+    },
+    {
+      kind: 'make',
+      item: 't1',
+      data: {title: '乙山さんに地図を送る', owner: '本人'},
+    },
+    {
+      kind: 'make',
+      item: 't2',
+      data: {title: 'さくらんぼを買う', owner: '本人'},
+    },
+    {
+      kind: 'make',
+      item: 't3',
+      data: {title: 'さくらさんに電話', owner: '本人'},
+    },
+    {kind: 'make', item: 't4', data: {title: '甲虫の本を返す', owner: '本人'}},
+    {kind: 'make', item: 'p', data: {title: '本を直す', owner: '本人'}},
+    {kind: 'type', item: 'p', data: {kind: 'task', who: '甲'}},
+    {kind: 'make', item: 'q', data: {title: '乙山の資料を読む', owner: '本人'}},
+    {kind: 'type', item: 'q', data: {kind: 'task', who: '本人'}},
+  ].map((event, index) => ({
+    id: `e${index}`,
+    seq: index + 1,
+    by: '本人',
+    certainty: 'said',
+    batch: 'b',
+    source: {type: 'chat', ref: 'x'},
+    happened: `${TEST_DAY}T09:00`,
+    learned: `${TEST_DAY}T09:00`,
+    ...event,
+  }));
+  const state = core.buildState(book);
+  const near = (id) => findPerson(state, core.findItem(state, id));
+  assert.deepEqual(
+    ['w', 'o', 'h', 't1', 't2', 't3', 't4', 'p', 'q'].map(near),
+    ['甲さん', '乙山', 'さくら', '乙山', '', 'さくら', '', '甲さん', ''],
+  );
+  const map = groupByPerson(state, core.buildView(state, TEST_DAY), ['丙さん']);
+  assert.deepEqual(
+    map.places.map((p) => [p.name, p.mine, p.theirs]),
+    [
+      ['甲さん', 1, 1],
+      ['乙山', 1, 1],
+      ['さくら', 1, 1],
+      ['丙さん', 0, 0],
+    ],
+  );
+  assert.equal(map.mine.items.length, 3);
 });

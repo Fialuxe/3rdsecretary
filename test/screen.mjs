@@ -18,9 +18,7 @@ const api = async (p) =>
   ).json();
 const openFreeMap = async (target) => {
   await target.click('[data-tab=map]');
-  if (await target.isVisible('#path')) {
-    await target.click('#map-mode');
-  }
+  await target.click('[data-map-mode=free]');
 };
 const check = async (name, fn) => {
   try {
@@ -765,7 +763,9 @@ try {
           '設定',
           '全体を見る',
           '見かた',
-          '道すじで見る',
+          '人ごと',
+          '道すじ',
+          '自由',
           'わたし',
           'プロジェクト',
           '予定',

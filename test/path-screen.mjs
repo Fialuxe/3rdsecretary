@@ -113,6 +113,7 @@ try {
     async () => {
       await snap(phone, 'path-home');
       await phone.click('[data-tab=map]');
+      await phone.click('[data-map-mode=path]');
       await phone.waitForSelector('.stop');
       await snap(phone, 'path');
       const before = [
@@ -200,9 +201,9 @@ try {
       await phone.click('.stop.more');
       assert.equal(await phone.locator('.stop').count(), 13);
       assert.match(await phone.innerText('#path'), /つながりのないもの 1件/);
-      await phone.click('#map-mode');
+      await phone.click('[data-map-mode=free]');
       await phone.waitForSelector('.node');
-      await phone.click('#map-mode');
+      await phone.click('[data-map-mode=path]');
       await phone.waitForSelector('.stop');
     },
   );
@@ -241,6 +242,7 @@ try {
   await check('広い画面でも、道すじが中央に収まる', async () => {
     const desktop = await open({width: 1280, height: 860});
     await desktop.click('[data-tab=map]');
+    await desktop.click('[data-map-mode=path]');
     await desktop.waitForSelector('.stop');
     await snap(desktop, 'path-wide');
     assert.equal(
@@ -249,6 +251,7 @@ try {
     );
     const dark = await open({width: 360, height: 640}, {colorScheme: 'dark'});
     await dark.click('[data-tab=map]');
+    await dark.click('[data-map-mode=path]');
     await dark.waitForSelector('.stop');
     await snap(dark, 'path-dark');
     assert.deepEqual(errors, []);

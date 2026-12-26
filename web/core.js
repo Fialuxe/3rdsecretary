@@ -1781,7 +1781,9 @@ function describeRaw(state, event) {
     case 'top':
       return data.yes ? '最優先の印を付けた' : '最優先の印を外した';
     case 'type':
-      return `種類を「${ITEM_TYPE_LABELS[data.kind]}」にした`;
+      return data.who && data.kind !== 'wait'
+        ? `${data.who === '本人' ? 'わたし' : data.who}の近くに置いた`
+        : `種類を「${ITEM_TYPE_LABELS[data.kind]}」にした${data.who ? `。相手は${data.who}` : ''}`;
     case 'owner':
       return data.who ? `担当は${data.who}` : '担当を外した';
     case 'size':

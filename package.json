@@ -9,7 +9,7 @@
   "scripts": {
     "test": "node --test test/*.test.js",
     "test:worker": "node test/worker.mjs",
-    "test:screen": "node test/screen.mjs && node test/care-screen.mjs && node test/path-screen.mjs",
+    "test:screen": "node test/screen.mjs && node test/care-screen.mjs && node test/path-screen.mjs && node test/people-screen.mjs",
     "setup": "node scripts/setup.mjs",
     "requests": "node scripts/requests.mjs",
     "ship": "node scripts/ship.mjs",
