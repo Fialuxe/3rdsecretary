@@ -585,12 +585,26 @@ function showMapMode() {
   }
 }
 /**
- * 地図を描く。
+ * 地図を描く。描き直しても、キーボードで選んでいた所を保つ。
  */
 function drawMap() {
   if (currentTab !== 'map') {
     return;
   }
+  const chosen = getElement('world').contains(document.activeElement)
+    ? document.activeElement.dataset.nodeId
+    : null;
+  drawMapMode();
+  if (chosen) {
+    document
+      .querySelector(`#world [data-node-id="${CSS.escape(chosen)}"]`)
+      ?.focus({preventScroll: true});
+  }
+}
+/**
+ * 今の見かたで、地図を描く。
+ */
+function drawMapMode() {
   if (mapMode === 'people') {
     drawPeople();
     return;

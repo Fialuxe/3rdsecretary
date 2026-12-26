@@ -351,7 +351,14 @@ try {
     await desktop.click('#person-button');
     await desktop.fill('#person-name', '戊田');
     await desktop.press('#person-name', 'Enter');
-    await person(desktop, '戊田').press('Enter');
+    // 地図が描き直されても、キーボードで選んでいた所は外れない
+    await person(desktop, '戊田').focus();
+    await person(desktop, '戊田').evaluate((e) => (e.dataset.isOld = '1'));
+    await desktop.setViewportSize({width: 1270, height: 860});
+    await desktop.waitForFunction(
+      () => !document.querySelector('[data-is-old]'),
+    );
+    await desktop.keyboard.press('Enter');
     await desktop.click('text=地図から外す');
     assert.equal(await person(desktop, '戊田').count(), 0);
     const dark = await open({width: 360, height: 640}, {colorScheme: 'dark'});
