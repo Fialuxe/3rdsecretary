@@ -1,46 +1,69 @@
 # Acasic
 
-> A one-person to-do ledger that you and your AI assistant keep together.
+> Stop being the one who has to remember.
 
 **English** | [日本語](README.ja.md)
 
-![A 30-second demo. The home screen lists today's tasks, people you are waiting for, and decisions. The assistant removes an item after a reply arrives, a guess is confirmed, and a task is added and then undone.](docs/images/demo.en.gif)
+![Three Acasic screens. Today's tasks and the people you are waiting for. A graph of what comes after what. A guess waiting for a yes or no.](docs/images/around.en.png)
 
-<sub>Recorded from the real app with sample data. The chat on the left is an illustration.</sub>
+<sub>The real app with sample data. The interface is in Japanese.</sub>
 
-Open it and one screen answers three questions: what to do today, who you are waiting for, and what you need to decide. You edit it by touch. Your AI assistant edits the same ledger over [MCP](https://modelcontextprotocol.io/). Every change records who said it, when it happened, and where it came from.
+Acasic is a one-person ledger that you and your AI assistant keep together. It holds your tasks and also what surrounds them: who you are waiting for, what comes after what, and what is not settled yet.
 
-The repository and the Worker are called `third-secretary`, the project's first name. Renaming them would break links that are already in use.
+It is not for getting more done. It is for putting down what nags at you, so you can return to the one thing in front of you.
+
+## What you keep in your head, and where it goes
+
+| The voice in your head | In Acasic |
+|---|---|
+| Did they ever reply? | **待っていること** (Waiting) shows who, and for how many days |
+| So what do I do next? | **今日やること** (Today) shows only what you can do now. Tasks blocked by an earlier one stay out |
+| What was this for? | Once linked, **順番** (Order) traces today's task to where it leads |
+| I think it was the 16th | It stays **a guess** until you answer yes |
+| Did the AI change something? | Every change keeps who wrote it, when, and from what. Any change can be undone |
 
 ## Table of Contents
 
-- [Security](#security)
-- [Background](#background)
+- [Promises](#promises)
+- [Alongside other tools](#alongside-other-tools)
+- [Limitations](#limitations)
 - [Install](#install)
 - [Usage](#usage)
 - [MCP tools](#mcp-tools)
-- [Limitations](#limitations)
+- [Security](#security)
 - [Development](#development)
 - [Maintainers](#maintainers)
 - [Contributing](#contributing)
 - [License](#license)
 
-## Security
+## Promises
 
-**Your link is the key.** There is no login. Anyone who has the link can read and change everything in your ledger, so treat it like a password. If it leaks, run `npm run setup` again: your data stays and every old link stops working.
-
-To report a vulnerability, see [SECURITY.md](SECURITY.md).
-
-## Background
-
-An assistant that rewrites your task list can quietly get it wrong. Acasic is built so that you can check it.
+You can only let go of something if you can check it later.
 
 - **Events, not overwrites.** The ledger only grows. The current state is computed from the events, so any change can be undone.
-- **Guesses stay guesses.** When the assistant is not sure, its entry waits under "To decide" until you answer yes or no.
+- **Guesses stay guesses.** When the assistant is not sure, its entry waits under 確かめること (To check) until you answer yes or no.
 - **Late news does not rewind.** State follows the time something happened, not the time it was entered. An old email added today cannot overrule yesterday's reply.
+- **No blame.** There are no scores, streaks, or completion rates.
+- **The ledger is yours.** It runs in your own Cloudflare account, and you can save all of it to a file at any time.
 - **Works offline.** Changes made without a connection are kept on the device and sent later.
 
 [docs/architecture.md](docs/architecture.md) explains how this works.
+
+## Alongside other tools
+
+You do not have to leave the tools you use. Keep meetings in your calendar and team work in your team's tool. Acasic is for what falls between them: the waiting, the order, the undecided, and the guesses that you carry yourself.
+
+Acasic does not sync with other tools. Copying from mail or a calendar is the job of an assistant that can read them. You can also use Acasic by hand, without an assistant.
+
+## Limitations
+
+- Not a medical device. It does not diagnose, score, or alert anyone. It has not been tested with people who have ADHD or psychosis.
+- Acasic sends no notifications. You see things when you open it.
+- One ledger for one person. There are no accounts and no sharing.
+- The interface and the tool replies are in Japanese only.
+- Dates and times are always in Japan Standard Time.
+- The server cannot check whether a source given by the assistant is true.
+- Touch is tested in a phone-sized browser, not on real phones.
 
 ## Install
 
@@ -92,14 +115,11 @@ Give your assistant the link ending in `/m/…` as a remote MCP server (Streamab
 
 If a reply is cut off, the assistant can send the same `change` again. It is recorded only once.
 
-## Limitations
+## Security
 
-- Not a medical device. It does not diagnose, score, or alert anyone. It has not been tested with people who have ADHD or psychosis.
-- One ledger for one person. There are no accounts and no sharing.
-- The interface and the tool replies are in Japanese only.
-- Dates and times are always in Japan Standard Time.
-- The server cannot check whether a source given by the assistant is true.
-- Touch is tested in a phone-sized browser, not on real phones.
+**Your link is the key.** There is no login. Anyone who has the link can read and change everything in your ledger, so treat it like a password. If it leaks, run `npm run setup` again: your data stays and every old link stops working.
+
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Development
 
