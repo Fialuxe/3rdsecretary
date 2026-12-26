@@ -37,7 +37,14 @@ if (major < 22 || (major === 22 && minor < 19)) {
     `Node.js 22.19以上が要ります（今は ${process.versions.node}）。`,
   );
 }
-console.log('Cloudflareに置いています…');
+console.log(`
+Welcome to Acasic!  ようこそ、Acasicへ。
+
+  1 / 3  自分のCloudflareに置く（無料の範囲で動く。入っていなければブラウザが開く）
+  2 / 3  前の道具から取り込む（なければとばす）
+  3 / 3  スマホとMuseで開くリンクを出す
+
+1 / 3  Cloudflareに置いています…`);
 if (
   /not authenticated/i.test(runWrangler(['whoami']).stdout ?? '') &&
   runWrangler(['login'], {stdio: 'inherit'}).status !== 0
@@ -77,14 +84,46 @@ for (let attempt = 0, good = 0; good < 3; attempt++) {
   await new Promise((r) => setTimeout(r, good ? 300 : 1000));
 }
 console.log(`置けました: ${url}`);
-await migrate(url, key);
+console.log('\n2 / 3  前の道具から取り込む');
+if (/^y/i.test(await askLine('地図かAiroを使っていましたか？ [y/N] '))) {
+  await migrate(url, key);
+}
+console.log('\n3 / 3  リンクを出す');
 
 // 最後の1枚。この端末の中だけで見せ、ファイルには書かない
 const screen = `${url}/#key=${key}`;
 const muse = `${url}/m/${key}`;
 const pagePath = `/${randomBytes(12).toString('hex')}`;
-const html = `<!DOCTYPE html><html lang="ja"><meta charset="utf-8"><title>できました</title><style>body{margin:0 auto;padding:24px;max-width:560px;background:#fff;color:#111;font:18px/1.6 sans-serif}svg{display:block;width:300px;margin:-12px}h2{font-size:20px;margin:28px 0 4px}button,a.b{display:inline-block;font:inherit;font-weight:700;padding:10px 18px;border:0;border-radius:10px;background:#24408f;color:#fff;text-decoration:none;cursor:pointer}p{margin:6px 0}</style>
-<h1>できました</h1><h2>スマホ</h2><p>カメラで読むと開きます。</p>${await qrCode.toString(screen, {type: 'svg', margin: 4})}<h2>Muse</h2><p>MCPの追加で、写したリンクを貼ります。鍵の欄は空のままです。</p><button data-c="${muse}">Museに渡すリンクを写す</button><h2>このMac</h2><p><a class="b" href="${screen}">開く</a></p><p>リンクを知っている人は中身を読めます。後からは、画面の「記録」で写せます。</p><script>document.querySelector('button').onclick=async e=>{await navigator.clipboard.writeText(e.target.dataset.c);e.target.textContent='写しました'}</script></html>`;
+const html = `<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<title>Welcome! | Acasic</title>
+<style>
+  body { margin: 0 auto; padding: 24px; max-width: 560px; background: #fff; color: #111; font: 18px/1.6 sans-serif; }
+  h1 { font-size: 34px; margin: 0; }
+  h2 { font-size: 20px; margin: 28px 0 4px; }
+  p { margin: 6px 0; }
+  svg { display: block; width: 300px; margin: -12px; }
+  button, .open { display: inline-block; padding: 10px 18px; border: 0; border-radius: 10px; background: #24408f; color: #fff; font: inherit; font-weight: 700; text-decoration: none; cursor: pointer; }
+</style>
+<h1>Welcome!</h1>
+<p>あなたのAcasicができました。使う端末で開くと、はじめの案内が出ます。</p>
+<h2>スマホで開く</h2>
+<p>カメラで読みます。</p>
+${await qrCode.toString(screen, {type: 'svg', margin: 4})}
+<h2>この端末で開く</h2>
+<p><a class="open" href="${screen}">開く</a></p>
+<h2>Museとつなぐ</h2>
+<p>MCPの追加で、写したリンクを貼ります。鍵の欄は空のままです。</p>
+<button data-link="${muse}">Museに渡すリンクを写す</button>
+<p>リンクを知っている人は、中身を読んで変えられます。後からは、画面の「設定」の「ほかの端末とMuse」で写せます。</p>
+<script>
+  document.querySelector('button').onclick = async (event) => {
+    await navigator.clipboard.writeText(event.target.dataset.link);
+    event.target.textContent = '写しました';
+  };
+</script>
+</html>`;
 const server = createServer((q, r) => {
   const ok = q.url === pagePath;
   r.writeHead(ok ? 200 : 404, {

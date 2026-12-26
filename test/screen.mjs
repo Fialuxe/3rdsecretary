@@ -85,21 +85,104 @@ try {
     assert.fail(what);
   };
   const saved = async () => core.buildState((await api('/state')).events);
-  await check('リンクを貼る欄があり、違えば断り、合えば開く', async () => {
-    await page.goto(baseUrl, {waitUntil: 'domcontentloaded'});
-    await page.waitForSelector('#key-input');
-    await snap(page, 'key');
-    await page.fill('#key-input', 'chigau-kagi-chigau-kagi');
-    await page.click('#key-form button');
-    await until(
-      async () => /もう使えません/.test(await page.textContent('#toast')),
-      '断らない',
-    );
-    await page.fill('#key-input', `${baseUrl}/#key=${KEY}`);
-    await page.click('#key-form button');
-    await until(async () => !(await page.isVisible('#panel')), '開かない');
-    await page.click('[data-tab=map]');
-  });
+  await check(
+    '鍵がない時: Welcomeの画面にリンクを貼る欄だけがあり、違えば断る',
+    async () => {
+      await page.goto(baseUrl, {waitUntil: 'domcontentloaded'});
+      await page.waitForSelector('#key-input');
+      assert.match(await page.textContent('#welcome'), /Welcome!/);
+      assert.ok(!(await page.isVisible('nav')));
+      await snap(page, 'key');
+      await page.fill('#key-input', 'chigau-kagi-chigau-kagi');
+      await page.click('#welcome button.primary');
+      await until(
+        async () => /もう使えません/.test(await page.textContent('#toast')),
+        '断らない',
+      );
+    },
+  );
+  await check(
+    'はじめて開いた時: 名前、最初の1つ、Museの3つを順に聞く。閉じても続きから。終わると使え、もう出ない',
+    async () => {
+      const step = async (n) =>
+        until(
+          async () => (await page.textContent('#welcome')).includes(`${n} / 3`),
+          `${n}つ目が出ない`,
+        );
+      await page.fill('#key-input', `${baseUrl}/#key=${KEY}`);
+      await page.click('#welcome button.primary');
+      await step(1);
+      await snap(page, 'welcome1');
+      await page.keyboard.type('甲野');
+      await page.keyboard.press('Enter');
+      await step(2);
+      await page.keyboard.type('申請書を');
+      await page.reload({waitUntil: 'domcontentloaded'});
+      await step(2);
+      assert.equal(await page.inputValue('#welcome input'), '申請書を');
+      await page.fill('#welcome input', '申請書を送る');
+      await snap(page, 'welcome2');
+      await page.keyboard.press('Enter');
+      await step(3);
+      await page
+        .context()
+        .grantPermissions(['clipboard-read', 'clipboard-write']);
+      await page.click('#welcome [data-action=copy-muse-link]');
+      await until(
+        async () => /写しました/.test(await page.textContent('#toast')),
+        '写せない',
+      );
+      assert.equal(
+        await page.evaluate(() => navigator.clipboard.readText()),
+        `${baseUrl}/m/${KEY}`,
+      );
+      await snap(page, 'welcome3');
+      await page.click('#welcome button.primary');
+      await page.waitForSelector('#page .item-row >> text=申請書を送る');
+      assert.ok(!(await page.isVisible('#welcome')));
+      const state = await saved();
+      assert.equal(state.me.show, '甲野');
+      await page.reload({waitUntil: 'domcontentloaded'});
+      await page.waitForSelector('#page .item-row >> text=申請書を送る');
+      assert.ok(!(await page.isVisible('#welcome')));
+      // もう一度見られる。全部とばしても、何も積まない
+      await page.click('#settings-button');
+      await page.click('[data-fold=guide] summary');
+      await page.click('[data-action=welcome]');
+      await step(1);
+      for (const n of [1, 2, 3]) {
+        await step(n);
+        if (n < 3) {
+          await page.click('#welcome [data-action=skip]');
+        }
+      }
+      await page.click('#welcome button.primary');
+      assert.equal((await saved()).all.length, state.all.length);
+      // 後の試験のために、積んだものを打ち消す
+      await fetch(`${baseUrl}/api/add`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${KEY}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          batch: 'welcome-undo',
+          happened: core.getTimestamp(),
+          ops: state.all.map((e) => ({
+            kind: 'void',
+            item: e.item,
+            data: {ids: [e.id]},
+          })),
+        }),
+      });
+      await until(
+        async () => (await saved()).nodes.length === 0,
+        '打ち消せない',
+      );
+      await page.reload({waitUntil: 'domcontentloaded'});
+      await page.click('[data-tab=map]');
+    },
+  );
   await check('ダブルタップした場所に項目が生え、名前を書ける', async () => {
     await twice(200, 280);
     assert.equal(

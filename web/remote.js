@@ -34,9 +34,10 @@ const writeLocal = (k, v) => {
  * key: function(string): void,
  * state: function(string): void,
  * refused: function(string): void,
- * }} handlers 届いた時、鍵が要る時、つながり方が変わった時、断られた時に呼ぶ。
+ * synced: function(boolean): void,
+ * }} handlers 届いた時、鍵が要る時、つながり方が変わった時、断られた時、受け取り終えた時（記録が空かどうか）に呼ぶ。
  */
-export function connectServer({got, key: ask, state, refused}) {
+export function connectServer({got, key: ask, state, refused, synced}) {
   // リンクで開くと、鍵が # の後に付いてくる。サーバーには送られない。すぐ住所から消す
   const hash = /^#key=([\w-]{20,200})$/.exec(location.hash);
   if (hash) {
@@ -193,6 +194,7 @@ export function connectServer({got, key: ask, state, refused}) {
         tell();
       }
       state(queue.length ? '送っています' : '');
+      synced(!have.events.length && !queue.length);
     } catch (error) {
       if (error.message !== 'key') {
         state(

@@ -5,6 +5,7 @@
 
 import * as core from './core.js';
 import {connectServer} from './remote.js';
+import {createWelcome} from './welcome.js';
 /**
  * 番号から画面の部品を取る。
  * @param {string} id
@@ -72,7 +73,7 @@ const getCurrentDay = () => core.getToday();
 function record(ops) {
   const batch = core.createId('p');
   const happened = core.getTimestamp();
-  const rect = core.addEvents(
+  const result = core.addEvents(
     store.events,
     ops,
     {
@@ -83,16 +84,16 @@ function record(ops) {
     },
     {batch, start: state},
   );
-  if (!rect.ok) {
-    showToast(rect.message);
+  if (!result.ok) {
+    showToast(result.message);
     return false;
   }
   hasFitted = true;
-  store.events = [...store.events, ...rect.events];
-  server.add({batch, ops, happened, events: rect.events});
+  store.events = [...store.events, ...result.events];
+  server.add({batch, ops, happened, events: result.events});
   refresh();
   // 何をしたかを毎回言い、その場で戻せるようにする
-  const event = rect.events.at(-1);
+  const event = result.events.at(-1);
   const node = core.findItem(state, event.item);
   if (ops[0].kind !== 'void') {
     showToast(
@@ -148,10 +149,10 @@ function computeLayout() {
       return {w: CARD_WIDTH, h: CARD_HEIGHT};
     }
     const kids = core.getChildren(state, node.id);
-    const rect = flow(kids, node.id);
+    const inner = flow(kids, node.id);
     return {
-      w: Math.max(CARD_WIDTH * 2 + 16 + PADDING * 2, rect.w + PADDING),
-      h: rect.h + PADDING,
+      w: Math.max(CARD_WIDTH * 2 + 16 + PADDING * 2, inner.w + PADDING),
+      h: inner.h + PADDING,
     };
   }
   function flow(kids, parent) {
@@ -1097,7 +1098,6 @@ function renderPanel() {
     add: renderAddForm,
     set: renderSettings,
     help: renderHelp,
-    key: renderKeyForm,
   }[panel]();
   getElement('panel-title').textContent = type;
   getElement('panel-body').innerHTML = height;
@@ -1270,13 +1270,13 @@ function collectDecisions(summary) {
     ? {decide: []}
     : core.buildFrame(state, view.day, 7, view);
   const out = projectId ? [] : [renderNameQuestion()].filter(Boolean);
-  for (const fromId of summary.forks) {
+  for (const fork of summary.forks) {
     out.push(
       ...once(
-        fromId.node,
+        fork.node,
         renderItemRow(
-          fromId.node,
-          `どちらにするか: ${fromId.options.map((o) => o.name).join('、')}`,
+          fork.node,
+          `どちらにするか: ${fork.options.map((o) => o.name).join('、')}`,
         ),
       ),
     );
@@ -1629,6 +1629,7 @@ function renderSettings() {
   ${renderFold('name', '自分の名前', `<div class="two-columns"><label>見せる名前<input id="my-name" value="${escapeHtml(state.me.show)}" maxlength="20"></label><label>別の書き方<input id="my-aliases" value="${escapeHtml(state.me.names.join('、'))}" placeholder="、で区切る"></label></div><p class="muted">担当と題名に出る自分の名前が、見せる名前に揃います。</p>`)}
   ${renderFold('files', '全部をファイルに保存', `<div class="button-row">${renderButton('export-text', '文章で保存', 'primary')}${renderButton('export-json', 'JSONで保存')}${renderButton('export-copy', '文章を写す')}</div>`)}
   ${renderFold('links', 'ほかの端末とMuse', `<p class="muted">リンクを知っている人は、中身を読んで変えられます。</p><div class="button-row">${renderButton('copy-screen-link', '別の端末で開くリンクを写す')}${renderButton('copy-muse-link', 'Museに渡すリンクを写す')}</div>`)}
+  ${renderFold('guide', 'はじめの案内', `<div class="button-row">${renderButton('welcome', 'もう一度見る')}</div>`)}
   ${renderFold('bye', 'この端末で使うのをやめる', `<p>この端末からだけ消えます。中身はなくなりません。もう一度使うには、リンクが要ります。</p><div class="button-row">${renderButton('forget', 'この端末から消す')}</div>`)}`,
   ];
 }
@@ -1644,16 +1645,6 @@ function downloadFile(name, data, type) {
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-}
-/**
- * リンクを貼る画面を作る。
- * @return {!Array<string>} 題とHTML。
- */
-function renderKeyForm() {
-  return [
-    'リンクで開く',
-    `<p>使っている端末の「設定」の「ほかの端末とMuse」でリンクを写し、ここに貼ってください。</p><form id="key-form"><label>リンク<input id="key-input" autocomplete="off" autocapitalize="off" spellcheck="false" required></label><div class="button-row"><button class="primary">開く</button></div></form>`,
-  ];
 }
 /**
  * 文字を写して、結果を知らせる。
@@ -1791,6 +1782,9 @@ for (const id of ['panel-body', 'page']) {
       copyText(server.links().muse);
     } else if (actionName === 'copy-screen-link') {
       copyText(server.links().screen);
+    } else if (actionName === 'welcome') {
+      closePanel();
+      welcome.start();
     } else if (actionName === 'forget') {
       if (server.waiting()) {
         showToast(
@@ -1847,13 +1841,6 @@ getElement('panel-body').addEventListener('submit', (event) => {
       showToast(`「${title}」を追加しました。`, ['戻す', undoLast]);
     }
     return;
-  }
-  const keyText = getElement('key-input').value.trim();
-  if (keyText) {
-    getElement('toast').style.display = 'none';
-    panel = null;
-    getElement('panel').classList.remove('is-open');
-    server.use(keyText);
   }
 });
 getElement('panel-body').addEventListener('change', (event) => {
@@ -2019,6 +2006,27 @@ setInterval(() => {
   }
 }, 60000);
 
+const welcome = createWelcome({
+  localStore,
+  escapeHtml,
+  openLink(link) {
+    getElement('toast').style.display = 'none';
+    server.use(link);
+  },
+  setName: (name) =>
+    name === state.me.show ||
+    record([{kind: 'me', data: {show: name, names: state.me.names}}]),
+  addItem: (title) =>
+    record([
+      {
+        kind: 'make',
+        item: core.createId('k'),
+        data: {title, in: null, kind: 'task'},
+      },
+    ]),
+  copyMuseLink: () => copyText(server.links().muse),
+});
+
 /**
  * Acasicとのやりとり。初めは手元の写しをすぐ見せ、届いた分だけを足す。
  */
@@ -2034,13 +2042,15 @@ const server = connectServer({
     }
   },
   key(message) {
-    if (panel !== 'key') {
-      openPanel('key');
+    if (panel) {
+      closePanel();
     }
+    welcome.askLink(store.events.length > 0);
     if (message) {
       showToast(message);
     }
   },
+  synced: (isEmpty) => welcome.resume(isEmpty),
   state(text) {
     getElement('connection-status').textContent = text;
   },

@@ -192,6 +192,7 @@ const isLive = async () => {
       'core.js',
       'app.js',
       'remote.js',
+      'welcome.js',
       'index.html',
       'style.css',
     ]) {

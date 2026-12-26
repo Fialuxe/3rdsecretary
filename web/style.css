@@ -768,6 +768,59 @@ pre {
   min-height: 44px;
   flex: none;
 }
+/* はじめの案内。出ている間は、ほかの画面を隠す */
+.welcome {
+  display: none;
+}
+[data-welcome] .welcome {
+  display: grid;
+  flex: 1;
+  overflow-y: auto;
+}
+[data-welcome] :is(header button, main, nav, .map-tools) {
+  display: none;
+}
+.welcome form {
+  width: 100%;
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 10vh 24px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.welcome h2 {
+  margin: 0;
+  font-size: 34px;
+  font-weight: 900;
+  line-height: 1.25;
+}
+.welcome p,
+.welcome ol {
+  margin: 0;
+}
+.welcome ol {
+  padding-left: 1.4em;
+}
+.welcome label {
+  font-size: 16px;
+}
+.welcome input {
+  font-size: 18px;
+  min-height: 52px;
+}
+.welcome a {
+  color: var(--ai);
+}
+.welcome button {
+  min-height: 52px;
+}
+.welcome [data-action='skip'] {
+  border-color: transparent;
+}
+.welcome details p {
+  margin-bottom: 10px;
+}
 @media (min-width: 860px) {
   .three-columns {
     display: grid;

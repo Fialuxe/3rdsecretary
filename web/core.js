@@ -884,12 +884,12 @@ export function isSkipped(state, node) {
   state.offs.set(node.id, false);
   let skipped = false;
   if (state.links.some((l) => l.when) && !isDone(state, node)) {
-    const ancestorIds = findItem(state, node.in);
+    const parent = findItem(state, node.in);
     const gone = (l) =>
       isRejectedPath(state, l) || isSkipped(state, findItem(state, l.from));
     const all = groupIncomingLinks(state, node);
     skipped =
-      !!(ancestorIds && isSkipped(state, ancestorIds)) ||
+      !!(parent && isSkipped(state, parent)) ||
       all.some(
         (g) => g.every(gone) && g.some((l) => isRejectedPath(state, l)),
       ) ||
