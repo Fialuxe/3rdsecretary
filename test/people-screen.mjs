@@ -49,6 +49,18 @@ try {
       ],
     }),
   });
+  const add = async (batch, ops) => {
+    const result = await fetch(`${baseUrl}/api/add`, {
+      method: 'POST',
+      headers: {authorization: `Bearer ${KEY}`},
+      body: JSON.stringify({
+        batch: `people-${batch}`,
+        happened: core.getTimestamp(),
+        ops,
+      }),
+    });
+    assert.ok(result.ok, await result.text());
+  };
   const open = async (viewport, options = {}) => {
     const context = await browser.newContext({
       viewport,
@@ -139,7 +151,7 @@ try {
       await snap(phone, 'people');
       assert.deepEqual(
         (await phone.locator('.person b').allTextContents()).sort(),
-        ['わたし', '丙川', '乙山', '甲さん'],
+        ['丙川', '乙山', '本人', '甲さん'],
       );
       // 何も押さなくても、全員と全部の札が、最初の画面に入る
       const board = await phone.locator('#board').boundingBox();
@@ -387,6 +399,68 @@ try {
     assert.equal(await countOverlaps(dark), 0);
     assert.deepEqual(errors, []);
   });
+  await check(
+    '担当が決まっていない時: 人の画面に「担当未定」があり、件数は「今日」と同じ。人の近くへ動かすと担当が決まる',
+    async () => {
+      await add('unset', [
+        make('shoot', '撮影する', {owner: '未定'}),
+        make('review', '初回の確認', {owner: '未定'}),
+        {kind: 'link', item: 'mail', data: {to: 'review'}},
+      ]);
+      const page = await open({width: 1280, height: 860});
+      const pond = person(page, '担当未定');
+      assert.match(await pond.innerText(), /担当未定\s*2件/);
+      assert.match(await pond.getAttribute('class'), /is-dry/);
+      await snap(page, 'people-unset');
+      await page.click('[data-tab=todo]');
+      await page.waitForSelector('text=担当が決まっていない 2件');
+      await page.click('[data-tab=people]');
+      const from = await centerOf(card(page, 'shoot'));
+      const to = await centerOf(person(page, '丙川'));
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      await page.mouse.move(from.x + 20, from.y);
+      await page.mouse.move(to.x, to.y);
+      await page.mouse.up();
+      await page.waitForFunction(() =>
+        /担当は丙川/.test(document.querySelector('#toast').innerText),
+      );
+      assert.match(await pond.innerText(), /1件/);
+      await page.context().close();
+    },
+  );
+  await check(
+    '名前の書き方が混ざった時: 1か所で決めると、どの画面からも前の書き方が消え、1回で戻せる',
+    async () => {
+      await add('names', [
+        make('film', '丁原の動画', {kind: 'wait', who: '丁原一郎'}),
+        make('cut', '丁原一郎と編集'),
+      ]);
+      const page = await open({width: 390, height: 844});
+      await page.locator('.person[data-near="丁原一郎"]').press('Enter');
+      await page.click('[data-fold=same] summary');
+      await page.fill('#person-show', '丁原');
+      await page.press('#person-show', 'Tab');
+      await page.waitForSelector('.person[data-near="丁原"]');
+      await snap(page, 'people-names');
+      const text = () => page.locator('#world').innerText();
+      assert.doesNotMatch(await text(), /一郎/);
+      await page.click('#panel-close');
+      // 名だけでは当たらない。前の書き方の全部なら、揃えた名前で当たる
+      await page.fill('#find', '一郎');
+      assert.match(await page.locator('#found').innerText(), /ありません/);
+      await page.fill('#find', '丁原一郎');
+      await page.waitForSelector('#found .item-row');
+      assert.doesNotMatch(await page.locator('#found').innerText(), /一郎/);
+      await page.fill('#find', '');
+      await page.click('#toast button');
+      await page.waitForFunction(() =>
+        /一郎/.test(document.querySelector('#world').innerText),
+      );
+      assert.deepEqual(errors, []);
+      await page.context().close();
+    },
+  );
 } finally {
   await browser.close();
   stop();

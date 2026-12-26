@@ -190,7 +190,7 @@ try {
       );
       assert.deepEqual(
         (await page.locator('.person b').allTextContents()).sort(),
-        ['わたし', 'さくらさん', '鈴木 一郎', '甲'].sort(),
+        ['本人', 'さくらさん', '鈴木 一郎', '甲'].sort(),
       );
       await snap('s-people');
     },

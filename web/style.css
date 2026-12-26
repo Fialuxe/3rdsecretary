@@ -1560,6 +1560,12 @@ main:has(aside.is-open) .minimap {
   background: var(--box2);
   border-color: transparent;
 }
+.chips#add-into {
+  min-height: 0;
+}
+.chips#add-into:empty {
+  display: none;
+}
 .chips span {
   margin-left: 6px;
 }

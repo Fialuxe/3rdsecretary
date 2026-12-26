@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as core from '../web/core.js';
+import {groupByPerson} from '../web/people.js';
 import {arrangeHandovers, buildRelay, listHandovers} from '../web/relay.js';
 import {createBook, TEST_DAY} from './data.js';
 
@@ -145,4 +146,45 @@ test('水は、用事の名前の上を通らない', () => {
       assert.ok(!hit, `${from}から${to}への水が、${hit?.[0]}の名前を通る`);
     }
   }
+});
+
+test('担当未定の用事は、だれの水も来ない「担当未定」の池に、全部集まる', () => {
+  const book = createBook(
+    [
+      ['shoot', {own: '未定'}],
+      ['submit', {own: ''}],
+      ['review', {own: '未定'}],
+      ['draft'],
+      ['box', {own: '未定'}],
+      ['inner', {own: '未定', in: 'box'}],
+      ['ended', {own: '未定', done: true}],
+    ],
+    [['draft', 'review']],
+  );
+  const state = book.s;
+  const view = core.buildView(state, TEST_DAY);
+  const {places, mine} = groupByPerson(state, view);
+  const unset = places.find(({name}) => name === core.UNSET);
+  const ids = (nodes) => nodes.map((node) => node.id).toSorted();
+  assert.deepEqual(ids(unset.items), ['inner', 'review', 'shoot', 'submit']);
+  // どの画面でも、同じ数
+  assert.deepEqual(ids(view.unset.map((x) => x.node)), ids(unset.items));
+  assert.deepEqual(ids(mine.items), ['draft']);
+  const arranged = arrangeHandovers(
+    state,
+    view,
+    [...places, mine],
+    () => false,
+  );
+  const edges = listHandovers(state, view, {
+    people: new Map([...places, mine].map(({name}) => [name, true])),
+    tasks: new Map(
+      arranged.places.flatMap(({name, items}) =>
+        items.map((node) => [node.id, {name}]),
+      ),
+    ),
+    pairs: arranged.pairs,
+  });
+  assert.ok(!edges.some((edge) => edge.to === `@${core.UNSET}`));
+  assert.ok(edges.every((edge) => !(edge.from.includes('未定') && edge.isWet)));
 });

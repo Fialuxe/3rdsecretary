@@ -30,14 +30,14 @@ const formatPlace = (s, n) =>
  * @return {string}
  */
 const formatId = (n) => `［${n.id}］`;
-let currentMe = null; // 名前の揃え方。look と change の入口で入れる
+let currentNames = []; // 名前の揃え方。look と change の入口で入れる
 /**
  * 出来事の、誰が、確かさ、出典を1行にする。
  * @param {!core.LedgerEvent} e
  * @return {string}
  */
 const formatSource = (e) =>
-  `${currentMe ? core.unifyMyName(currentMe, e.by) : e.by}・${core.CERTAINTY_LABELS[e.certainty]}・${core.SOURCE_LABELS[e.source.type]}「${e.source.ref}」`;
+  `${core.unifyNames(currentNames, e.by)}・${core.CERTAINTY_LABELS[e.certainty]}・${core.SOURCE_LABELS[e.source.type]}「${e.source.ref}」`;
 /**
  * look で選べる欄。
  */
@@ -88,15 +88,23 @@ const formatUntil = (n) =>
     ? `。${n.until.day ? `${formatDateTime(n.until.day)}まで待つ` : '待つ日は未定'}${n.until.then ? `、来なければ「${n.until.then}」` : ''}`
     : '';
 /**
+ * 作った時の題名を返す。
+ * @param {!core.State} s
+ * @param {?string} id
+ * @return {string|undefined}
+ */
+const makeOf = (s, id) =>
+  s.all.find((x) => x.kind === 'make' && x.item === id)?.data.title;
+/**
  * 出来事の対象の名前を返す。やめた項目や、まだ推測の項目でも探す。
  * @param {!core.State} s
  * @param {*} e
  * @return {string}
  */
 const getTitle = (s, e) =>
-  find(s, e.item)?.title ??
-  s.all.find((x) => x.kind === 'make' && x.item === e.item)?.data.title ??
-  (['me', 'ease'].includes(e.kind) ? '設定' : '項目');
+  find(s, e.item)?.title ||
+  (makeOf(s, e.item) && core.unifyNames(s.names, makeOf(s, e.item))) ||
+  (['me', 'person', 'ease'].includes(e.kind) ? '設定' : '項目');
 /** 本人が「1つずつ見る」を選んでいる間、look の頭に付ける文。 */
 const EASE_NOTE =
   '本人は今、画面を「1つずつ見る」にしている。伝えるのは1件だけ。';
@@ -279,7 +287,7 @@ function listSections(state, summary, scope) {
     ],
     [
       'unset',
-      '担当が決まっていない',
+      '担当が決まっていない（まだ動けないものも入れた全部）',
       summary.unset,
       (x) =>
         `${x.node.title}${formatPlace(state, x.node)}${formatId(x.node)} ${x.why}`,
@@ -376,7 +384,9 @@ function listSections(state, summary, scope) {
     [
       'recent',
       '最近積んだ出来事',
-      [...state.all].reverse().filter((e) => !scope || scope.has(e.item)),
+      [...state.all]
+        .reverse()
+        .filter((e) => !core.isLook(e) && (!scope || scope.has(e.item))),
       (e) =>
         `${e.happened} ${getTitle(state, e)} ${say(state, e)}（${formatSource(e)}）${state.dead.has(e.id) ? '※打ち消した' : ''}`,
       8,
@@ -397,7 +407,9 @@ const summarizeItem = (state, summary, node) =>
     node.kind === 'wait' &&
       !node.done &&
       `${node.who || '相手は未記入'} ${core.countWaitingDays(state, node, summary.day)}日${formatUntil(node)}`,
-    node.kind !== 'block' && formatAssignee(state, node),
+    node.kind !== 'block' &&
+      (core.getAssignee(state, node).text || core.isUnset(state, node)) &&
+      formatAssignee(state, node),
     node.by && `${formatDateTime(node.by)}まで`,
     node.on.length &&
       `${daysText(node.on)}${node.kind === 'block' ? '' : 'に決まり'}`,
@@ -481,7 +493,7 @@ function resolveItem(state, reference) {
   if (node) {
     return {node};
   }
-  const name = core.unifyMyName(state.me, reference.trim());
+  const name = core.unifyNames(state.names, reference.trim());
   const normalized = normalizeName(name);
   const same =
     [
@@ -509,7 +521,7 @@ function resolveItem(state, reference) {
  * @return {{ok: boolean, text: string}}
  */
 export function look(state, request = {}, now = Date.now()) {
-  currentMe = state.me;
+  currentNames = state.names;
   const day = core.getToday(now);
   const head = `${day}（${'日月火水木金土'[new Date(day).getUTCDay()]}）　seen ${state.seq}　項目${state.nodes.length}件`;
   const refuse = (m) => ({ok: false, text: m});
@@ -563,7 +575,9 @@ export function look(state, request = {}, now = Date.now()) {
     };
   }
   if (request.find) {
-    const query = String(request.find).toLowerCase();
+    const query = core
+      .unifyNames(state.names, String(request.find))
+      .toLowerCase();
     const summary = core.buildView(state, day);
     const hit = state.nodes.filter((n) =>
       [n.title, n.who, n.owner].some((t) => t.toLowerCase().includes(query)),
@@ -795,7 +809,7 @@ function parseEvents(state, list) {
     const miss = (m) => ({bad: `${index + 1}件目: ${m}`});
     if (x.what === 'make') {
       operation.item = x.nid;
-    } else if (!['void', 'settle', 'me'].includes(x.what)) {
+    } else if (!['void', 'settle', 'me', 'person'].includes(x.what)) {
       const r = ref(x.item);
       if (r.bad) {
         return miss(r.bad);
@@ -832,7 +846,7 @@ function parseEvents(state, list) {
     if (x.what === 'make' && x.owner !== undefined) {
       data.owner = x.owner;
     }
-    if (x.what === 'me') {
+    if (x.what === 'me' || x.what === 'person') {
       data.show = x.title ?? '';
       data.names = x.names ?? [];
     }
@@ -967,6 +981,14 @@ function listHints(state, events) {
           `- 「${node.title}」: 担当の記録がない。「担当が決まっていない」に並ぶ`,
         );
       }
+      const {from, side, text} = core.getAssignee(state, node);
+      if (event.kind === 'make' && node.kind === 'task' && from) {
+        if (side === 'theirs') {
+          out.push(
+            `- 「${node.title}」: 担当を書いていないので、入れ物「${from.title}」の${text}の担当になる。本人が受け取るものなら、owner を「本人」にする`,
+          );
+        }
+      }
     }
   }
   return out.length ? ['気づいたこと', ...truncateList(out, 12)] : [];
@@ -995,7 +1017,7 @@ const listQuoteGaps = (state, events) =>
  * @return {{ok: boolean, text: string, save?: ?Array<!core.LedgerEvent>}}
  */
 export function change(events, state, request, now = Date.now()) {
-  currentMe = state.me;
+  currentNames = state.names;
   const refuse = (m) => ({ok: false, text: m});
   const day = core.getToday(now);
   if (!Number.isInteger(request.seen)) {
@@ -1134,7 +1156,7 @@ const toTitleKey = (title) =>
  * @return {{ok: boolean, text: string, save?: ?Array<!core.LedgerEvent>}}
  */
 export function add(events, state, request, now = Date.now()) {
-  currentMe = state.me;
+  currentNames = state.names;
   const names = listNames(state);
   const open = state.nodes.filter((n) => !core.isClosed(state, n));
   const known = new Map([

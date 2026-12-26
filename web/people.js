@@ -204,13 +204,16 @@ function mentions(title, name) {
     : NAME_ENDINGS.some((ending) => text.includes(key + ending));
 }
 /**
- * だれの近くに置くかを決める。
+ * だれの近くに置くかを決める。担当が決まっていないものは、「担当未定」に集める。
  * @param {!core.State} state
  * @param {!core.Node} node
  * @param {!Array<string>=} names
  * @return {string} だれの近くでもなければ空。
  */
 export function findPerson(state, node, names = listNames(state)) {
+  if (core.isUnset(state, node)) {
+    return core.UNSET;
+  }
   const settle = (name) => findSamePerson(names, name) ?? name;
   const owner = core.getAssignee(state, node);
   for (const item of [node, ...core.getAncestors(state, node.id)]) {
@@ -316,12 +319,14 @@ export function groupByPerson(state, view, added = []) {
       theirs: sorted.filter((n) => isTheirs(state, n)),
     };
   };
-  const places = [...names, ...fresh].map(toPlace);
+  const places = [...names, ...fresh, core.UNSET].map(toPlace);
   const isShown = (place) => place.items.length > 0 || isAdded(place.name);
   return {
     places: places.filter(isShown),
     mine: toPlace(''),
-    idle: places.filter((p) => !isShown(p)).map((p) => p.name),
+    idle: places
+      .filter((p) => !isShown(p) && p.name !== core.UNSET)
+      .map((p) => p.name),
   };
 }
 /**
@@ -589,7 +594,12 @@ export function layoutPeople(places, options) {
       // 後から出てきた人は、わたしの近くの空いた所へ
       const tall = PERSON.h + count * ROW;
       const {x, y} = people.get('') ?? {x: 0, y: 0};
-      const box = {x: x - CARD.w / 2, y: y + 60, w: CARD.w, h: tall};
+      const box = {
+        x: x - CARD.w / 2,
+        y: y + 60,
+        w: CARD.w,
+        h: tall,
+      };
       const shift = findFreeShift([box], taken);
       const isAbove = box.y + shift.y + tall / 2 < y;
       takePerson(name, {

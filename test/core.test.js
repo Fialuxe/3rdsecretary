@@ -10,6 +10,7 @@ import {
   groupByPerson,
   layoutPeople,
   listLikely,
+  listNames,
   findSamePerson,
   readNames,
 } from '../web/people.js';
@@ -827,6 +828,122 @@ test('本人の名前: 決めると、担当、題名、履歴の表示が揃い
     applyChange(book, {events: [{what: 'me', title: '太郎', names}]});
   }
 });
+test('人の名前: 1つの表示名に決めると、担当、待つ相手、題名、履歴、検索から、前の書き方が消える。原文は残り、戻せる', () => {
+  const book = applyChange(createBook([]), {
+    events: [
+      {what: 'make', item: 'a', title: '動画を作る', owner: '甲野'},
+      {
+        what: 'make',
+        item: 'b',
+        title: '甲野 花子の返事',
+        kind: 'wait',
+        who: '甲野花子',
+      },
+      {
+        what: 'make',
+        item: 'c',
+        title: '乙山と話す',
+        owner: '乙山、甲野花子、甲野',
+      },
+      {what: 'make', item: 'd', title: '丙田さんの資料', owner: '本人'},
+    ],
+  });
+  const later = applyChange(book, {
+    events: [
+      {what: 'person', title: '甲野', names: ['甲野花子', '花子']},
+      {what: 'person', title: '丙多', names: ['丙田']},
+    ],
+    certainty: 'said',
+  });
+  assert.ok(later.r.ok, later.r.text);
+  assert.deepEqual(
+    later.s.nodes.map((n) => [n.title, n.who, n.owner]),
+    [
+      ['動画を作る', '', '甲野'],
+      ['甲野の返事', '甲野', ''],
+      ['乙山と話す', '', '乙山、甲野'],
+      ['丙多さんの資料', '', '本人'],
+    ],
+  );
+  assert.deepEqual(
+    listNames(later.s).toSorted(),
+    ['丙多さん', '乙山', '甲野'].toSorted(),
+  );
+  for (const node of later.s.nodes) {
+    const shown = look(later.s, {item: node.id}, TEST_NOW).text;
+    // 名前を決めた記録そのものは、項目の履歴に出ない
+    assert.doesNotMatch(shown, /花子|丙田/, node.title);
+  }
+  assert.match(look(later.s, {find: '花子'}, TEST_NOW).text, /」 3件/);
+  assert.equal(later.ev[1].data.who, '甲野花子');
+  // もう一度決めると、前の決め方は引き継がれる
+  const renamed = applyChange(later, {
+    events: [{what: 'person', title: '甲野さん', names: ['甲野']}],
+    certainty: 'said',
+  });
+  assert.equal(renamed.s.nodes[1].title, '甲野さんの返事');
+  assert.equal(renamed.s.nodes[1].who, '甲野さん');
+  // 間違えたら戻せる
+  const undone = undo(later.ev, later.s, {}, TEST_NOW);
+  assert.ok(undone.ok, undone.text);
+  assert.equal(
+    core.buildState([...later.ev, ...undone.save]).nodes[1].who,
+    '甲野花子',
+  );
+  // 推測では決めない。本人の名前や、ほかの言葉の一部は変えない
+  const refuse = (event, certainty = 'said') =>
+    said(book, {events: [{what: 'person', ...event}], certainty}).ok;
+  assert.equal(refuse({title: '甲野', names: ['甲野花子']}, 'guess'), false);
+  assert.equal(refuse({title: '甲野', names: ['本人']}), false);
+  const kana = applyChange(
+    applyChange(createBook([]), {
+      events: [
+        {
+          what: 'make',
+          item: 'k',
+          title: 'さくらんぼをさくらさんに送る',
+          owner: '本人',
+        },
+      ],
+    }),
+    {
+      events: [{what: 'person', title: '丁川', names: ['さくら']}],
+      certainty: 'said',
+    },
+  );
+  assert.equal(kana.s.nodes[0].title, 'さくらんぼを丁川さんに送る');
+});
+test('担当未定の件数: 一覧、担当が決まっていない欄、点検で同じになる。まだ動けないものも数える', () => {
+  const book = createBook(
+    [
+      ['shoot', {own: '未定'}],
+      ['submit', {own: ''}],
+      ['draft'],
+      ['review', {own: '未定'}],
+      ['box', {own: ''}],
+      ['inner', {in: 'box'}],
+      ['reply', {own: '', kind: 'wait', who: '甲野'}],
+    ],
+    [['draft', 'review']],
+  );
+  const count = (request) =>
+    look(book.s, request, TEST_NOW).text.match(/^- .*担当 未定/gm)?.length;
+  assert.equal(count({part: 'items'}), 3);
+  const text = look(book.s, {part: 'unset'}, TEST_NOW).text;
+  assert.match(text, /■担当が決まっていない[^\n]* 3件/);
+  assert.match(text, /review.*「draft」の後/);
+});
+test('担当の出どころ: 書かずに足して、入れ物の人の担当になる時は、Museに知らせる', () => {
+  const book = applyChange(createBook([['videos', {own: '甲野'}]]), {
+    events: [
+      {what: 'make', item: 'x', title: '引き継ぎを受ける', in: 'videos'},
+    ],
+  });
+  assert.match(
+    book.r.text,
+    /「引き継ぎを受ける」: 担当を書いていないので、入れ物「videos」の甲野の担当になる/,
+  );
+});
 test('使えない時間の効く範囲: 線の先、入れ物の中、全部。締切までの使える日を、別の数え方と比べる', () => {
   const off = {kind: 'block', on: {days: [3, 4, 5].map(day)}};
   const items = [
@@ -1278,7 +1395,20 @@ test('溢れている時: 「1つずつ見る」は本人だけが決められ�
     /■古い項目/,
   );
   assert.match(look(turnedOn.state, {part: 'today'}, TEST_NOW).text, /1件だけ/);
-  assert.equal(core.findUndoTarget(turnedOn.state, 'me').ok, true);
+  // 見え方は、項目の変更ではない。「戻す」は、直前の項目の変更を指したまま
+  assert.equal(core.findUndoTarget(turnedOn.state, 'me').ok, false);
+  const made = core.addEvents(
+    book.ev,
+    [{kind: 'done', item: 'x', data: {}}],
+    screen,
+    {now: TEST_NOW},
+  );
+  const after = ease({ev: made.state.all}, true);
+  assert.equal(core.findUndoTarget(after.state, 'me').last.kind, 'done');
+  assert.doesNotMatch(
+    look(after.state, {part: 'recent'}, TEST_NOW).text,
+    /1つずつ見るようにした/,
+  );
   const off = core.addEvents(
     turnedOn.state.all,
     [{kind: 'ease', data: {on: false}}],

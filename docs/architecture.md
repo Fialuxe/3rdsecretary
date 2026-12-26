@@ -30,6 +30,7 @@ Every change is an event that is added and never edited. `web/core.js` computes 
 - **The latest `happened` wins.** Order of entry only breaks ties. Future times are refused.
 - **A guess does not change the state.** It waits for a yes or no.
 - **Undo is an event too.** It cancels earlier events and deletes nothing.
+- **One name per person.** A `person` event maps other spellings to the name you want to see, the way `me` does for you. Names are replaced when the ledger is read, so the recorded events, quotes, and notes keep their original wording.
 - **Conflicts are refused, not merged.** The assistant sends the last `seq` it read. If you changed the same part of the same item since then, its whole change is refused with an explanation. Changes to different parts both go through.
 - **Repeats are safe.** The same `batch` is recorded once.
 - **Candidate dates are not deadlines.** Only deadlines and fixed dates affect the items that come before them.

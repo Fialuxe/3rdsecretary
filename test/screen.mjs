@@ -1171,6 +1171,26 @@ try {
     },
   );
   await check(
+    '思わぬ所に入る時: 「中に足す」を途中でやめても、次の追加は、どのプロジェクトにも入らない。選んだ時は、外せる形で見える',
+    async () => {
+      await lost.click('#page .item-row >> text=紙を捨てる');
+      await lost.click('#panel-body >> text=中に足す');
+      await lost.fill('#add-name', '途中でやめる');
+      await lost.click('#panel-close');
+      await lost.click('#add-button');
+      assert.equal(await lost.inputValue('#add-place'), '');
+      assert.equal(await lost.innerText('#add-into'), '');
+      await lost.click('[data-fold=add-more] summary');
+      await lost.selectOption('#add-place', {index: 1});
+      assert.match(await lost.innerText('#add-into'), /」に入れる/);
+      await lost.click('#add-into button');
+      assert.equal(await lost.inputValue('#add-place'), '');
+      assert.equal(await lost.innerText('#add-into'), '');
+      await lost.click('text=書きかけを消す');
+      await lost.click('#panel-close');
+    },
+  );
+  await check(
     '注意が逸れた時: メモが保存されたか、直前に何をいつしたかが、言葉で分かる',
     async () => {
       await lost.click('#page .item-row >> text=紙を捨てる');

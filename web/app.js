@@ -294,7 +294,7 @@ function describeItem(node) {
   const kids = core.getChildren(state, node.id);
   const out = [];
   if (kids.length) {
-    const all = core.getDescendants(state, node.id);
+    const all = core.listOpenInside(state, node.id);
     return `中に${all.length}件、今できる${all.filter((k) => view.statuses.get(k.id) === 'ready').length}件`;
   }
   out.push(
@@ -316,7 +316,7 @@ function describeItem(node) {
             : status === 'theirs'
               ? `${core.getAssignee(state, node).text}の番`
               : status === 'unset'
-                ? '担当未定'
+                ? core.UNSET
                 : core.STATUS_LABELS[status],
   );
   if (node.on.length && status !== 'done' && status !== 'block') {
@@ -2262,7 +2262,10 @@ const toAutoId = (id) => (isClose ? `close-${id}` : id);
  * @return {!Array<string>}
  */
 const listKept = () => [
-  ...(localStore.get('people') ?? []),
+  // 名前を揃えた後も、前の書き方で残さない
+  ...(localStore.get('people') ?? []).map((name) =>
+    core.unifyNames(state.names, name),
+  ),
   ...listNames(state).filter(
     (name) => store.places[toSpotId('near', toPersonKey(name))],
   ),
@@ -2285,7 +2288,11 @@ function computePeople() {
   const holding = new Map(
     all.map((place) => [
       place.name,
-      place.items.some((node) => getGate(state, view, node) === 'other'),
+      place.name !== core.UNSET &&
+        place.items.some((node) => {
+          const gate = getGate(state, view, node);
+          return gate === 'other';
+        }),
     ]),
   );
   holding.set(
@@ -2400,6 +2407,12 @@ function isBeside(center, spot, name) {
   );
 }
 /**
+ * 人の見せる名前。わたしは、設定で決めた名前で、どの画面でも同じに出す。
+ * @param {string|undefined} name
+ * @return {string}
+ */
+const showPerson = (name) => (!name || name === '本人' ? state.me.show : name);
+/**
  * 人の地図を描く。人もタスクも、好きな所に動かせる。
  */
 function drawPeople() {
@@ -2471,7 +2484,7 @@ function drawPeople() {
     .map(({name}) => {
       const id = toSpotId('near', toPersonKey(name));
       const box = positions.get(id);
-      return `<div class="person ${name ? '' : 'is-me'} ${holding.get(name) ? '' : 'is-dry'} ${counts.get(name) ? 'has-more' : ''}" data-node-id="${id}" data-near="${escapeHtml(name)}" tabindex="0" role="button" style="left:${box.x}px;top:${box.y}px"><b style="--length:${(name || 'わたし').length}">${escapeHtml(name || 'わたし')}</b>${counts.get(name) ? `<small>${tasks.size ? 'ほか' : ''}${counts.get(name)}件</small>` : ''}</div>`;
+      return `<div class="person ${name ? '' : 'is-me'} ${holding.get(name) ? '' : 'is-dry'} ${counts.get(name) || name === core.UNSET ? 'has-more' : ''}" data-node-id="${id}" data-near="${escapeHtml(name)}" tabindex="0" role="button" style="left:${box.x}px;top:${box.y}px"><b style="--length:${showPerson(name).length}">${escapeHtml(showPerson(name))}</b>${name === core.UNSET ? `<small>${view.unset.length}件</small>` : counts.get(name) ? `<small>${tasks.size ? 'ほか' : ''}${counts.get(name)}件</small>` : ''}</div>`;
     })
     .join('');
   getElement('world').innerHTML =
@@ -2596,13 +2609,16 @@ function dropNear(ended, moveX, moveY) {
       place(id, autoX, autoY);
     }
   }
-  localStore.set('people', [...personNames.values()].filter(Boolean));
+  localStore.set(
+    'people',
+    [...personNames.values()].filter((name) => name && name !== core.UNSET),
+  );
   localStore.set('has-moved', true);
   renderMapBar();
   if (personNames.has(ended.id)) {
     const before = store.places[ended.id];
     place(ended.id, x + box.w / 2, y + box.h / 2);
-    noteMove(`「${personNames.get(ended.id) || 'わたし'}」 動かした`, () =>
+    noteMove(`「${showPerson(personNames.get(ended.id))}」 動かした`, () =>
       place(ended.id, before.x, before.y),
     );
     return drawMap();
@@ -2642,23 +2658,32 @@ function renderPerson() {
   const {next, guesses} = listLikely(state, place);
   const list = (title, nodes) =>
     nodes.length
-      ? `<h3>${title}</h3>${nodes.map((n) => renderItemRow(n, Object.values(describeWhen(n)).filter(Boolean).join(' '))).join('')}`
+      ? `<h3>${title} ${nodes.length}件</h3>${nodes.map((n) => renderItemRow(n, Object.values(describeWhen(n)).filter(Boolean).join(' '))).join('')}`
       : '';
   const isNext = new Set(next);
+  const myName = escapeHtml(state.me.show);
+  if (name === core.UNSET) {
+    return [
+      name,
+      `${list('だれがやるか、まだ決まっていない', place.items)}<p class="muted">まだ動けないものも入れた全部です。長く押して人の近くへ動かすと、その人の担当になります。</p>`,
+    ];
+  }
+  const own = place.items.filter((n) => !place.theirs.includes(n));
+  const ready = own.filter((n) => view.statuses.get(n.id) === 'ready').length;
   return [
-    name || 'わたし',
+    showPerson(name),
     `${guesses.length ? `<div class="button-row">${renderButton('ask-open', `確かめること${guesses.length}件`)}</div>` : ''}${list(
-      name ? 'わたしのタスク' : '',
-      place.items.filter((n) => !place.theirs.includes(n)),
-    )}${list(
+      `${myName}のタスク`,
+      own,
+    )}${own.length > ready ? `<p class="muted">今できるのは${ready}件。残りは、前のものか、日を待っています。</p>` : ''}${list(
       `${escapeHtml(name)}のタスク`,
       place.theirs.filter((n) => !isNext.has(n)),
-    )}${next.length ? `<h3>${escapeHtml(name)}に次に回るタスク</h3>${next.map((n) => renderItemRow(n, `「${core.getBlockers(state, n)[0].title}」の後`)).join('')}` : ''}<div class="button-row">${renderButton(`add-near:${name || '本人'}`, name ? `${name}とのタスクを足す` : 'タスクを足す')}${name ? renderButton(`add-theirs:${name}`, `${name}に任せたタスクを足す`) : ''}${place.items.length || !name ? '' : renderButton(`forget-person:${name}`, '地図から外す')}</div>${
+    )}${next.length ? `<h3>${escapeHtml(name)}に次に回るタスク ${next.length}件</h3>${next.map((n) => renderItemRow(n, `「${core.getBlockers(state, n)[0].title}」の後`)).join('')}` : ''}<div class="button-row">${renderButton(`add-near:${name || '本人'}`, name ? `${name}とのタスクを足す` : 'タスクを足す')}${name ? renderButton(`add-theirs:${name}`, `${name}に任せたタスクを足す`) : ''}${place.items.length || !name ? '' : renderButton(`forget-person:${name}`, '地図から外す')}</div>${
       name
         ? renderFold(
             'same',
-            '同じ人が2人いる、人ではない時',
-            `<label>同じ人にまとめる<select id="merge-person"><option value="">選ぶ</option>${listNames(
+            '名前の書き方、同じ人が2人いる時',
+            `<div class="two-columns"><label>見せる名前<input id="person-show" value="${escapeHtml(name)}" maxlength="40"></label><label>別の書き方<input id="person-aliases" value="${escapeHtml(listAliases(name).join('、'))}" placeholder="、で区切る"></label></div><p class="muted">別の書き方で書いてあっても、どの画面でも見せる名前で出ます。元の記録は変わりません。</p><label>同じ人にまとめる<select id="merge-person"><option value="">選ぶ</option>${listNames(
               state,
             )
               .filter((x) => x !== name)
@@ -2670,6 +2695,40 @@ function renderPerson() {
         : ''
     }`,
   ];
+}
+/**
+ * その人の、別の書き方を返す。
+ * @param {string} name
+ * @return {!Array<string>}
+ */
+const listAliases = (name) =>
+  state.names.slice(1).find((person) => person.show === name)?.names ?? [];
+/**
+ * 人の見せる名前と、別の書き方を決める。置いた場所は、そのまま引き継ぐ。
+ */
+function renamePerson() {
+  const old = personNames.get(personId);
+  const show = getElement('person-show').value.trim() || old;
+  const names = core
+    .splitOwners(getElement('person-aliases').value)
+    .filter((x) => x !== show && x !== old);
+  const all = show === old ? names : [...names, old];
+  if (!record([{kind: 'person', data: {show, names: all}}])) {
+    return;
+  }
+  const move = (from, to) => {
+    const spot = store.places[from];
+    if (spot && from !== to) {
+      place(to, spot.x, spot.y);
+    }
+  };
+  const next = toSpotId('near', toPersonKey(show));
+  move(personId, next);
+  for (const {id} of state.nodes) {
+    move(toTaskSpotId(id, old), toTaskSpotId(id, show));
+  }
+  personId = next;
+  drawMap();
 }
 /**
  * 2人に分かれた同じ人を、1人にまとめる。1度の「戻す」で元に戻る。
@@ -2695,6 +2754,13 @@ function mergePeople(from, to) {
         : []),
     ];
   });
+  // 題名や履歴に残る前の書き方も、一緒に揃える。1文字の名前は、ほかの言葉に当たるので揃えない
+  if (from.length > 1) {
+    ops.unshift({
+      kind: 'person',
+      data: {show: to, names: [from, ...listAliases(to)]},
+    });
+  }
   if (ops.length && record(ops)) {
     localStore.set(
       'people',
@@ -2747,15 +2813,28 @@ function addPerson(name) {
  */
 function putNear(id, name) {
   const node = core.findItem(state, id);
-  if ((findPerson(state, node) || '本人') === name) {
+  const now = findPerson(state, node) || '本人';
+  if (now === name) {
     return false;
   }
-  if (name === '本人' && node.kind === 'wait') {
+  if ((name === '本人' || name === core.UNSET) && node.kind === 'wait') {
     showToast('返事待ちは、待つ相手の近くに置きます。');
     return false;
   }
   // 移したものが「ほか」にしまわれて、消えたように見えないようにする
   openedPlaces.add(name === '本人' ? '' : name);
+  if (name === core.UNSET) {
+    return record([{kind: 'owner', item: id, data: {who: '未定'}}]);
+  }
+  if (now === core.UNSET) {
+    // 決まっていなかった担当が、ここで決まる
+    return record([
+      {kind: 'owner', item: id, data: {who: name}},
+      ...(node.who
+        ? [{kind: 'type', item: id, data: {kind: node.kind, who: name}}]
+        : []),
+    ]);
+  }
   return record([{kind: 'type', item: id, data: {kind: node.kind, who: name}}]);
 }
 /**
@@ -2776,7 +2855,7 @@ function renderNearChoice(node) {
   ]
     .map(
       (name) =>
-        `<button data-put-near="${escapeHtml(name)}" aria-pressed="${name === now}" class="${name === now ? 'primary' : ''}">${escapeHtml(name === '本人' ? 'わたし' : name)}</button>`,
+        `<button data-put-near="${escapeHtml(name)}" aria-pressed="${name === now}" class="${name === now ? 'primary' : ''}">${escapeHtml(showPerson(name))}</button>`,
     )
     .join('')}</div>`;
 }
@@ -3128,7 +3207,9 @@ function finishNaming(isAccepted) {
           title,
           in: null,
           kind: 'task',
-          who: personNames.get(near) || '本人',
+          ...(personNames.get(near) === core.UNSET
+            ? {owner: '未定'}
+            : {who: personNames.get(near) || '本人'}),
         },
       },
     ]);
@@ -3344,7 +3425,7 @@ getElement('settings-button').onclick = () => openPanel('set');
  * @return {string}
  */
 const formatSource = (e) =>
-  `${escapeHtml(e.by)}・${core.CERTAINTY_LABELS[e.certainty]}・${e.source.type === 'screen' ? '画面操作' : (core.SOURCE_LABELS[e.source.type] ?? '')}`;
+  `${escapeHtml(core.unifyNames(state.names, e.by))}・${core.CERTAINTY_LABELS[e.certainty]}・${e.source.type === 'screen' ? '画面操作' : (core.SOURCE_LABELS[e.source.type] ?? '')}`;
 /**
  * Museが書いた出典を、開いた時だけ、文ごとに分けて出す。長いまま1行に並べると読めない。
  * @param {!core.LedgerEvent} event
@@ -3506,7 +3587,7 @@ function renderAsk() {
   const node = core.findItem(state, event.item);
   return [
     `${asking.at + 1} / ${asking.ids.length}`,
-    `<div class="ask"><h3>${escapeHtml(event.kind === 'make' ? event.data.title : node.title)}</h3><p class="ask-what">${escapeHtml(event.kind === 'make' ? 'これはありますか？' : `${core.describeEvent(state, event)}。合っていますか？`)}</p>${renderSource(event)}</div><div class="ask-buttons">${renderButton(`ask-yes:${event.id}`, 'そう', 'primary')}${renderButton(`ask-no:${event.id}`, '違う')}${renderButton('ask-later', 'あとで')}</div>`,
+    `<div class="ask"><h3>${escapeHtml(event.kind === 'make' ? core.unifyNames(state.names, event.data.title) : node.title)}</h3><p class="ask-what">${escapeHtml(event.kind === 'make' ? 'これはありますか？' : `${core.describeEvent(state, event)}。合っていますか？`)}</p>${renderSource(event)}</div><div class="ask-buttons">${renderButton(`ask-yes:${event.id}`, 'そう', 'primary')}${renderButton(`ask-no:${event.id}`, '違う')}${renderButton('ask-later', 'あとで')}</div>`,
   ];
 }
 getElement('ask-slot').onclick = (e) =>
@@ -4040,9 +4121,7 @@ const describeDeadline = (node) => {
  */
 const renderCard = (node) => {
   const summary = core.buildView(state, view.day, node.id);
-  const inside = core
-    .getDescendants(state, node.id)
-    .filter((n) => !core.isClosed(state, n)).length;
+  const inside = core.listOpenInside(state, node.id).length;
   const counts = [
     ['今できる', summary.now.length],
     ['待ち', summary.waits.length],
@@ -4063,12 +4142,11 @@ let query = '';
  * @return {string}
  */
 const renderFound = () => {
-  const wanted = query.normalize('NFKC').toLowerCase();
+  const unify = (text) =>
+    core.unifyNames(state.names, text).normalize('NFKC').toLowerCase();
+  const wanted = unify(query);
   const found = state.nodes.filter((n) =>
-    `${n.title} ${n.who} ${n.owner} ${n.note}`
-      .normalize('NFKC')
-      .toLowerCase()
-      .includes(wanted),
+    unify(`${n.title} ${n.who} ${n.owner} ${n.note}`).includes(wanted),
   );
   return found.length
     ? found
@@ -4362,7 +4440,10 @@ function renderAddForm() {
     spots.push(inside);
   }
   const placeId =
-    inside?.id ?? draft.in ?? (currentTab === 'project' ? projectId : '') ?? '';
+    inside?.id ??
+    draft.into ??
+    (currentTab === 'project' ? projectId : '') ??
+    '';
   const about = inside
     ? `「${inside.title}」の中`
     : addNear && addNear !== '本人'
@@ -4377,7 +4458,7 @@ function renderAddForm() {
       inside
         ? `<label>1行に1つ<textarea id="add-name" rows="3" maxlength="2000" placeholder="材料を集める&#10;図を作る 金曜まで" required>${escapeHtml(draft.name)}</textarea></label>`
         : `<label>何をする？<input id="add-name" value="${escapeHtml(draft.name)}" maxlength="120" placeholder="甲さんに図を送る 金曜まで" autocomplete="off" enterkeyhint="done" required></label>`
-    }${inside ? '' : reads}<div class="button-row"><button class="primary">追加する</button><button name="more" value="1">続けて追加</button>${draft.name ? '<button type="button" data-action="clear-draft">書きかけを消す</button>' : ''}</div>${inside ? reads : ''}
+    }${inside ? '' : `${reads}<div id="add-into" class="chips" role="status">${renderInto(placeId)}</div>`}<div class="button-row"><button class="primary">追加する</button><button name="more" value="1">続けて追加</button>${draft.name ? '<button type="button" data-action="clear-draft">書きかけを消す</button>' : ''}</div>${inside ? reads : ''}
   ${renderFold(
     'add-more',
     '自分で選ぶ',
@@ -4441,6 +4522,17 @@ function renderReads(line) {
     .filter(Boolean)
     .join('');
 }
+/**
+ * 入れる先が選ばれている時は、閉じた欄の中に隠さず、外せる形で見せる。
+ * @param {string} id
+ * @return {string}
+ */
+function renderInto(id) {
+  const into = id && core.findItem(state, id);
+  return into
+    ? `<button type="button" data-action="no-place" aria-label="${escapeHtml(into.title)}に入れるのをやめる">「${escapeHtml(into.title)}」に入れる<span aria-hidden="true">×</span></button>`
+    : '';
+}
 /** 書いている途中で、読み取ったものを出し直す。 */
 function renderRead() {
   getElement('add-read').innerHTML = renderReads(getElement('add-name').value);
@@ -4477,7 +4569,7 @@ function exportText() {
   out.push('', '出来事');
   state.all.forEach((e) =>
     out.push(
-      `${e.happened} ${e.by} ${state.all.find((x) => x.kind === 'make' && x.item === e.item)?.data.title ?? ''} ${core.describeEvent(state, e)}［${core.CERTAINTY_LABELS[e.certainty]}、${core.SOURCE_LABELS[e.source.type] ?? ''} ${e.source.ref}］${state.dead.has(e.id) ? '（打ち消した）' : ''}`,
+      `${e.happened} ${core.unifyNames(state.names, `${e.by} ${state.all.find((x) => x.kind === 'make' && x.item === e.item)?.data.title ?? ''}`)} ${core.describeEvent(state, e)}［${core.CERTAINTY_LABELS[e.certainty]}、${core.SOURCE_LABELS[e.source.type] ?? ''} ${e.source.ref}］${state.dead.has(e.id) ? '（打ち消した）' : ''}`,
     ),
   );
   return out.join('\n');
@@ -4495,6 +4587,7 @@ function renderSettings() {
     'log',
     'これまでの出来事',
     `<div class="history">${[...state.all]
+      .filter((e) => !core.isLook(e))
       .reverse()
       .slice(0, 60)
       .map(
@@ -4702,6 +4795,11 @@ for (const id of ['panel-body', 'page', 'path', 'found', 'map-bar']) {
       closePanel();
     } else if (actionName === 'resume') {
       openPanel('add');
+    } else if (actionName === 'no-place') {
+      getElement('add-place').value = '';
+      getElement('add-place').dispatchEvent(
+        new Event('input', {bubbles: true}),
+      );
     } else if (actionName === 'clear-draft') {
       localStore.set('add', null);
       renderPanel();
@@ -4885,8 +4983,17 @@ getElement('panel-body').addEventListener('input', (event) => {
       by: getElement('add-due').value,
       who: getElement('add-who').value,
       isWait: getElement('add-wait').checked,
-      in: getElement('add-place').value,
+      // 本人が選んだ時だけ覚える。「中に足す」や、開いていたプロジェクトを、次の追加に持ち越さない
+      into:
+        event.target.id === 'add-place'
+          ? event.target.value
+          : localStore.get('add')?.into,
     });
+    if (getElement('add-into')) {
+      getElement('add-into').innerHTML = renderInto(
+        getElement('add-place').value,
+      );
+    }
     renderRead();
   }
 });
@@ -4972,6 +5079,9 @@ getElement('panel-body').addEventListener('change', (event) => {
   }
   if (inputId === 'merge-person' && value) {
     return mergePeople(personNames.get(personId), value);
+  }
+  if (inputId === 'person-show' || inputId === 'person-aliases') {
+    return renamePerson();
   }
   if (inputId === 'link-condition') {
     const [f, to] = selectedId.split('|');

@@ -66,7 +66,7 @@
  */
 
 /**
- * 本人の名前。show は見せる名前、names は別の書き方。
+ * 人の名前。show は見せる名前、names は別の書き方。state.names は、本人が先頭で、ほかの人が続く。
  * @typedef {{show: string, names: !Array<string>, set: boolean}} Me
  */
 
@@ -80,6 +80,7 @@
  *   dead: !Set<string>,
  *   late: !Set<string>,
  *   me: !Me,
+ *   names: !Array<!Me>,
  *   ease: {on: boolean, since: string},
  *   seq: number,
  *   guesses: !Array<!LedgerEvent>,
@@ -301,6 +302,7 @@ const SLOT_BY_KIND = {
   until: 'until',
   weekly: 'weekly',
   me: 'me',
+  person: 'person',
   ease: 'ease',
   note: 'note',
 };
@@ -332,6 +334,7 @@ export const EVENT_LABELS = {
   owner: '担当者',
   size: '所要の幅',
   me: '自分の名前を決めた',
+  person: '人の名前を揃えた',
   ease: '見え方',
   note: 'メモ',
   until: 'いつまで待つか',
@@ -437,6 +440,8 @@ export function buildState(events) {
           : a.seq - b.seq,
     );
   const myself = {show: '本人', names: [], set: false};
+  /** @type {!Array<!Me>} */
+  let people = [];
   const ease = {on: false, since: ''};
   for (const event of order) {
     if (event.kind === 'ease') {
@@ -446,6 +451,10 @@ export function buildState(events) {
     }
     if (event.kind === 'me') {
       Object.assign(myself, event.data, {set: true});
+      continue;
+    }
+    if (event.kind === 'person') {
+      people = settlePerson(people, event.data);
       continue;
     }
     const node = byId.get(event.item);
@@ -616,14 +625,17 @@ export function buildState(events) {
       }
     }
   }
-  for (const n of nodes) {
-    n.title = unifyMyName(myself, n.title);
-    n.who = unifyMyName(myself, n.who);
-    n.owner =
-      n.owner &&
-      splitOwners(n.owner)
-        .map((o) => (isMe(myself, o) ? myself.show : o))
-        .join('、');
+  const names = [myself, ...people];
+  for (const node of nodes) {
+    node.title = unifyNames(names, node.title);
+    node.who = unifyNames(names, node.who);
+    node.owner =
+      node.owner &&
+      unique(
+        splitOwners(node.owner).map((o) =>
+          isMe(myself, o) ? myself.show : unifyNames(people, o),
+        ),
+      ).join('、');
   }
   const out = nodes.filter((n) => !n.gone);
   const has = new Set(out.map((n) => n.id));
@@ -640,6 +652,7 @@ export function buildState(events) {
     dead,
     late,
     me: myself,
+    names,
     ease,
     seq: all.at(-1)?.seq ?? 0,
     guesses: [],
@@ -687,30 +700,69 @@ export const isMe = (me, o) =>
   o === '本人' ||
   isSameName(o, me.show) ||
   me.names.some((x) => isSameName(x, o));
+/** 名前の後に付く呼び方。 */
+const CALLS = 'さん|さま|くん|ちゃん';
 /**
- * 文の中の本人の名前を、見せる名前に揃える。記録の原文は変えない。
- * @param {!Me} myself
+ * 書き方1つを、文の中から探す式にする。ほかの言葉の一部には当てない。
+ * @param {string} name
+ * @return {string}
+ */
+function toNamePattern(name) {
+  const text = name.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
+  if (/^[\x20-\x7e]+$/.test(name)) {
+    return `(?<![A-Za-z0-9])${text}(?![A-Za-z0-9])`;
+  }
+  if (/^\p{Script=Hiragana}+$/u.test(name)) {
+    return `${text}(?=${CALLS})|(?<!\\p{Script=Hiragana})${text}(?=\\P{Script=Hiragana}|$)`;
+  }
+  if (/^[ァ-ヶー]+$/.test(name)) {
+    return `(?<![ァ-ヶー])${text}(?![ァ-ヶー])`;
+  }
+  // 姓と名の間は、空いていても同じ
+  return /^\p{Script=Han}+$/u.test(name) ? [...name].join('\\s*') : text;
+}
+/**
+ * 文の中の名前を、見せる名前に揃える。記録の原文は変えない。
+ * @param {!Array<!Me>} names
  * @param {string} text
  * @return {string}
  */
-export const unifyMyName = (myself, text) =>
-  [...myself.names]
-    .sort((a, b) => b.length - a.length)
-    .reduce(
-      (unified, x) =>
-        x === myself.show
-          ? unified
-          : unified.replace(
-              new RegExp(
-                /^[\x20-\x7e]+$/.test(x)
-                  ? `(?<![A-Za-z0-9])${x.replace(/[^\w ]/g, '\\$&')}(?![A-Za-z0-9])`
-                  : x.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&'),
-                'gi',
-              ),
-              () => myself.show,
+export const unifyNames = (names, text) =>
+  names.reduce(
+    (unified, person) =>
+      unified && person.names.some((x) => x !== person.show)
+        ? unified.replace(
+            // 見せる名前も一緒に探す。「甲野」を「甲野さん」にする時に、2度付けない
+            new RegExp(
+              [person.show, ...person.names]
+                .sort((a, b) => b.length - a.length)
+                .map(toNamePattern)
+                .join('|'),
+              'giu',
             ),
-      text,
-    );
+            () => person.show,
+          )
+        : unified,
+    text,
+  );
+/**
+ * 人の見せる名前を決める。同じ人の前の決め方は、1つにまとめる。
+ * @param {!Array<!Me>} people
+ * @param {{show: string, names: !Array<string>}} next names が空なら、揃えるのをやめる。
+ * @return {!Array<!Me>}
+ */
+function settlePerson(people, {show, names}) {
+  const isAbsorbed = (person) =>
+    person.show !== show && names.includes(person.show);
+  const all = unique([
+    ...names,
+    ...people.filter(isAbsorbed).flatMap((person) => person.names),
+  ]).filter((x) => x !== show);
+  return [
+    ...people.filter((person) => person.show !== show && !isAbsorbed(person)),
+    ...(all.length ? [{show, names: all, set: true}] : []),
+  ];
+}
 /**
  * 担当を決める。書いてあればそれ、なければ入れ物の担当を引き継ぐ。
  * 本人が画面で作ったものは、書いてなければ本人とみなす。
@@ -736,6 +788,32 @@ export function getAssignee(state, node) {
         : 'theirs',
   };
 }
+/** だれの担当でもない用事を集める所の名前。 */
+export const UNSET = '担当未定';
+/**
+ * だれがやるかが、まだ決まっていない用事かどうか。どの画面の件数も、これで数える。
+ * 返事待ちは相手が持っていて、入れ物は中の用事で数えるので、入れない。
+ * @param {!State} state
+ * @param {!Node} node
+ * @return {boolean}
+ */
+export const isUnset = (state, node) =>
+  node.kind === 'task' &&
+  !isClosed(state, node) &&
+  getAssignee(state, node).side === 'unset' &&
+  !getChildren(state, node.id).some((k) => !isClosed(state, k));
+/**
+ * 中にある、まだ終わっていないものを返す。中をさらに分けた入れ物は、数えない。
+ * @param {!State} state
+ * @param {string} id
+ * @return {!Array<!Node>}
+ */
+export const listOpenInside = (state, id) =>
+  getDescendants(state, id).filter(
+    (n) =>
+      !isClosed(state, n) &&
+      !getChildren(state, n.id).some((k) => !isClosed(state, k)),
+  );
 /**
  * 外側の入れ物の番号を、内側から順に返す。
  * @param {!Map<string, !Node>} byId
@@ -1081,8 +1159,8 @@ export function buildView(state, day = getToday(), root = null) {
     (n) => n.kind === 'block' && !isClosed(state, n),
   );
   const shutBy = createBlockFinder(state, allBlocks);
-  const rows = (statusName) =>
-    withStatus(statusName)
+  const rows = (nodes) =>
+    nodes
       .map((node) => {
         const due = findNearestDue(state, node, day);
         const isTop = node.top;
@@ -1105,6 +1183,9 @@ export function buildView(state, day = getToday(), root = null) {
                 : `${due.node === node ? '' : `先の「${due.node.title}」が`}${formatDateTime(due.date)}${due.node.by === due.date ? 'まで' : ''}`),
             isTop && '最優先の印',
             box && `最優先の「${box.title}」の中`,
+            statuses.get(node.id) === 'rest' &&
+              getBlockers(state, node).length > 0 &&
+              `「${getBlockers(state, node)[0].title}」の後`,
             stop && `今日は「${stop.title}」で使えない`,
             countIdleDays(node, day) >= LIMIT_DAYS.aging &&
               `${countIdleDays(node, day)}日前の情報`,
@@ -1121,15 +1202,15 @@ export function buildView(state, day = getToday(), root = null) {
           a.node.made.seq - b.node.made.seq,
       );
   // ほかの人の番のものは、その先にある本人のことと一緒に見せる
-  const now = rows('ready');
-  const theirs = rows('theirs').map((x) => ({
+  const now = rows(withStatus('ready'));
+  const theirs = rows(withStatus('theirs')).map((x) => ({
     ...x,
     who: getAssignee(state, x.node).text,
     next: state.links
       .filter((l) => l.from === x.node.id)
       .map((l) => findItem(state, l.to)),
   }));
-  const unset = rows('unset');
+  const unset = rows(scopedNodes.filter((n) => isUnset(state, n)));
   const waits = withStatus('wait')
     .map((n) => ({
       node: n,
@@ -1725,7 +1806,7 @@ export function buildFrame(
  * @param {!LedgerEvent} e
  * @return {string}
  */
-export const describeEvent = (s, e) => unifyMyName(s.me, describeRaw(s, e));
+export const describeEvent = (s, e) => unifyNames(s.names, describeRaw(s, e));
 /**
  * 出来事を言葉にする。本人の名前はまだ揃えない。
  * @param {!State} state
@@ -1745,6 +1826,10 @@ function describeRaw(state, event) {
         : EVENT_LABELS.make;
     case 'me':
       return `自分の名前を「${data.show}」に揃えた${data.names.length ? `（別の書き方: ${data.names.map((x) => [...x].join('\u2060')).join('、')}）` : ''}`;
+    case 'person':
+      return data.names.length
+        ? `人の名前を「${data.show}」に揃えた`
+        : `「${data.show}」の名前を揃えるのをやめた`;
     case 'ease':
       return data.on ? '1つずつ見るようにした' : 'いつもの見え方に戻した';
     case 'until':
@@ -1783,7 +1868,7 @@ function describeRaw(state, event) {
       return data.yes ? '最優先の印を付けた' : '最優先の印を外した';
     case 'type':
       return data.who && data.kind !== 'wait'
-        ? `${data.who === '本人' ? 'わたし' : data.who}の近くに置いた`
+        ? `${data.who === '本人' ? state.me.show : data.who}の近くに置いた`
         : `種類を「${ITEM_TYPE_LABELS[data.kind]}」にした${data.who ? `。相手は${data.who}` : ''}`;
     case 'owner':
       return data.who ? `担当は${data.who}` : '担当を外した';
@@ -1897,6 +1982,15 @@ const DATA_CHECKS = {
       d.names.every((x) => isLine(x, 40) && x.length > 1)
     ) &&
     '自分の名前は、見せる名前（20文字まで）と、別の書き方（2文字以上、10個まで）です。',
+  person: (d) =>
+    !(
+      isLine(d.show, 40) &&
+      !/[、,，／/＋+&＆]/.test(d.show) &&
+      Array.isArray(d.names) &&
+      d.names.length <= 10 &&
+      d.names.every((x) => isLine(x, 40) && x.length > 1)
+    ) &&
+    '人の名前は、見せる名前（40文字まで）と、別の書き方（2文字以上、10個まで）です。',
   ease: (d) =>
     typeof d.on !== 'boolean' && '1つずつ見るか、やめるかを書いてください。',
   weekly: (d) =>
@@ -1974,6 +2068,13 @@ function findProblem(state, operation, certainty, now) {
     return certainty === 'guess'
       ? '自分の名前は、推測では決められません。'
       : '';
+  }
+  if (operation.kind === 'person') {
+    return certainty === 'guess'
+      ? '人の名前は、推測では揃えられません。'
+      : [data.show, ...data.names].some((x) => isMe(state.me, x))
+        ? '本人の名前が入っています。本人の名前は me で決めてください。'
+        : '';
   }
   if (operation.kind === 'ease') {
     return certainty === 'said' && operation.by === '本人'
@@ -2182,7 +2283,7 @@ export function validateImport(list, now = Date.now()) {
     ids.add(event.id);
     if (
       !Object.hasOwn(EVENT_LABELS, event.kind) ||
-      ['void', 'settle', 'me', 'ease'].includes(event.kind)
+      ['void', 'settle', 'me', 'person', 'ease'].includes(event.kind)
     ) {
       return `${prefix}この種類は取り込めません。`;
     }
@@ -2316,6 +2417,12 @@ export function findConflictingEdits(state, ops, seen) {
   );
 }
 /**
+ * 見え方の好みかどうか。項目は変わらないので、項目の履歴にも、戻す対象にも入れない。
+ * @param {!LedgerEvent} e
+ * @return {boolean}
+ */
+export const isLook = (e) => e.kind === 'ease';
+/**
  * 戻せる直前の変更を探す。
  * @param {!State} state
  * @param {string} who me か muse。自分の変更だけを戻せる。
@@ -2328,6 +2435,7 @@ export function findUndoTarget(state, who) {
       (e) =>
         !state.dead.has(e.id) &&
         e.kind !== 'void' &&
+        !isLook(e) &&
         e.source.type !== 'import' &&
         (who === 'muse') === (e.source.type !== 'screen'),
     );
@@ -2336,7 +2444,9 @@ export function findUndoTarget(state, who) {
   }
   const after =
     who === 'muse'
-      ? state.all.filter((e) => e.seq > last.seq && e.source.type === 'screen')
+      ? state.all.filter(
+          (e) => e.seq > last.seq && e.source.type === 'screen' && !isLook(e),
+        )
       : [];
   if (after.length) {
     return {

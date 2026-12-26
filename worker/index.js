@@ -339,6 +339,7 @@ const EVENT_SCHEMA = z.object({
       'until',
       'weekly',
       'me',
+      'person',
       'done',
       'reopen',
       'ask',
@@ -350,7 +351,7 @@ const EVENT_SCHEMA = z.object({
       'settle',
     ])
     .describe(
-      'make 作った / name 名前を変えた / move 入れ物を変えた / link この次に to / unlink 線を外した / drop やめた / by 締切 / on 決まった日 / maybe 候補 / top 最優先 / type 種類を変えた / owner 担当者 / size 所要の幅 / until 待ちを、いつまで待つか / weekly 使えない時間を、毎週いつか / me 本人の見せる名前 / done 終わった / reopen まだ終わっていなかった / ask 相手に渡した（待ちの始まり） / reply 返事が来た / decide 分かれ目が決まった / did 習慣を今日やった / check 今もこのままだと確かめた / void 間違った出来事を打ち消す / settle 推測が合っていたか',
+      'make 作った / name 名前を変えた / move 入れ物を変えた / link この次に to / unlink 線を外した / drop やめた / by 締切 / on 決まった日 / maybe 候補 / top 最優先 / type 種類を変えた / owner 担当者 / size 所要の幅 / until 待ちを、いつまで待つか / weekly 使えない時間を、毎週いつか / me 本人の見せる名前 / person ほかの人の見せる名前 / done 終わった / reopen まだ終わっていなかった / ask 相手に渡した（待ちの始まり） / reply 返事が来た / decide 分かれ目が決まった / did 習慣を今日やった / check 今もこのままだと確かめた / void 間違った出来事を打ち消す / settle 推測が合っていたか',
     ),
   item: z
     .string()
@@ -400,7 +401,10 @@ const EVENT_SCHEMA = z.object({
   yes: z.boolean().optional().describe('top を外すなら false'),
   range: z.array(z.number()).optional().describe('size の [最短, 最長] 日'),
   owner: z.string().optional().describe('make の担当。本人、相手の名前、未定'),
-  names: z.array(z.string()).optional().describe('me で、本人の別の書き方'),
+  names: z
+    .array(z.string())
+    .optional()
+    .describe('me と person で、別の書き方の全部'),
   then: z.string().optional().describe('until で、来なければどうするか'),
   week: z
     .string()

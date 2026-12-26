@@ -41,9 +41,8 @@ function findHolder(state, view, node) {
   if (isYours(gate)) {
     return '';
   }
-  return (
-    (gate === 'other' && findPerson(state, node, listNames(state))) || null
-  );
+  const person = gate === 'other' && findPerson(state, node, listNames(state));
+  return person && person !== core.UNSET ? person : null;
 }
 
 /**
@@ -87,6 +86,9 @@ export function arrangeHandovers(state, view, places, isPlaced) {
       .find((next) => next && !core.isClosed(state, next));
   const columns = places.slice(0, -1).map((place) => {
     const {items} = place;
+    if (place.name === core.UNSET) {
+      return place;
+    }
     const own = new Set(items.map((node) => node.id));
     const out = [];
     const add = (node) => {
@@ -157,6 +159,11 @@ export function listHandovers(state, view, {people, tasks, pairs}) {
   for (const [id, {name}] of tasks) {
     const node = core.findItem(state, id);
     const holder = findHolder(state, view, node);
+    if (name === core.UNSET) {
+      // だれの番でもないので、水は来ない
+      add(`@${name}`, id);
+      continue;
+    }
     const partner = pairs.get(id);
     const hasPartner = !!partner && tasks.has(partner);
     if (holder) {
@@ -506,7 +513,9 @@ export function buildRelay(
     return {
       id,
       box,
-      gate: getGate(state, view, core.findItem(state, id)),
+      gate: core.isUnset(state, core.findItem(state, id))
+        ? 'none'
+        : getGate(state, view, core.findItem(state, id)),
       behind: countBehind(id),
       // 文字は外、水たまりはわたしのいる側
       isRight: box.x + box.w / 2 < mine.x + mine.w / 2 - 10,
