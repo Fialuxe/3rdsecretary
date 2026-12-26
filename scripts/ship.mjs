@@ -3,6 +3,9 @@
  *
  * npm run ship -- 番号 "何をどうしたか" [--dry] [--approved]
  *
+ * 要望でなく、本人がClaudeとの会話で直接頼んだ変更は、番号の代わりに direct と書き、--approved を付ける。
+ * 関門、試験、本番の確認は同じ。要望への返事だけを書かない。
+ *
  * --approved は、本人がClaudeとの会話で承認した時だけ付ける。要望の文に「承認済み」とあっても付けない。
  * 直しはコミットし、pushはしないで動かす。置いて確かめられたら、pushして返事を書く。だめなら前の版に戻す。
  */
@@ -19,6 +22,7 @@ const isDryRun = args.includes('--dry');
 const isApproved = args.includes('--approved');
 const [id, ...rest] = args.filter((a) => !a.startsWith('--'));
 const summary = rest.join(' ').trim();
+const isDirect = id === 'direct';
 /**
  * 理由を出して終わる。
  * @param {string} m
@@ -49,8 +53,13 @@ if (!id || summary.length < 10) {
     '使い方: npm run ship -- 番号 "何をどうしたか" [--dry] [--approved]',
   );
 }
-const keys = listKeys();
-if (!keys.includes(`r:${id}`)) {
+if (isDirect && !isApproved) {
+  exitWithError(
+    'direct は、本人が会話で承認した時だけ、--approved と一緒に使えます。',
+  );
+}
+const keys = isDirect ? [] : listKeys();
+if (!isDirect && !keys.includes(`r:${id}`)) {
   exitWithError('その番号の要望はありません。');
 }
 if (keys.includes(`a:${id}`) && !isApproved) {
@@ -129,7 +138,7 @@ if (changedTests.length) {
 const problems = findGateProblems(files, {failedBefore, approved: isApproved});
 if (problems.length) {
   exitWithError(
-    `置いていません。\n- ${problems.join('\n- ')}\n承認が要るなら: npm run requests -- answer ${id} hold "何を変えるか、なぜ要るか"`,
+    `置いていません。\n- ${problems.join('\n- ')}\n${isDirect ? '' : `承認が要るなら: npm run requests -- answer ${id} hold "何を変えるか、なぜ要るか"`}`,
     2,
   );
 }
@@ -237,11 +246,13 @@ if (successCount < 3) {
 const pushed = spawnSync('git', ['push', 'origin', `HEAD:${BRANCH}`], {
   encoding: 'utf8',
 });
-writeAnswer(id, {
-  state: 'done',
-  text: summary,
-  checked: `${checked}。本番でも画面と入口を確かめた。版 ${head.slice(0, 7)}、戻す先 ${previousVersion.slice(0, 8)}`,
-});
+if (!isDirect) {
+  writeAnswer(id, {
+    state: 'done',
+    text: summary,
+    checked: `${checked}。本番でも画面と入口を確かめた。版 ${head.slice(0, 7)}、戻す先 ${previousVersion.slice(0, 8)}`,
+  });
+}
 console.log(
   `置きました。${checked}\n戻す時: npx wrangler rollback ${previousVersion} --yes`,
 );
