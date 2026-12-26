@@ -93,13 +93,14 @@ export function createWelcome({
       goTo(step + 1);
     }
   });
-  root.addEventListener('input', (event) => {
+  root.addEventListener('input', () => {
     if (step !== null) {
-      save(event.target.value);
+      save(root.querySelector('input').value);
     }
   });
   root.addEventListener('click', (event) => {
-    const action = event.target.closest('[data-action]')?.dataset.action;
+    const target = /** @type {!Element} */ (event.target);
+    const action = target.closest('[data-action]')?.getAttribute('data-action');
     if (action === 'skip') {
       goTo(step + 1);
     } else if (action === 'copy-muse-link') {

@@ -4,6 +4,10 @@
 
 **English** | [日本語](README.ja.md)
 
+![A 30-second demo. The home screen lists today's tasks, people you are waiting for, and decisions. The assistant removes an item after a reply arrives, a guess is confirmed, and a task is added and then undone.](docs/images/demo.en.gif)
+
+<sub>Recorded from the real app with sample data. The chat on the left is an illustration.</sub>
+
 Open it and one screen answers three questions: what to do today, who you are waiting for, and what you need to decide. You edit it by touch. Your AI assistant edits the same ledger over [MCP](https://modelcontextprotocol.io/). Every change records who said it, when it happened, and where it came from.
 
 The repository and the Worker are called `third-secretary`, the project's first name. Renaming them would break links that are already in use.
@@ -60,6 +64,8 @@ Setup has been used on macOS only.
 ## Usage
 
 Scan the QR code. The welcome screen asks for your name and your first task, then helps you connect your assistant. You can skip any step.
+
+![Three welcome screens, one question each: your name, your first task, and connecting your assistant.](docs/images/welcome.png)
 
 | Tab | What it shows |
 |---|---|
