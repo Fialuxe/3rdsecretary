@@ -1,13 +1,21 @@
 /**
  * @fileoverview 水を描く。river.js の形を受け取り、水面、川底、水門、名前を出す。
- * 人が水だと分かる手がかりは、水ごしの揺れと、水面を走る光の網。そこだけは計算を惜しまない。
+ * 人が水だと分かる手がかりは、上の滝と、川筋に沿って下へ動く筋。そこだけは計算を惜しまない。
  * 根拠は docs/07-river.md にある。
  */
 
 import {isYours, toJitter} from './river.js';
 
-/** 触らない間、これだけたったら水面を止める。電池と、視界の端の邪魔を減らす。 */
-const REST_AFTER_MS = 40000;
+/** 触らない間、これだけたったら水面を止める。短いと、見ている間に流れが止まる。 */
+const REST_AFTER_MS = 180000;
+/** 流れの筋。速さと、点と間の長さ、太さ、川の中での寄り。速さの違う筋が混ざると、流れに見える。 */
+const DRIFTS = [
+  {speed: 105, dash: [22, 46], width: 2.6, side: -0.5, sway: 1.7},
+  {speed: 135, dash: [32, 60], width: 3.2, side: 0.05, sway: 2.3},
+  {speed: 95, dash: [15, 38], width: 2.4, side: 0.55, sway: 2},
+  {speed: 118, dash: [0.1, 33], width: 4.2, side: 0.3, sway: 3},
+  {speed: 110, dash: [0.1, 51], width: 3.4, side: -0.3, sway: 2.6},
+];
 /** 水の形を渡す絵の細かさ。ぼかして使うので、画面より粗くてよい。 */
 const MASK_SCALE = 0.75;
 const DEPTH_STEPS = 6;
@@ -74,11 +82,27 @@ float web(vec2 p,float t){
   float a=ridge(p*1.15,t),b=ridge(p*1.5+9.,t*.8+4.);
   return smoothstep(.74,.97,a)*.75+smoothstep(.76,.97,b)*.55;
 }
+/* 上の海から落ちる滝。x: 落ちる筋の明るさ, y: しぶき, z: 滝の所かどうか */
+vec3 cascade(vec2 w,float t){
+  float lip=-170.+4.*sin(w.x/63.)+3.*sin(w.x/23.+1.);
+  float zone=smoothstep(lip-2.,lip+3.,w.y)*(1.-smoothstep(-74.,-58.,w.y));
+  float drop=max(0.,w.y-lip);
+  /* 下ほど速い。落ちた時間で模様を送る */
+  float fell=sqrt(drop+9.)*.62;
+  float a=noise(vec2(w.x/5.,fell-t*4.6));
+  float b=noise(vec2(w.x/11.+7.,fell*.7-t*3.4));
+  float c=noise(vec2(w.x/2.6+3.,fell*1.3-t*6.));
+  float streak=smoothstep(.42,.86,a*.5+b*.38+c*.24);
+  float edge=exp(-pow((w.y-lip-3.)/3.4,2.));
+  float puff=noise(vec2(w.x/17.,w.y/13.-t*1.3))*.62+noise(vec2(w.x/8.+t*.6,w.y/8.+t*1.7))*.48;
+  float mist=smoothstep(-96.,-66.,w.y)*(1.-smoothstep(-58.,-30.,w.y));
+  return vec3(max(streak,edge*.9)*zone,mist*smoothstep(.34,.74,puff*(.55+.6*mist)),zone);
+}
 vec3 ground(vec2 w,float far){
   vec3 big=cells(w/15.,-1.);
   vec3 tiny=cells(w/6.5+4.,-1.);
   float edge=smoothstep(.02,.2,big.y);
-  float tone=mix(.72,1.12,big.z)*mix(.78,1.,edge)+.07*(tiny.z-.5);
+  float tone=mix(.96,1.03,big.z)*mix(.965,1.,edge)+.05*(tiny.z-.5);
   tone*=1.+.12*(.45-big.x);
   return uStone*mix(tone,.93,far);
 }
@@ -126,9 +150,9 @@ void main(){
 
     float depth=smoothstep(.1,1.,s.r);
     vec3 below=ground(w+slope*(7.+9.*depth)*max(1.,grow*.7),far);
-    vec3 tint=mix(uShallow,uDeep,pow(depth,.8));
-    vec3 water=mix(below*uShallow*1.25,tint,.34+.6*depth);
-    water+=uLight*light*mix(.5,.26,depth)*mix(1.,.55,uDark);
+    vec3 tint=mix(uShallow,uDeep,pow(depth,.55));
+    vec3 water=mix(below*uShallow*1.15,tint,.5+.46*depth);
+    water+=uLight*light*mix(.2,.12,depth)*mix(1.,.55,uDark);
     /* 斜めの光を返す面 */
     float glint=smoothstep(.55,1.25,dot(slope,vec2(-.7,-.72))*1.5);
     water+=uLight*glint*.2;
@@ -140,6 +164,13 @@ void main(){
       vec2 r=vec2(dot(w,along)/(58.*grow)-uTime*1.5,dot(w,side)/(5.5*grow));
       float line=smoothstep(.66,.86,noise(r)*.7+noise(r*vec2(2.1,1.)+9.)*.36);
       water=mix(water,uLight,line*.62*smoothstep(.3,.8,speed));
+    }
+    /* 上の海と、滝と、滝つぼ */
+    if(w.y<-24.){
+      vec3 fall=cascade(w,uTime);
+      water=mix(water,mix(uDeep,uShallow,.42),fall.z);
+      water=mix(water,uLight,fall.x*.8);
+      water=mix(water,uLight,fall.y*.95);
     }
     /* 岸に寄せる泡 */
     float lap=.018*sin(uTime*1.3+noise(w/42.)*9.);
@@ -377,6 +408,7 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
       wait: read('wait'),
       post: read('post'),
       line: read('line'),
+      drift: read('foam'),
     };
     probe.remove();
   };
@@ -714,12 +746,73 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
   }
 
   /**
+   * 川筋に沿って流れる、筋と泡を描く。流れの向きは、これで読む。
+   * @param {number} ratio
+   */
+  function drawDrift(ratio) {
+    ink.setTransform(1, 0, 0, 1, 0, 0);
+    ink.clearRect(0, 0, gates.width, gates.height);
+    // 引いた時は、細かい筋がちらつくだけになる
+    const fade = clamp((camera.z - 0.16) / 0.2);
+    if (!fade) {
+      return;
+    }
+    const zoom = camera.z * ratio;
+    ink.setTransform(zoom, 0, 0, zoom, camera.x * ratio, camera.y * ratio);
+    ink.lineCap = 'round';
+    ink.lineJoin = 'round';
+    ink.strokeStyle = colors.drift;
+    const top = -camera.y / camera.z - 40;
+    const low = top + area.clientHeight / camera.z + 80;
+    const left = -camera.x / camera.z - 60;
+    const right = left + area.clientWidth / camera.z + 120;
+    // 遠いほど、筋を大きく、まばらにする
+    const grow = clamp(0.8 / camera.z, 1, 2.6);
+    for (const channel of river.channels) {
+      const now = trace(channel);
+      const {line, reach} = now;
+      const [first, end] = [line[0], line.at(-1)];
+      if (
+        reach < 0.02 ||
+        end.y < top ||
+        first.y > low ||
+        Math.max(first.x, end.x) < left ||
+        Math.min(first.x, end.x) > right
+      ) {
+        continue;
+      }
+      const shown = Math.max(1, Math.floor((line.length - 1) * reach));
+      DRIFTS.forEach((drift, index) => {
+        const phase = toJitter(keyOf(channel), index + 5) * 40;
+        ink.beginPath();
+        for (let spot = 0; spot <= shown; spot++) {
+          const ahead = line[Math.min(spot + 1, line.length - 1)];
+          const behind = line[Math.max(spot - 1, 0)];
+          const long = Math.hypot(ahead.x - behind.x, ahead.y - behind.y) || 1;
+          const off =
+            channel.half * 0.72 * drift.side +
+            Math.sin(spot * 0.24 + phase) * drift.sway;
+          ink.lineTo(
+            line[spot].x - ((ahead.y - behind.y) / long) * off,
+            line[spot].y + ((ahead.x - behind.x) / long) * off,
+          );
+        }
+        ink.setLineDash(drift.dash.map((part) => part * grow));
+        ink.lineDashOffset = phase - clock * drift.speed * Math.sqrt(grow);
+        ink.lineWidth = drift.width * grow;
+        ink.globalAlpha = fade * (index % 2 ? 0.95 : 0.8);
+        ink.stroke();
+      });
+    }
+    ink.setLineDash([]);
+    ink.globalAlpha = 1;
+  }
+
+  /**
    * 水門を描く。閉じた板は番の人の色。開く時は、両側へ引き込む。
    * @param ratio
    */
   function drawGates(ratio) {
-    ink.setTransform(1, 0, 0, 1, 0, 0);
-    ink.clearRect(0, 0, gates.width, gates.height);
     ink.setTransform(ratio, 0, 0, ratio, 0, 0);
     for (const pool of river.pools.values()) {
       const now = pools.get(pool.id);
@@ -850,8 +943,8 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
   /** 名前を置く。文字の大きさは変えず、重なる時は大事でない方をしまう。 */
   function placeNames() {
     const taken = [];
-    // 湖の名前は、横へ動いても左に残す
-    const shore = camera.y - 62 * camera.z;
+    // 滝の名前は、横へ動いても左に残す
+    const shore = camera.y - 122 * camera.z;
     lakeName.hidden = shore < 14 || !river.pools.size;
     lakeName.style.transform = `translateY(${Math.min(shore, shore / 2 + 24) - 17}px)`;
     const rank = (pool) =>
@@ -986,9 +1079,10 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
         drawShape();
       }
       placeNames();
-      drawGates(sharp);
       isStale = false;
     }
+    drawDrift(sharp);
+    drawGates(sharp);
     if (surface) {
       surface.draw({
         shape,
@@ -1086,7 +1180,7 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
     /**
      * 新しい形を渡す。前の様子から、今の様子へ水が動く。
      * @param {!import('./river.js').River} next
-     * @param {{selectedId: ?string, isFirst: boolean}} options isFirst なら、湖から水を流して見せる。
+     * @param {{selectedId: ?string, isFirst: boolean}} options isFirst なら、滝から水を流して見せる。
      */
     show(next, {selectedId, isFirst}) {
       river = next;

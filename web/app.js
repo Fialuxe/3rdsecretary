@@ -692,7 +692,7 @@ function drawMapMode() {
     `<svg width="1" height="1"><defs><marker id="arrowhead" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L8 4L0 8Z" fill="var(--line)"/></marker></defs>${pathsHtml}</svg>${cardsHtml}${dots}${tags}`;
   applyCamera();
 }
-/* ---------- 水路。上の湖が今、下の海が行き先。水は、終わった所まで流れている ---------- */
+/* ---------- 水路。上の滝が今、下の海が行き先。水は、終わった所まで流れている ---------- */
 /** @type {import('./river.js').River} */
 let river = {
   pools: new Map(),
@@ -700,7 +700,7 @@ let river = {
   lake: {left: 0, right: 0, top: 0},
   loose: null,
 };
-/** 開いてから1度だけ、湖から水を流して見せる。 */
+/** 開いてから1度だけ、滝から水を流して見せる。 */
 let hasFlowed = false;
 let flight = 0;
 const RIVER_ZOOM = {least: 0.09, most: 1.8, open: 0.72};
@@ -869,7 +869,7 @@ function fitRiver(wantsWhole = false) {
   const left = Math.min(...boxes.map((b) => b.x)) - 40;
   const right = Math.max(...boxes.map((b) => b.x + b.w)) + 130;
   const bottom = Math.max(...boxes.map((b) => b.y + b.h)) + 40;
-  const top = -112;
+  const top = -196;
   const whole = Math.min(1, wide / (right - left), high / (bottom - top));
   const isWhole = wantsWhole || whole >= 0.5;
   const z = isWhole
@@ -888,7 +888,7 @@ function fitRiver(wantsWhole = false) {
             Math.min(-(left - 40) * z, wide / 2 - (first.x + 40) * z),
             wide - (right + 40) * z,
           ),
-    // 縦が余っても湖を広げず、上から始める
+    // 縦が余っても滝の上を広げず、上から始める
     y:
       (isWhole ? Math.min(60, Math.max(0, high - (bottom - top) * z) / 2) : 0) -
       top * z,
@@ -4007,7 +4007,7 @@ function renderHelp() {
     `<div class="legend-row"><span class="node ${c}"></span><p>${t}</p></div>`;
   return [
     '使い方',
-    `${mapMode === 'river' ? '<p>上の湖が今、下の海が行き先。終わった所まで水が流れています。黄色い水門はあなたの番、赤紫の水門は相手の番。乾いた川底は、まだ先です。</p><p>大きい水たまりほど、先で多くの用事が待っています。押すと、聞くことが1つ出ます。答えると、水が進みます。</p><p>水たまりを押して出る丸から線を引くと、次の用事につながります。長く押すと動かせます。</p>' : ''}${mapMode === 'people' ? '<p>真ん中が自分。待っているタスクは相手の近く、自分の番のタスクは自分の近くにあります。人を押すと、その人のタスクが出ます。</p><p>長く押すと動かせます。別の人の近くに置くと、その人とのタスクになります。</p>' : ''}${mapMode === 'free' ? '<p>つまむと、締切、次にやること、項目の順に近づきます。山は締切で、高い所ほど同じ日に重なっています。</p><p>長く押すと動かせます。別の項目に重ねるとその中に入り、上に出ている名前に重ねるとそこへ出ます。</p><p>札の下の丸から線を引いて、次の札につなぎます。何もない所で離すと、次の札ができます。線の先をつかんで捨てると、外れます。</p>' : ''}${mapMode === 'path' ? '<p>上が今、下が行き先。矢印の元が終わると、先へ進めます。項目を押すと、その前と先だけが残ります。金色の帯は、決める所。矢印の上の言葉は、その道に進む条件です。</p><p>札の下の丸から線を引いて、次の札につなぎます。何もない所で離すと、次の札ができます。線の先をつかんで捨てると、外れます。</p>' : '<p>2本の指で移動、つまんで拡大。空いている所を2回続けて押すと、そこに作れます。</p>'}<h3>札の色</h3>${renderLegendRow('ready', '塗りつぶし: 今できる')}${renderLegendRow('wait', '太い枠: 返事を待っている')}${renderLegendRow('theirs', '点線: ほかの人の番か、担当が決まっていない')}${renderLegendRow('rest', '細い枠: まだ先。前のものが終わると始められる')}${renderLegendRow('block', '破線: 使えない時間')}${renderLegendRow('is-stale ready', `灰色: ${core.LIMIT_DAYS.stale}日以上、動きがない`)}${renderLegendRow('rest is-top', '黄色い印: 最優先')}`,
+    `${mapMode === 'river' ? '<p>上の滝が今、下の海が行き先。終わった所まで水が流れています。黄色い水門はあなたの番、赤紫の水門は相手の番。乾いた川底は、まだ先です。</p><p>大きい水たまりほど、先で多くの用事が待っています。押すと、聞くことが1つ出ます。答えると、水が進みます。</p><p>水たまりを押して出る丸から線を引くと、次の用事につながります。長く押すと動かせます。</p>' : ''}${mapMode === 'people' ? '<p>真ん中が自分。待っているタスクは相手の近く、自分の番のタスクは自分の近くにあります。人を押すと、その人のタスクが出ます。</p><p>長く押すと動かせます。別の人の近くに置くと、その人とのタスクになります。</p>' : ''}${mapMode === 'free' ? '<p>つまむと、締切、次にやること、項目の順に近づきます。山は締切で、高い所ほど同じ日に重なっています。</p><p>長く押すと動かせます。別の項目に重ねるとその中に入り、上に出ている名前に重ねるとそこへ出ます。</p><p>札の下の丸から線を引いて、次の札につなぎます。何もない所で離すと、次の札ができます。線の先をつかんで捨てると、外れます。</p>' : ''}${mapMode === 'path' ? '<p>上が今、下が行き先。矢印の元が終わると、先へ進めます。項目を押すと、その前と先だけが残ります。金色の帯は、決める所。矢印の上の言葉は、その道に進む条件です。</p><p>札の下の丸から線を引いて、次の札につなぎます。何もない所で離すと、次の札ができます。線の先をつかんで捨てると、外れます。</p>' : '<p>2本の指で移動、つまんで拡大。空いている所を2回続けて押すと、そこに作れます。</p>'}<h3>札の色</h3>${renderLegendRow('ready', '塗りつぶし: 今できる')}${renderLegendRow('wait', '太い枠: 返事を待っている')}${renderLegendRow('theirs', '点線: ほかの人の番か、担当が決まっていない')}${renderLegendRow('rest', '細い枠: まだ先。前のものが終わると始められる')}${renderLegendRow('block', '破線: 使えない時間')}${renderLegendRow('is-stale ready', `灰色: ${core.LIMIT_DAYS.stale}日以上、動きがない`)}${renderLegendRow('rest is-top', '黄色い印: 最優先')}`,
   ];
 }
 /**

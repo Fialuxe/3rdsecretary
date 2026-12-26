@@ -143,6 +143,59 @@ try {
       (await countWater(phone, await aroundPool(phone, 'draft'))) < 0.1,
     );
   });
+  await check('流れは、滝から下へ動いて見える', async () => {
+    const pool = await phone.locator('.pool[data-node-id=fig]').boundingBox();
+    const shift = await phone.evaluate(
+      async ({x, bottom}) => {
+        const canvas = document.querySelector('#gates');
+        const ratio = canvas.width / canvas.clientWidth;
+        const top = canvas.getBoundingClientRect().top;
+        const high = Math.round(70 * ratio);
+        const wide = Math.round(50 * ratio);
+        // 水たまりのすぐ上の川で、段ごとの筋の濃さを読む
+        const read = () => {
+          const {data} = canvas
+            .getContext('2d')
+            .getImageData(
+              Math.round(x * ratio - wide / 2),
+              Math.round((bottom - top) * ratio) - high,
+              wide,
+              high,
+            );
+          return Array.from({length: high}, (_, row) => {
+            let sum = 0;
+            for (let spot = 0; spot < wide; spot++) {
+              sum += data[(row * wide + spot) * 4 + 3];
+            }
+            return sum;
+          });
+        };
+        const nextFrame = () => new Promise(requestAnimationFrame);
+        const reach = Math.round(14 * ratio);
+        let total = 0;
+        let before = read();
+        for (let turn = 0; turn < 20; turn++) {
+          await nextFrame();
+          const now = read();
+          let best = {gap: Infinity, move: 0};
+          for (let move = -reach; move <= reach; move++) {
+            let gap = 0;
+            for (let row = reach; row < high - reach; row++) {
+              gap += Math.abs(now[row] - before[row - move]);
+            }
+            if (gap < best.gap) {
+              best = {gap, move};
+            }
+          }
+          total += best.move / ratio;
+          before = now;
+        }
+        return total;
+      },
+      {x: pool.x + pool.width / 2, bottom: pool.y},
+    );
+    assert.ok(shift > 15, `下へ動いた長さ: ${shift}`);
+  });
   await check('聞くことは1つ。答えると、次の水たまりまで水が来る', async () => {
     await phone.locator('.pool[data-node-id=fig]').tap();
     await phone.waitForTimeout(700);

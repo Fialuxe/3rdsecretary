@@ -23,8 +23,8 @@
   --land: light-dark(#eee8da, #14171f);
   --bank: light-dark(#cdbf9f, #2b2c33);
   --stone: light-dark(#d9cbac, #4b4a4f);
-  --shallow: light-dark(#8fd6dc, #3f93a8);
-  --deep: light-dark(#176a9c, #0c4470);
+  --shallow: light-dark(#9adcf6, #3d95c6);
+  --deep: light-dark(#2587c4, #0f4f80);
   --foam: light-dark(#fff, #dff5ff);
   --post: light-dark(#4a3512, #0b0d14);
 }
