@@ -58,7 +58,7 @@ try {
   });
   await ok('Museが要望を出すと、作る側が読め、返事がMuseに届く。同じ要望は増えず、項目にも入らない', async () => {
     const seq = (await api('/state')).seq, r = { title: '月で見たい', text: '今日と7日しかない。\n「時間規模で見れない」' }, a = await call(c, 'request', r), id = /［([\w-]+)］/.exec(a.text)[1]; assert.equal(a.error, false); assert.match((await call(c, 'request', r)).text, /もう届いています/); assert.equal((await call(c, 'request', { title: 'だけ' })).error, true); assert.equal((await api('/state')).seq, seq);
-    const run = (...x) => { const p = spawnSync('node', ['scripts/requests.mjs', ...x], { encoding: 'utf8', env: { ...process.env, REQUESTS_LOCAL: dir } }); return p.stdout + p.stderr; }; assert.match(run(), /題: 月で見たい\n今日と7日しかない。\n「時間規模/); assert.match(run('answer', id, 'done', '30日の枠を足した'), /返事を書きました/); assert.match((await call(c, 'request')).text, /月で見たい.*直した.*30日の枠を足した/); assert.match(run(), /ありません/);
+    const run = (...x) => { const p = spawnSync('node', ['scripts/requests.mjs', ...x], { encoding: 'utf8', env: { ...process.env, REQUESTS_LOCAL: dir } }); return p.stdout + p.stderr; }; assert.match(run(), /題: 月で見たい\n今日と7日しかない。\n「時間規模/); assert.match(run('answer', id, 'done', '30日の枠を足した'), /手では書けません/); assert.match(run('answer', id, 'wont', '今ある30日の枠で同じことができるため'), /返事を書きました/); assert.match((await call(c, 'request')).text, /月で見たい.*直さない.*今ある30日の枠/); assert.match(run(), /ありません/);
   });
   await ok('Museはリンクだけでつながり、リンクを作り直すと前のは切れて、記録は残る', async () => {
     const via = async key => { const m = new Client({ name: 'link', version: '1' }); await m.connect(new StreamableHTTPClientTransport(new URL(`${at}/m/${key}`))); return m; };
