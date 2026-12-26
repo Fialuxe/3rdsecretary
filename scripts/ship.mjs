@@ -151,7 +151,7 @@ if (failedIndex >= 0) {
 }
 const addedTests = [
   ...runCommand('git', 'diff', base, head, '--', 'test').matchAll(
-    /^\+\s*(?:await )?(?:test|ok)\('([^']+)'/gm,
+    /^\+\s*(?:await )?(?:test|check)\((?:\n\+\s*)?'([^']+)'/gm,
   ),
 ].map((m) => m[1]);
 const checked = `${addedTests.length ? `足した試験「${addedTests.join('」「')}」` : '書き足した試験'}が、直す前は落ち、直した後は通った。ほかの試験も全部通った`;
@@ -220,7 +220,7 @@ for (let i = 0; i < 40 && successCount < 3; i++) {
   }
 }
 if (successCount < 3) {
-  const dryResult = runWrangler(
+  const rollback = runWrangler(
     'rollback',
     previousVersion,
     '--yes',
@@ -228,7 +228,7 @@ if (successCount < 3) {
     `${id} を戻す`,
   );
   exitWithError(
-    `置いた後の確認に通りませんでした。前の版 ${previousVersion} に${dryResult.status === 0 ? '戻しました' : `戻せませんでした。すぐ本人に知らせてください。\n${dryResult.stdout}${dryResult.stderr}`}。`,
+    `置いた後の確認に通りませんでした。前の版 ${previousVersion} に${rollback.status === 0 ? '戻しました' : `戻せませんでした。すぐ本人に知らせてください。\n${rollback.stdout}${rollback.stderr}`}。`,
   );
 }
 const pushed = spawnSync('git', ['push', 'origin', `HEAD:${BRANCH}`], {
