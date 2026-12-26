@@ -39,6 +39,14 @@ import {
 import {readLine} from './quick.js';
 import {renderPorts, startWires} from './wire.js';
 import {connectServer} from './remote.js';
+import {
+  buildRiver,
+  getGate,
+  isYours,
+  listGates,
+  listOpenedBy,
+} from './river.js';
+import {createWater} from './water.js';
 import {createWelcome} from './welcome.js';
 /**
  * 番号から画面の部品を取る。
@@ -317,7 +325,7 @@ function describeItem(node) {
   return out.join('・');
 }
 /** 地図の見せ方。people は人ごと、path は道すじ、free は自由に並べる地図。 */
-let mapMode = localStore.get('map-view') ?? 'people';
+let mapMode = localStore.get('map-view') ?? 'river';
 /** 人から、この距離までに置いたタスクは、その人の近くとみなす。 */
 const NEAR_DISTANCE = 200;
 /** これより引くと、札は題を2行と日付だけにする。 */
@@ -557,7 +565,7 @@ function setMapMode(mode) {
     // 今いる地図をもう一度押したら、いちばん引いた所へ戻る
     if (mode === 'free') {
       goTo('far', null);
-    } else if (mode === 'people') {
+    } else if (mode === 'people' || mode === 'river') {
       fitMap();
     } else {
       getElement('path').scrollTop = 0;
@@ -604,6 +612,11 @@ function drawMap() {
  * 今の見かたで、地図を描く。
  */
 function drawMapMode() {
+  if (mapMode === 'river') {
+    drawRiver();
+    return;
+  }
+  water.hide();
   if (mapMode === 'people') {
     drawPeople();
     return;
@@ -679,6 +692,362 @@ function drawMapMode() {
     `<svg width="1" height="1"><defs><marker id="arrowhead" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L8 4L0 8Z" fill="var(--line)"/></marker></defs>${pathsHtml}</svg>${cardsHtml}${dots}${tags}`;
   applyCamera();
 }
+/* ---------- 水路。上の湖が今、下の海が行き先。水は、終わった所まで流れている ---------- */
+/** @type {import('./river.js').River} */
+let river = {
+  pools: new Map(),
+  channels: [],
+  lake: {left: 0, right: 0, top: 0},
+  loose: null,
+};
+/** 開いてから1度だけ、湖から水を流して見せる。 */
+let hasFlowed = false;
+let flight = 0;
+const RIVER_ZOOM = {least: 0.09, most: 1.8, open: 0.72};
+const toRiverSpot = (id) => toSpotId('river', id);
+/**
+ * 水たまりに出す言葉を作る。
+ * @param {import('./river.js').Pool} pool
+ * @return {{title: string, sub: string, label: string}}
+ */
+function describePool(pool) {
+  if (!pool.node) {
+    const title = `ほか${pool.more.length}件`;
+    return {title, sub: '', label: `${title}。押すと、分かれて出ます`};
+  }
+  const {node} = pool;
+  const due = core.findNearestDue(state, node, view.day);
+  const when = due?.node === node ? core.formatMonthDay(due.date) : '';
+  const who =
+    node.kind === 'wait'
+      ? node.who || '相手は未記入'
+      : core.getAssignee(state, node).text || '担当が未定';
+  const days =
+    node.kind === 'wait' ? core.countWaitingDays(state, node, view.day) : 0;
+  const sub = {
+    mine: when,
+    pick: 'どちらにするか',
+    ask: 'Museが聞いている',
+    other: `${who}${days ? ` ${days}日` : ''}`,
+    none: when,
+    open: '',
+    off: '',
+  }[pool.gate];
+  const turn = {
+    mine: 'あなたの番',
+    pick: 'あなたの番。どちらにするかを決める',
+    ask: 'あなたの番。Museの推測に答える',
+    other: `${who}の番`,
+    none: 'まだ水が来ていない',
+    open: '水が通った',
+    off: '通らない',
+  }[pool.gate];
+  return {
+    title: node.title,
+    sub,
+    label: [
+      node.title,
+      turn,
+      when && `締切か決まった日は${when}`,
+      pool.behind && `先で${pool.behind}件が待っている`,
+    ]
+      .filter(Boolean)
+      .join('。'),
+  };
+}
+const water = createWater({
+  area: getElement('board'),
+  water: /** @type {!HTMLCanvasElement} */ (getElement('water')),
+  gates: /** @type {!HTMLCanvasElement} */ (getElement('gates')),
+  names: getElement('river-names'),
+  describe: describePool,
+  escapeHtml,
+});
+/** 水路を作り直して、描く。 */
+function drawRiver() {
+  river = buildRiver(
+    state,
+    view,
+    openedStops,
+    (id) => store.places[toRiverSpot(id)] ?? null,
+  );
+  positions = new Map(
+    [...river.pools.values()].map((p) => [
+      p.id,
+      {
+        x: p.x - p.r * (p.isSea ? 1.6 : 1),
+        y: p.y - p.r,
+        w: p.r * (p.isSea ? 3.2 : 2),
+        h: p.r * 2,
+        d: 0,
+      },
+    ]),
+  );
+  getElement('world').innerHTML = '';
+  const hint = getElement('map-hint');
+  hint.hidden = river.pools.size > 0 || !hasFitted;
+  hint.innerHTML =
+    '川はまだありません<small>空いている所を2回続けて押すと、用事を1つ置けます。</small>';
+  const hasPools = river.pools.size > 0;
+  water.show(river, {
+    selectedId: panel ? selectedId : null,
+    isFirst: hasPools && !hasFlowed,
+  });
+  hasFlowed ||= hasPools;
+  renderMapBar();
+  applyCamera();
+}
+/** 地図の見える範囲。下の紙が開いている時は、その上だけ。 */
+function getOpenArea() {
+  const board = getElement('board');
+  const paper = getElement('panel');
+  const isOpen = paper.classList.contains('is-open');
+  const isLow = innerWidth < 860;
+  return {
+    w: board.clientWidth - (isOpen && !isLow ? paper.offsetWidth : 0),
+    h: board.clientHeight - (isOpen && isLow ? paper.offsetHeight : 0),
+  };
+}
+/**
+ * なめらかに、その場所へ動く。どこから来たかが分かるように、途中を見せる。
+ * @param {{x: number, y: number, z: number}} goal
+ */
+function flyTo(goal) {
+  cancelAnimationFrame(flight);
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    camera = goal;
+    applyCamera();
+    return;
+  }
+  const from = camera;
+  const started = performance.now();
+  const step = (now) => {
+    const progress = Math.min(1, Math.max(0, (now - started) / 480));
+    const eased = 1 - (1 - progress) ** 3;
+    camera = {
+      x: from.x + (goal.x - from.x) * eased,
+      y: from.y + (goal.y - from.y) * eased,
+      z: from.z + (goal.z - from.z) * eased,
+    };
+    applyCamera();
+    if (progress < 1) {
+      flight = requestAnimationFrame(step);
+    }
+  };
+  flight = requestAnimationFrame(step);
+}
+/**
+ * 水たまりが見える所へ動く。先に続く水路も一緒に見えるように、少し上に置く。
+ * @param {string} id
+ */
+function flyToPool(id) {
+  const pool = river.pools.get(id);
+  if (!pool) {
+    return;
+  }
+  const {w: wide, h: high} = getOpenArea();
+  const z = Math.max(camera.z, Math.min(1, RIVER_ZOOM.open + 0.13));
+  // 名前は右に出るので、その分だけ左へ寄せる
+  flyTo({
+    z,
+    x: wide / 2 - (pool.x + (pool.isSea ? 0 : 50)) * z,
+    y: high * 0.4 - pool.y * z,
+  });
+}
+/**
+ * 全体が入る大きさにする。入りきらない時は、いちばん先が動く水門から見せる。
+ * @param {boolean=} wantsWhole 小さくなっても、全体を入れるかどうか。
+ */
+function fitRiver(wantsWhole = false) {
+  const {w: wide, h: high} = getOpenArea();
+  const boxes = [...positions.values()];
+  if (!boxes.length) {
+    camera = {x: wide / 2, y: high * 0.3, z: 1};
+    applyCamera();
+    return;
+  }
+  const left = Math.min(...boxes.map((b) => b.x)) - 40;
+  const right = Math.max(...boxes.map((b) => b.x + b.w)) + 130;
+  const bottom = Math.max(...boxes.map((b) => b.y + b.h)) + 40;
+  const top = -112;
+  const whole = Math.min(1, wide / (right - left), high / (bottom - top));
+  const isWhole = wantsWhole || whole >= 0.5;
+  const z = isWhole
+    ? Math.max(RIVER_ZOOM.least, whole)
+    : Math.min(RIVER_ZOOM.open, wide / 520);
+  const first = listGates(river, state, view.day).toSorted(
+    (a, b) => b.behind - a.behind,
+  )[0];
+  camera = {
+    z,
+    // 左端より外の、何もない土は見せない
+    x:
+      isWhole || !first
+        ? (wide - (right - left) * z) / 2 - left * z
+        : Math.max(
+            Math.min(-(left - 40) * z, wide / 2 - (first.x + 40) * z),
+            wide - (right + 40) * z,
+          ),
+    // 縦が余っても湖を広げず、上から始める
+    y:
+      (isWhole ? Math.min(60, Math.max(0, high - (bottom - top) * z) / 2) : 0) -
+      top * z,
+  };
+  applyCamera();
+}
+/** 答える前の水門の様子。答えて変わった時だけ、水を追いかける。 */
+let lastGate = '';
+/** 答えたら、水が次に着く所まで一緒に見えるように動く。 */
+function followWater() {
+  const node = core.findItem(state, selectedId);
+  const gate = `${node.id} ${getGate(state, view, node)}`;
+  const hasOpened =
+    gate !== lastGate &&
+    lastGate.startsWith(`${node.id} `) &&
+    gate.endsWith(' open');
+  lastGate = gate;
+  const from = river.pools.get(selectedId);
+  const [to] = hasOpened ? listOpenedBy(river, selectedId) : [];
+  if (!from || !to) {
+    return;
+  }
+  const {w: wide, h: high} = getOpenArea();
+  const z = Math.min(camera.z, (high - 90) / Math.max(80, to.y - from.y + 40));
+  flyTo({
+    z,
+    x: wide / 2 - ((from.x + to.x) / 2 + 50) * z,
+    y: high * 0.5 - ((from.y + to.y) / 2) * z,
+  });
+}
+/** 上の帯に、だれの番の水門がいくつあるかを出す。押すと、順に回る。 */
+function renderRiverBar() {
+  const mine = listGates(river, state, view.day);
+  const theirs = listGates(river, state, view.day, (g) => g === 'other');
+  const button = (kind, text, count) =>
+    `<button data-river="${kind}" class="is-${kind}" ${count ? '' : 'disabled'}><i></i>${text}<b>${count}</b></button>`;
+  return `<div class="river-bar">${button('mine', 'あなたの水門', mine.length)}${button('other', '相手の水門', theirs.length)}<button data-river="all">全体</button></div>`;
+}
+/**
+ * 次の水門へ動いて、開く。
+ * @param {string} kind mine か other。
+ */
+function visitGate(kind) {
+  const list = listGates(
+    river,
+    state,
+    view.day,
+    kind === 'mine' ? isYours : (g) => g === 'other',
+  );
+  const now = list.findIndex((p) => p.id === selectedId);
+  const next = list[(now + 1) % list.length];
+  if (next) {
+    openPool(next.id);
+  }
+}
+/**
+ * 水門の前に立つ。まとめた水たまりなら、分ける。
+ * @param {string} id
+ */
+function openPool(id) {
+  const pool = river.pools.get(id);
+  if (pool && !pool.node) {
+    openedStops.add(id);
+    closePanel();
+    flyToPool(pool.more[0].id);
+    return;
+  }
+  openPanel('gate', id);
+  flyToPool(id);
+}
+/**
+ * 水門の紙。聞くことは、いつも1つだけ。
+ * @return {!Array<string>} 題とHTML。
+ */
+function renderGate() {
+  const node = core.findItem(state, selectedId);
+  const pool = river.pools.get(selectedId);
+  const gate = getGate(state, view, node);
+  const goal =
+    pool?.goal && pool.goal !== node.id && core.findItem(state, pool.goal);
+  const listNames = (list) =>
+    list
+      .slice(0, 2)
+      .map((p) => (p.node ? `「${escapeHtml(p.node.title)}」` : 'まとめた所'))
+      .join('と') + (list.length > 2 ? `、ほか${list.length - 2}か所` : '');
+  const opened = pool ? listOpenedBy(river, node.id) : [];
+  const waiting = core.getBlockers(state, node);
+  const guess = view.asks.find((e) => e.item === node.id && e.kind !== 'make');
+  const after = opened.length
+    ? `<p class="gate-after">開くと、${listNames(opened)}へ水が行く。${pool.behind > opened.length ? `その先も入れて${pool.behind}件が待っている。` : ''}</p>`
+    : '';
+  const who =
+    node.kind === 'wait'
+      ? node.who || '相手は未記入'
+      : core.getAssignee(state, node).text;
+  const [text, buttons, more] = {
+    mine: () => [
+      view.statuses.get(node.id) === 'check'
+        ? '中は全部終わっています。これも終わりにしますか？'
+        : '終わりましたか？',
+      renderButton('done', '終わった。水を通す', 'primary'),
+      after,
+    ],
+    pick: () => [
+      'どちらへ流しますか？',
+      core
+        .getDecisionOptions(state, node)
+        .map((x) => renderButton(`decide:${x}`, escapeHtml(x), 'primary'))
+        .join(''),
+      after,
+    ],
+    ask: () => [
+      `${escapeHtml(core.describeEvent(state, guess))}。合っていますか？`,
+      `${renderButton(`yes:${guess.id}`, 'そう', 'primary')}${renderButton(`no:${guess.id}`, '違う')}`,
+      `<p class="muted">Museの推測。まだ反映していません。</p>${renderSource(guess)}`,
+    ],
+    other: () =>
+      node.kind === 'wait'
+        ? [
+            `${escapeHtml(who)}から、返事は来ましたか？`,
+            renderButton('reply', '来た。水を通す', 'primary'),
+            `<p class="gate-after">待って${core.countWaitingDays(state, node, view.day)}日。</p>${after}`,
+          ]
+        : [
+            who ? `${escapeHtml(who)}の番です` : '担当が決まっていません',
+            renderButton('done', '終わったと聞いた'),
+            after,
+          ],
+    none: () => [
+      waiting.length
+        ? `先に${waiting
+            .slice(0, 3)
+            .map((b) => `「${escapeHtml(b.title)}」`)
+            .join('')}が開くと、水が来ます`
+        : view.statuses.get(node.id) === 'open'
+          ? '中の用事が終わると、水がたまります'
+          : '決まった日になると、水が来ます',
+      waiting[0]
+        ? renderButton(`gate-go:${waiting[0].id}`, '止まっている所へ')
+        : '',
+      '',
+    ],
+    open: () => [
+      '水が通りました',
+      listGates(river, state, view.day).length
+        ? renderButton('gate-next', '次の水門へ', 'primary')
+        : '',
+      opened.length
+        ? `<p class="gate-after">${listNames(opened)}が動けます。</p>`
+        : '',
+    ],
+    off: () => ['この道には、水を流さないと決めました', '', ''],
+  }[gate]();
+  return [
+    node.title,
+    `<div class="gate-card is-${gate}"><p class="gate-ask">${text}</p>${more}${goal && gate !== 'open' ? `<p class="gate-goal">行き先 ${renderButton(`gate-go:${goal.id}`, goal.title)}</p>` : ''}</div><div class="button-row">${buttons}${renderButton('gate-more', '詳しく')}</div>`,
+  ];
+}
+
 /* ---------- 全体の地図。引くと締切の山、寄ると次にやること、もっと寄ると項目 ---------- */
 /** 全体の地図で、今いる場所。中断しても、開き直した時にここへ戻る。 */
 const spot = {
@@ -709,6 +1078,8 @@ function openMapSpot() {
   if (last) {
     camera = {...last};
     applyCamera();
+  } else if (mapMode === 'river') {
+    fitRiver();
   } else {
     fitMap();
   }
@@ -796,7 +1167,10 @@ function renderMapBar() {
   const toStep = (level, scope, text, more = '') =>
     `<button data-go="${level}|${escapeHtml(scope ?? '')}|" ${more}>${escapeHtml(text)}</button>`;
   if (mapMode !== 'free') {
-    bar.innerHTML = '';
+    const html = mapMode === 'river' ? renderRiverBar() : '';
+    if (bar.innerHTML !== html) {
+      bar.innerHTML = html;
+    }
     return;
   }
   const here = core.findItem(state, spot.scope);
@@ -981,6 +1355,9 @@ let isClose = false;
  */
 const applyCamera = () => {
   clampCamera();
+  if (mapMode === 'river') {
+    water.move(camera);
+  }
   const world = getElement('world');
   world.style.setProperty('--k', Math.max(1, 1 / camera.z));
   // 引いた時も、文字は画面の上で同じ大きさを保つ
@@ -1002,6 +1379,10 @@ function fitMap() {
   if (mapMode === 'people' && isClose) {
     isClose = false;
     drawMap();
+  }
+  if (mapMode === 'river') {
+    fitRiver(true);
+    return;
   }
   const board = getElement('board');
   const boxes = [...positions.values()];
@@ -1042,6 +1423,10 @@ function centerOn(id) {
     document
       .querySelector(`#path [data-item="${CSS.escape(id)}"]`)
       ?.scrollIntoView({block: 'start'});
+    return;
+  }
+  if (mapMode === 'river') {
+    flyToPool(id);
     return;
   }
   const found = core.findItem(state, id);
@@ -1089,7 +1474,7 @@ function refresh() {
     !core.findItem(state, selectedId)
   ) {
     selectedId = null;
-    if (panel === 'item') {
+    if (panel === 'item' || panel === 'gate') {
       closePanel();
     }
   }
@@ -1185,6 +1570,10 @@ getElement('board').addEventListener('pointerdown', (event) => {
   } catch {
     /* 合図だけの試験 */
   }
+  cancelAnimationFrame(flight);
+  if (mapMode === 'river') {
+    water.ripple(event.clientX, event.clientY);
+  }
   if (pointers.size === 2) {
     clearTimeout(gesture?.hold);
     const [first, second] = [...pointers.values()];
@@ -1249,6 +1638,9 @@ function liftItem() {
  * 持ち上げた項目と、引きかけの線を元に戻す。
  */
 function resetDrag() {
+  if (mapMode === 'river') {
+    water.hold(null);
+  }
   gesture?.el?.forEach((x) => {
     x.classList.remove('is-dragging');
     x.style.transform = '';
@@ -1300,6 +1692,10 @@ getElement('board').addEventListener('pointermove', (event) => {
     camera.y = gesture.cy + moveY;
     applyCamera();
   }
+  if (gesture.type === 'carry' && mapMode === 'river') {
+    water.hold(gesture.id, moveX / camera.z, moveY / camera.z);
+    return;
+  }
   if (gesture.type === 'carry') {
     gesture.el.forEach((x) => {
       x.style.transform = `translate(${moveX / camera.z}px,${moveY / camera.z}px)`;
@@ -1319,6 +1715,25 @@ getElement('board').addEventListener('pointermove', (event) => {
     outer?.classList.add('is-drop-target');
   }
 });
+/**
+ * 水たまりを、置いた所に残す。水路は付いてくる。
+ * @param {string} id
+ * @param {number} moveX
+ * @param {number} moveY
+ */
+function movePool(id, moveX, moveY) {
+  const pool = river.pools.get(id);
+  const spotId = toRiverSpot(id);
+  const before = store.places[spotId];
+  if (!pool?.node) {
+    return;
+  }
+  place(spotId, pool.x + moveX, pool.y + moveY);
+  noteMove(`「${pool.node.title}」 動かした`, () =>
+    before ? place(spotId, before.x, before.y) : clearPlace(spotId),
+  );
+  drawMap();
+}
 /**
  * 指を離した時に、移す、つなぐ、開く、追加のどれかを決める。
  * @param {!PointerEvent} event
@@ -1347,6 +1762,14 @@ function handlePointerUp(event) {
   }
   if (ended.type === 'carry' && ended.moved && mapMode === 'people') {
     return dropNear(ended, event.clientX - ended.x, event.clientY - ended.y);
+  }
+  if (ended.type === 'carry' && ended.moved && mapMode === 'river') {
+    movePool(
+      ended.id,
+      (event.clientX - ended.x) / camera.z,
+      (event.clientY - ended.y) / camera.z,
+    );
+    return;
   }
   if (ended.type === 'carry' && ended.moved) {
     const node = core.findItem(state, ended.id);
@@ -1391,6 +1814,11 @@ function handlePointerUp(event) {
   }
   if (ended.link) {
     return openPanel('link', ended.link);
+  }
+  if (ended.id && mapMode === 'river') {
+    lastTap = null;
+    openPool(ended.id);
+    return;
   }
   if (ended.id) {
     lastTap = null;
@@ -1518,6 +1946,10 @@ let wheel = {at: 0, zoom: 1, isDone: false};
  * @return {boolean} 1段動いたかどうか。
  */
 function zoomTo(wanted, clientX, clientY) {
+  if (mapMode === 'river') {
+    camera.z = Math.min(RIVER_ZOOM.most, Math.max(RIVER_ZOOM.least, wanted));
+    return false;
+  }
   if (mapMode !== 'free') {
     camera.z = Math.min(1.3, Math.max(MIN_ZOOM, wanted));
     // 本人が寄った時だけ、しまっていた札も出す
@@ -1566,10 +1998,22 @@ function follow(way) {
 }
 getElement('map-bar').addEventListener('click', (event) => {
   const button = event.target.closest('button');
-  if (button?.dataset.go) {
+  if (button?.dataset.river === 'all') {
+    closePanel();
+    fitRiver(true);
+  } else if (button?.dataset.river) {
+    visitGate(button.dataset.river);
+  } else if (button?.dataset.go) {
     follow(button.dataset.go);
   } else if (button?.dataset.item) {
     openPanel('item', button.dataset.item);
+  }
+});
+getElement('river-names').addEventListener('click', (event) => {
+  // 指とマウスは、地図の操作として受け取り済み。キーボードと読み上げの分だけを受ける
+  const id = event.target.closest('.pool')?.dataset.nodeId;
+  if (id && !event.detail) {
+    openPool(id);
   }
 });
 getElement('person-button').onclick = () => {
@@ -2332,7 +2776,13 @@ function finishNaming(isAccepted) {
     ]);
   } else if (isAccepted && title) {
     const id = core.createId('k');
-    if (!isPage()) {
+    if (mapMode === 'river') {
+      place(
+        toRiverSpot(id),
+        named.x + CARD_WIDTH / 2,
+        named.y + CARD_HEIGHT / 2,
+      );
+    } else if (!isPage()) {
       store.places[id] = {x: Math.round(named.x), y: Math.round(named.y)};
     }
     if (
@@ -2343,6 +2793,7 @@ function finishNaming(isAccepted) {
           data: {title, in: named.into, kind: 'task'},
         },
       ]) &&
+      mapMode !== 'river' &&
       !isPage()
     ) {
       place(id, named.x, named.y);
@@ -2372,7 +2823,7 @@ getElement('naming-input').onkeydown = (e) => {
 function openPanel(name, id) {
   clearMessage();
   clearFind();
-  if (name === 'item' || name === 'link') {
+  if (name === 'item' || name === 'link' || name === 'gate') {
     selectedId = id;
   }
   addNear = name === 'add' ? (id ?? '') : '';
@@ -2386,7 +2837,7 @@ function openPanel(name, id) {
   drawMap();
   renderPanel();
   getElement('panel-body').scrollTop = 0;
-  if (name === 'item') {
+  if (name === 'item' && mapMode !== 'river') {
     const q = positions.get(id);
     const y = q && q.y * camera.z + camera.y;
     if (innerWidth < 860 && y > getElement('board').clientHeight * 0.22) {
@@ -2738,6 +3189,7 @@ function renderPanel() {
   getElement('panel').classList.add('is-open');
   const [type, height] = {
     item: renderItem,
+    gate: renderGate,
     link: renderLink,
     add: renderAddForm,
     person: renderPerson,
@@ -2751,6 +3203,9 @@ function renderPanel() {
   getElement('panel-title').textContent = type;
   getElement('panel-body').innerHTML = height;
   rememberFolds(getElement('panel-body'));
+  if (panel === 'gate') {
+    followWater();
+  }
 }
 /**
  * 項目の詳しい画面を作る。
@@ -3552,7 +4007,7 @@ function renderHelp() {
     `<div class="legend-row"><span class="node ${c}"></span><p>${t}</p></div>`;
   return [
     '使い方',
-    `${mapMode === 'people' ? '<p>真ん中が自分。待っているタスクは相手の近く、自分の番のタスクは自分の近くにあります。人を押すと、その人のタスクが出ます。</p><p>長く押すと動かせます。別の人の近くに置くと、その人とのタスクになります。</p>' : ''}${mapMode === 'free' ? '<p>つまむと、締切、次にやること、項目の順に近づきます。山は締切で、高い所ほど同じ日に重なっています。</p><p>長く押すと動かせます。別の項目に重ねるとその中に入り、上に出ている名前に重ねるとそこへ出ます。</p><p>札の下の丸から線を引いて、次の札につなぎます。何もない所で離すと、次の札ができます。線の先をつかんで捨てると、外れます。</p>' : ''}${mapMode === 'path' ? '<p>上が今、下が行き先。矢印の元が終わると、先へ進めます。項目を押すと、その前と先だけが残ります。金色の帯は、決める所。矢印の上の言葉は、その道に進む条件です。</p><p>札の下の丸から線を引いて、次の札につなぎます。何もない所で離すと、次の札ができます。線の先をつかんで捨てると、外れます。</p>' : '<p>2本の指で移動、つまんで拡大。空いている所を2回続けて押すと、そこに作れます。</p>'}<h3>札の色</h3>${renderLegendRow('ready', '塗りつぶし: 今できる')}${renderLegendRow('wait', '太い枠: 返事を待っている')}${renderLegendRow('theirs', '点線: ほかの人の番か、担当が決まっていない')}${renderLegendRow('rest', '細い枠: まだ先。前のものが終わると始められる')}${renderLegendRow('block', '破線: 使えない時間')}${renderLegendRow('is-stale ready', `灰色: ${core.LIMIT_DAYS.stale}日以上、動きがない`)}${renderLegendRow('rest is-top', '黄色い印: 最優先')}`,
+    `${mapMode === 'river' ? '<p>上の湖が今、下の海が行き先。終わった所まで水が流れています。黄色い水門はあなたの番、赤紫の水門は相手の番。乾いた川底は、まだ先です。</p><p>大きい水たまりほど、先で多くの用事が待っています。押すと、聞くことが1つ出ます。答えると、水が進みます。</p><p>水たまりを押して出る丸から線を引くと、次の用事につながります。長く押すと動かせます。</p>' : ''}${mapMode === 'people' ? '<p>真ん中が自分。待っているタスクは相手の近く、自分の番のタスクは自分の近くにあります。人を押すと、その人のタスクが出ます。</p><p>長く押すと動かせます。別の人の近くに置くと、その人とのタスクになります。</p>' : ''}${mapMode === 'free' ? '<p>つまむと、締切、次にやること、項目の順に近づきます。山は締切で、高い所ほど同じ日に重なっています。</p><p>長く押すと動かせます。別の項目に重ねるとその中に入り、上に出ている名前に重ねるとそこへ出ます。</p><p>札の下の丸から線を引いて、次の札につなぎます。何もない所で離すと、次の札ができます。線の先をつかんで捨てると、外れます。</p>' : ''}${mapMode === 'path' ? '<p>上が今、下が行き先。矢印の元が終わると、先へ進めます。項目を押すと、その前と先だけが残ります。金色の帯は、決める所。矢印の上の言葉は、その道に進む条件です。</p><p>札の下の丸から線を引いて、次の札につなぎます。何もない所で離すと、次の札ができます。線の先をつかんで捨てると、外れます。</p>' : '<p>2本の指で移動、つまんで拡大。空いている所を2回続けて押すと、そこに作れます。</p>'}<h3>札の色</h3>${renderLegendRow('ready', '塗りつぶし: 今できる')}${renderLegendRow('wait', '太い枠: 返事を待っている')}${renderLegendRow('theirs', '点線: ほかの人の番か、担当が決まっていない')}${renderLegendRow('rest', '細い枠: まだ先。前のものが終わると始められる')}${renderLegendRow('block', '破線: 使えない時間')}${renderLegendRow('is-stale ready', `灰色: ${core.LIMIT_DAYS.stale}日以上、動きがない`)}${renderLegendRow('rest is-top', '黄色い印: 最優先')}`,
   ];
 }
 /**
@@ -3706,6 +4161,12 @@ for (const id of ['panel-body', 'page', 'path', 'found']) {
         day: core.addDays(view.day, 1) + node.by.slice(10),
       });
       closePanel();
+    } else if (actionName === 'gate-more') {
+      openPanel('item', selectedId);
+    } else if (actionName === 'gate-next') {
+      visitGate('mine');
+    } else if (actionName === 'gate-go') {
+      openPool(argument);
     } else if (actionName === 'add-inside') {
       insideId = selectedId;
       openPanel('add');

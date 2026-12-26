@@ -1,0 +1,497 @@
+/**
+ * @fileoverview 水路の形。状態から、水たまり、水路、水門の場所と、水がどこまで来ているかを導く。
+ * 画面の部品には触らない。描くのは water.js。形を決めた理由は docs/07-river.md にある。
+ */
+
+import * as core from './core.js';
+import {buildPath, listGoals, orderRows} from './path.js';
+
+/** 段と段の間。水路がゆるく曲がれるだけ空ける。 */
+const ROW_PITCH = 178;
+/** 水たまりの右に、名前を書く分。 */
+const NAME_ROOM = 142;
+const LANE_ROOM = 44;
+const BASIN_GAP = 84;
+/** 湖の岸から、最初の水たまりまで。 */
+const SHORE_GAP = 128;
+const LEAST_RADIUS = 23;
+const MOST_RADIUS = 58;
+/** つながりのない用事を、1段にいくつ置くか。 */
+const LOOSE_COLUMNS = 3;
+
+/**
+ * 水門。だれの番で閉じているか。
+ * mine: 本人が動かせる。pick: 本人がどちらかを選ぶ。ask: Museの推測に答える。
+ * other: 相手の番。none: まだ水が来ていない。open: 通った。
+ * @typedef {'mine'|'pick'|'ask'|'other'|'none'|'open'|'off'} Gate
+ * @typedef {{
+ *   id: string,
+ *   node: ?core.Node,
+ *   more: !Array<core.Node>,
+ *   gate: Gate,
+ *   fill: number,
+ *   behind: number,
+ *   isSea: boolean,
+ *   isLoose: boolean,
+ *   goal: string,
+ *   x: number,
+ *   y: number,
+ *   r: number,
+ * }} Pool fill は水の量（0〜1）。behind は、ここが開くのを先で待っている用事の数。
+ * @typedef {{
+ *   from: string,
+ *   to: string,
+ *   when: string,
+ *   isWet: boolean,
+ *   isOff: boolean,
+ *   half: number,
+ *   points: !Array<{x: number, y: number}>,
+ * }} Channel from が空なら、湖から。
+ * @typedef {{
+ *   pools: !Map<string, !Pool>,
+ *   channels: !Array<!Channel>,
+ *   lake: {left: number, right: number, top: number},
+ *   loose: ?{x: number, y: number, count: number},
+ * }} River
+ */
+
+/**
+ * 今日の朝の形に戻した状態を作る。今日終えたものを、その日のうちは同じ場所に残すため。
+ * 次の日の朝、終わったものは湖に入る。
+ * @param {!core.State} state
+ * @param {string} day
+ * @return {!core.State}
+ */
+function toMorning(state, day) {
+  const nodes = state.nodes.map((n) =>
+    n.done && n.doneAt === day ? {...n, done: false, result: ''} : n,
+  );
+  return {
+    ...state,
+    nodes,
+    byId: new Map(nodes.map((n) => [n.id, n])),
+    offs: undefined,
+  };
+}
+
+/**
+ * だれの番で閉じている水門か。
+ * @param {!core.State} state
+ * @param {!core.View} view
+ * @param {!core.Node} node
+ * @return {Gate}
+ */
+export function getGate(state, view, node) {
+  const status = view.statuses.get(node.id);
+  if (status === 'done') {
+    return 'open';
+  }
+  if (status === 'off') {
+    return 'off';
+  }
+  if (status === 'rest' || status === 'open') {
+    return 'none';
+  }
+  if (view.asks.some((e) => e.item === node.id && e.kind !== 'make')) {
+    return 'ask';
+  }
+  if (status === 'wait' || status === 'theirs' || status === 'unset') {
+    return 'other';
+  }
+  return core.getDecisionOptions(state, node).length ? 'pick' : 'mine';
+}
+
+/**
+ * 本人が今、動かせる水門かどうか。
+ * @param gate
+ */
+export const isYours = (gate) =>
+  gate === 'mine' || gate === 'pick' || gate === 'ask';
+
+/**
+ * 水路の全体を作る。
+ * @param {!core.State} state
+ * @param {!core.View} view
+ * @param {!Set<string>} opened まとめずに見せる水たまり。
+ * @param {function(string): ?{x: number, y: number}} findPlace 本人が置いた場所。
+ * @return {!River}
+ */
+export function buildRiver(state, view, opened, findPlace) {
+  const morning = toMorning(state, view.day);
+  const morningView = core.buildView(morning, view.day);
+  const {goals, alone} = listGoals(morning, morningView);
+  /** @type {!Map<string, !Pool>} */
+  const pools = new Map();
+  /** @type {!Array<!Channel>} */
+  const channels = [];
+  let left = 0;
+  const live = (node) => core.findItem(state, node.id) ?? node;
+  const toPool = (stop, goal, behind) => {
+    const node = stop.node && live(stop.node);
+    const more = stop.more.map(live);
+    const gates = (node ? [node] : more).map((n) => getGate(state, view, n));
+    // まとめた水たまりは、本人の番のものが1つでもあれば、本人の番として見せる
+    const gate =
+      gates.find(isYours) ??
+      gates.find((g) => g === 'other') ??
+      (gates.every((g) => g === 'open' || g === 'off') ? gates[0] : 'none');
+    return {
+      id: stop.id,
+      node,
+      more,
+      gate,
+      fill: 0,
+      behind,
+      isSea: stop.isGoal,
+      isLoose: false,
+      goal,
+      x: 0,
+      y: 0,
+      r: stop.isGoal
+        ? 92
+        : Math.min(MOST_RADIUS, LEAST_RADIUS + 8 * Math.sqrt(behind)),
+    };
+  };
+
+  for (const goal of goals) {
+    const path = buildPath(morning, morningView, goal.roots, opened);
+    const next = Map.groupBy(path.steps, (e) => e.from);
+    const before = Map.groupBy(path.steps, (e) => e.to);
+    const mine = [...path.stops.values()].map((stop) =>
+      toPool(
+        stop,
+        goal.id,
+        countBehind(stop.id, next, path.stops, state, view),
+      ),
+    );
+    mine.forEach((p) => pools.set(p.id, p));
+    const {rows, chains} = arrangeRows(path, before);
+    const spots = spreadRows(rows, chains, pools);
+    const all = [...spots.values()];
+    const leftmost = Math.min(...all.map((s) => s.x - s.before));
+    const rightmost = Math.max(...all.map((s) => s.x + s.after));
+    for (const spot of all) {
+      spot.x += left - leftmost;
+    }
+    left += rightmost - leftmost + BASIN_GAP;
+    for (const pool of mine) {
+      const placed = findPlace(pool.id);
+      const spot = spots.get(pool.id);
+      pool.x = placed?.x ?? spot.x;
+      pool.y = placed?.y ?? spot.y;
+    }
+    for (const pool of mine.filter((p) => !before.has(p.id))) {
+      channels.push({
+        from: '',
+        to: pool.id,
+        when: '',
+        isWet: pool.gate !== 'none' && pool.gate !== 'off',
+        isOff: false,
+        half: toHalf(pool.behind),
+        points: [
+          {x: pool.x, y: -36},
+          {x: pool.x, y: pool.y},
+        ],
+      });
+    }
+    for (const {step, chain} of chains) {
+      const from = pools.get(step.from);
+      const to = pools.get(step.to);
+      const isChosen = !step.when || from.node?.result === step.when;
+      channels.push({
+        from: step.from,
+        to: step.to,
+        when: step.when,
+        isWet: from.gate === 'open' && isChosen,
+        isOff:
+          to.gate === 'off' ||
+          (from.gate === 'open' && !isChosen) ||
+          from.gate === 'off',
+        half: toHalf(to.behind),
+        points: chain.map((id) => {
+          const {x, y} = pools.get(id) ?? spots.get(id);
+          return {x, y};
+        }),
+      });
+    }
+  }
+
+  const loose = alone.length ? {x: left, y: 0, count: alone.length} : null;
+  alone.forEach((node, index) => {
+    const stop = {id: node.id, node, more: [], isGoal: false};
+    const pool = {...toPool(stop, '', 0), isLoose: true};
+    const placed = findPlace(node.id);
+    pool.x =
+      placed?.x ??
+      left +
+        LEAST_RADIUS +
+        (index % LOOSE_COLUMNS) * (LEAST_RADIUS * 2 + NAME_ROOM + 10);
+    pool.y =
+      placed?.y ??
+      SHORE_GAP + Math.floor(index / LOOSE_COLUMNS) * (ROW_PITCH * 0.6);
+    pools.set(pool.id, pool);
+  });
+  if (loose) {
+    left +=
+      Math.min(LOOSE_COLUMNS, alone.length) *
+      (LEAST_RADIUS * 2 + NAME_ROOM + 10);
+  }
+
+  const inputs = Map.groupBy(channels, (c) => c.to);
+  for (const pool of pools.values()) {
+    const into = inputs.get(pool.id) ?? [];
+    const kids = pool.node
+      ? core
+          .getChildren(state, pool.id)
+          .filter((n) => !['habit', 'wish', 'block'].includes(n.kind))
+      : [];
+    const came = into.length
+      ? into.filter((c) => c.isWet).length / into.length
+      : 0;
+    const inside = kids.length
+      ? kids.filter((n) => core.isClosed(state, n)).length / kids.length
+      : 0;
+    pool.fill =
+      pool.gate === 'open'
+        ? pool.isSea
+          ? 1
+          : 0.72
+        : pool.gate === 'off'
+          ? 0
+          : pool.gate === 'none'
+            ? Math.max(came, inside) * 0.7
+            : 1;
+  }
+  const list = [...pools.values()];
+  return {
+    pools,
+    channels,
+    lake: {
+      left: Math.min(0, ...list.map((p) => p.x - p.r)) - 6000,
+      right: Math.max(360, ...list.map((p) => p.x + p.r + NAME_ROOM)) + 6000,
+      top: -250,
+    },
+    loose,
+  };
+}
+const toHalf = (behind) => 5 + Math.min(9, 1.9 * Math.sqrt(behind));
+
+/**
+ * ここが開くのを、先で待っている用事を数える。
+ * @param id
+ * @param next
+ * @param stops
+ * @param state
+ * @param view
+ */
+function countBehind(id, next, stops, state, view) {
+  const seen = new Set();
+  const walk = (at) => {
+    for (const {to} of next.get(at) ?? []) {
+      if (!seen.has(to)) {
+        seen.add(to);
+        walk(to);
+      }
+    }
+  };
+  walk(id);
+  return [...seen]
+    .flatMap((x) => stops.get(x).node ?? stops.get(x).more)
+    .filter((n) => !['done', 'off'].includes(view.statuses.get(n.id))).length;
+}
+
+/**
+ * 段を決め、段をまたぐ水路の通り道を足して、交差が少ない並びにする。
+ * @param path
+ * @param before
+ */
+function arrangeRows(path, before) {
+  const depth = new Map();
+  const measure = (id) => {
+    if (!depth.has(id)) {
+      depth.set(
+        id,
+        Math.max(-1, ...(before.get(id) ?? []).map((e) => measure(e.from))) + 1,
+      );
+    }
+    return depth.get(id);
+  };
+  [...path.stops.keys()].forEach(measure);
+  /** @type {!Array<!Array<string>>} */
+  const rows = Array.from({length: Math.max(...depth.values()) + 1}, () => []);
+  for (const [id, row] of depth) {
+    rows[row].push(id);
+  }
+  const links = new Set();
+  const chains = path.steps.map((step) => {
+    const chain = [step.from];
+    for (let r = depth.get(step.from) + 1; r < depth.get(step.to); r++) {
+      // 同じ所へ向かう水路は、途中で1本に合わさる
+      const lane = `lane:${r}:${step.to}`;
+      if (!rows[r].includes(lane)) {
+        rows[r].push(lane);
+      }
+      chain.push(lane);
+    }
+    chain.push(step.to);
+    chain.slice(1).forEach((to, i) => links.add(`${chain[i]}\n${to}`));
+    return {step, chain};
+  });
+  const pairs = [...links].map((x) => x.split('\n'));
+  orderRows(rows, pairs);
+  return {rows, chains, pairs};
+}
+
+/**
+ * 横の位置を決める。前後の真上か真下へ寄せて、水路をまっすぐに近づける。
+ * @param rows
+ * @param chains
+ * @param pools
+ */
+function spreadRows(rows, chains, pools) {
+  const spots = new Map();
+  const near = new Map();
+  const join = (a, b) => near.set(a, [...(near.get(a) ?? []), b]);
+  for (const {chain} of chains) {
+    chain.slice(1).forEach((to, i) => {
+      join(chain[i], to);
+      join(to, chain[i]);
+    });
+  }
+  rows.forEach((row, level) => {
+    let x = 0;
+    for (const id of row) {
+      const pool = pools.get(id);
+      const before = pool ? (pool.isSea ? 150 : pool.r + 8) : LANE_ROOM / 2;
+      const after = pool
+        ? pool.isSea
+          ? 150
+          : pool.r + NAME_ROOM
+        : LANE_ROOM / 2;
+      x += before;
+      spots.set(id, {
+        x,
+        // 同じ段でも高さを少しずらす。罫線の表ではなく、地形に見せる
+        y:
+          SHORE_GAP +
+          level * ROW_PITCH +
+          (pool?.isSea ? 34 : toJitter(id) * 20),
+        before,
+        after,
+      });
+      x += after;
+    }
+  });
+  for (let turn = 0; turn < 24; turn++) {
+    for (const row of turn % 2 ? rows : rows.toReversed()) {
+      const wanted = row.map((id) => {
+        const xs = (near.get(id) ?? []).map((k) => spots.get(k).x);
+        return xs.length
+          ? xs.reduce((t, v) => t + v, 0) / xs.length
+          : spots.get(id).x;
+      });
+      settleRow(row, wanted, spots);
+    }
+  }
+  return spots;
+}
+/**
+ * 望む場所にできるだけ近く、重ならないように並べる。重なる組は、まとめて真ん中へ寄せる。
+ * @param row
+ * @param wanted
+ * @param spots
+ */
+function settleRow(row, wanted, spots) {
+  const groups = [];
+  row.forEach((id, index) => {
+    const {before, after} = spots.get(id);
+    let group = {
+      ids: [id],
+      offsets: [0],
+      at: wanted[index],
+      sum: wanted[index],
+      before,
+      after,
+    };
+    let last = groups.at(-1);
+    while (last && last.at + last.after > group.at - group.before) {
+      const shift = last.after + group.before;
+      const offsets = [...last.offsets, ...group.offsets.map((o) => o + shift)];
+      const sum = last.sum + group.sum - shift * group.ids.length;
+      const ids = [...last.ids, ...group.ids];
+      group = {
+        ids,
+        offsets,
+        sum,
+        at: sum / ids.length,
+        before: last.before,
+        after: shift + group.after,
+      };
+      groups.pop();
+      last = groups.at(-1);
+    }
+    groups.push(group);
+  });
+  for (const group of groups) {
+    group.ids.forEach((id, i) => {
+      spots.get(id).x = group.at + group.offsets[i];
+    });
+  }
+}
+/**
+ * 番号から決まる、-1〜1の数。同じ用事は、いつ見ても同じ形になる。
+ * @param {string} text
+ * @param {number=} salt
+ * @return {number}
+ */
+export function toJitter(text, salt = 7) {
+  let hash = 2166136261 ^ salt;
+  for (const char of text) {
+    hash = Math.imul(hash ^ char.codePointAt(0), 16777619);
+  }
+  hash ^= hash >>> 13;
+  hash = Math.imul(hash, 0x5bd1e995);
+  return (((hash ^ (hash >>> 15)) >>> 0) / 4294967295) * 2 - 1;
+}
+
+/**
+ * 本人の番の水門を、開けると先がよく動く順に並べる。締切が近いものは前に出す。
+ * @param {!River} river
+ * @param {!core.State} state
+ * @param {string} day
+ * @param {function(Gate): boolean=} isWanted
+ * @return {!Array<!Pool>}
+ */
+export function listGates(river, state, day, isWanted = isYours) {
+  const weigh = (pool) => {
+    const nodes = pool.node ? [pool.node] : pool.more;
+    const left = Math.min(
+      99,
+      ...nodes.map((n) => core.findNearestDue(state, n, day)?.left ?? 99),
+    );
+    return (
+      (nodes.some((n) => n.top) ? 1000 : 0) +
+      (left <= 1 ? 100 : left <= 7 ? 5 : 0) +
+      pool.behind
+    );
+  };
+  return [...river.pools.values()]
+    .filter((p) => isWanted(p.gate))
+    .toSorted((a, b) => weigh(b) - weigh(a) || a.x - b.x || a.y - b.y);
+}
+
+/**
+ * ここが開くと、すぐ水が来る所。ほかにも待つものがある所は入れない。
+ * @param {!River} river
+ * @param {string} id
+ * @return {!Array<!Pool>}
+ */
+export const listOpenedBy = (river, id) =>
+  river.channels
+    .filter((c) => c.from === id && !c.isOff)
+    .filter((c) =>
+      river.channels.every(
+        (o) => o.to !== c.to || o.from === id || o.isWet || o.isOff,
+      ),
+    )
+    .map((c) => river.pools.get(c.to));

@@ -471,7 +471,7 @@ function assignRows(path, columns) {
  * @param {!Array<!Array<string>>} pairs
  * @return {number} 残った交差の数。
  */
-function orderRows(rows, pairs) {
+export function orderRows(rows, pairs) {
   const count = () => {
     const places = new Map(rows.flatMap((r) => r.map((id, i) => [id, i])));
     const rowOf = new Map(rows.flatMap((r, i) => r.map((id) => [id, i])));

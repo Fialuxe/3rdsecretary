@@ -62,6 +62,7 @@ try {
     await page.goto(`${baseUrl}/#key=${KEY}`, {waitUntil: 'domcontentloaded'});
     await page.waitForSelector('#page .item-row');
     await page.click('[data-tab=map]');
+    await page.click('[data-map-mode=people]');
     await page.waitForSelector('.person');
     return page;
   };

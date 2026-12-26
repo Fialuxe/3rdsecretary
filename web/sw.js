@@ -15,7 +15,9 @@ const FILES = [
   '/people.js',
   '/overview.js',
   '/remote.js',
+  '/river.js',
   '/style.css',
+  '/water.js',
   '/welcome.js',
 ];
 

@@ -60,6 +60,8 @@ The app draws from its local copy first, then asks the server only for newer eve
 | `web/overview.js` | The whole map: deadline ridges, next steps per project |
 | `web/quick.js` | Reads a due date and a person from one typed line |
 | `web/wire.js` | Pulling wires between card ports: connect, sprout, cut |
+| `web/river.js` | Waterway: pools, channels and gates derived from the state |
+| `web/water.js` | Waterway: water surface (WebGL), gates, names |
 | `web/path.js` | Directed graph from now to the goal: model and layout |
 | `web/remote.js`, `web/sw.js` | Sync, the offline queue, and opening offline |
 | `worker/index.js` | Routes and storage |
