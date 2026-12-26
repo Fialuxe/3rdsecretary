@@ -102,7 +102,7 @@ function go(id) {
 function refresh() {
   S = C.build(sp.ev); V = C.view(S, day()); if (sel && !sel.includes('|') && !C.find(S, sel)) { sel = null; if (panel === 'item') shut(); }
   if (!act && !busy) draw(); else later = true;
-  if (panel) { if ($('side').contains(document.activeElement) && /INPUT|SELECT/.test(document.activeElement.tagName)) stalePanel = true; else show(); }
+  if (panel) { if ($('side').contains(document.activeElement) && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) stalePanel = true; else show(); }
 }
 let stalePanel = false, act = null;
 
@@ -213,6 +213,7 @@ function item() {
   const acts = st === 'done' ? [btn('reopen', 'まだ終わっていない')] : n.kind === 'habit' ? [n.did === V.day ? '' : btn('did', '今日やった', 'main')] : n.kind === 'wish' || n.kind === 'block' ? [] : o.length ? o.map(x => btn(`decide:${x}`, `「${x}」に決まった`, 'main')) : n.kind === 'wait' ? [btn('reply', '返事が来た', 'main'), btn('done', 'もう待たない')] : [btn('done', '終わった', 'main'), btn('ask', '相手に渡した')];
   const g = V.asks.filter(e => e.item === sel), [m] = n.maybe;
   return [n.title, `<div class="last"><span class="soft">最後の出来事</span><b>${esc(C.say(S, l))}</b>${esc(when(l))}${idle ? `（${idle}日前）` : ''}・${src(l)}${['chat', 'mail', 'calendar'].includes(l.source.type) ? '<p class="soft">出典はMuseが書いたもので、照合はしていません。</p>' : ''}${l.source.quote ? `<p class="soft">「${esc(l.source.quote)}」</p>` : ''}</div>
+  <label>メモ<textarea id="f-note" rows="3" maxlength="5000" placeholder="考えたこと、気をつけること">${esc(n.note)}</textarea></label>
   <p>${C.STATE[st]}${n.kind === 'block' ? `。効く範囲は${esc(C.reach(S, n).name)}` : `。担当は${esc(C.charge(S, n).text || '未定')}${C.charge(S, n).from ? `（「${esc(C.charge(S, n).from.title)}」から）` : ''}`}${st === 'wait' ? `。${esc(n.who || '相手は未記入')}を${C.waited(S, n, V.day)}日${n.until ? `。${n.until.day ? `${C.wt(n.until.day)}まで待つ` : ''}${n.until.then ? `。来なければ「${esc(n.until.then)}」` : ''}` : ''}` : ''}${st === 'rest' ? (C.blockers(S, n).length ? `。先に${C.blockers(S, n).map(b => `「${esc(b.title)}」`).join('')}` : '。決まった日はまだ来ていない') : ''}${d && d.node !== n ? `。この先に「${esc(d.node.title)}」（${C.wt(d.date)}）` : ''}${n.checked && n.checked !== l ? `。最後に確かめたのは${C.md(n.checked.happened)}（${src(n.checked)}）` : ''}</p>
   ${g.map(e => `<div class="last"><span class="soft">Museの推測。まだ反映していません</span><b>${esc(C.say(S, e))}</b>${esc(e.source.ref)}<div class="row">${btn(`yes:${e.id}`, 'そう', 'main')}${btn(`no:${e.id}`, '違う')}</div></div>`).join('')}
   <div class="row">${acts.join('')}${btn('check', '今もこのまま')}</div>
@@ -338,6 +339,7 @@ $('body').addEventListener('change', e => {
   const i = e.target.id, v = e.target.value.trim(); if (i === 'f-cond') { const [f, to] = sel.split('|'); return mine([{ kind: 'link', item: f, data: { to, when: v } }]); }
   if (i === 'f-me' || i === 'f-names') return mine([{ kind: 'me', data: { show: $('f-me').value.trim() || '本人', names: C.owners($('f-names').value) } }]);
   if (panel !== 'item') return; const one = (kind, data) => mine([{ kind, item: sel, data }]);
+  if (i === 'f-note') one('note', { text: v });
   if (i === 'f-name' && v) one('name', { title: v });
   if (i === 'f-type') one('type', { kind: v, who: $('f-who').value.trim() });
   if (i === 'f-who' && C.find(S, sel).kind === 'wait') one('type', { kind: 'wait', who: v });
@@ -350,7 +352,7 @@ $('body').addEventListener('change', e => {
   if (i === 'f-ma' || i === 'f-mb') { const a = $('f-ma').value, b = $('f-mb').value; if (a && b && a > b) return toast('候補のおわりが、はじめより前です。'); one('maybe', { spans: a || b ? [[a, b]] : [] }); }
   if (i === 'f-size') { const m = /^(\d+)\s*[-〜~]\s*(\d+)$/.exec(v); if (v && !m) return toast('「2-5」のように書いてください。'); one('size', { days: m ? [+m[1], +m[2]] : null }); }
 });
-$('body').addEventListener('focusout', () => setTimeout(() => { if (stalePanel && panel && !(/INPUT|SELECT/.test(document.activeElement?.tagName) && $('side').contains(document.activeElement))) show(); }, 0));
+$('body').addEventListener('focusout', () => setTimeout(() => { if (stalePanel && panel && !(/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName) && $('side').contains(document.activeElement))) show(); }, 0));
 
 let quiet;
 function toast(t, a) { const el = $('toast'); el.innerHTML = `<span></span>${a ? '<button></button>' : ''}`; el.firstChild.textContent = t; if (a) { el.lastChild.textContent = a[0]; el.lastChild.onclick = () => { el.style.display = 'none'; a[1](); }; } el.style.display = 'flex'; clearTimeout(quiet); quiet = setTimeout(() => { el.style.display = 'none'; }, 6000); }

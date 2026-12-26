@@ -57,6 +57,11 @@ try {
     const id = (await saved()).nodes.find(n => n.title === '動画').id; await p.evaluate(i => document.querySelector(`.n[data-id="${i}"]`).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })), id); await p.waitForSelector('[data-a=done]'); assert.ok(!/別の日に起きた/.test(await p.textContent('#body')));
     await p.click('[data-a=done]'); await until(async () => C.find(await saved(), id).doneAt === C.today(), '今日で積まれない'); await p.click('#close'); await p.click('#b-undo'); await until(async () => !C.find(await saved(), id).done, '戻らない');
   });
+  await ok('実例: 項目を開き、最後の出来事のすぐ下にメモを書くと、開き直しても残る', async () => {
+    const id = (await saved()).nodes.find(n => n.title === '動画').id, show = async () => { await p.evaluate(i => document.querySelector(`.n[data-id="${i}"]`).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })), id); await p.waitForSelector('#f-note'); };
+    await show(); await p.fill('#f-note', '音が小さい\n先に3本だけ見る'); await snap(p, 'note'); await p.click('#close'); await until(async () => C.find(await saved(), id).note === '音が小さい\n先に3本だけ見る', '残らない');
+    await p.reload({ waitUntil: 'domcontentloaded' }); await p.waitForSelector('.n'); await show(); assert.equal(await p.inputValue('#f-note'), '音が小さい\n先に3本だけ見る'); await p.click('#close'); await p.click('#b-undo'); await until(async () => !C.find(await saved(), id).note, '戻らない');
+  });
   await ok('一覧は、先に思い出してから。飛ばせる。戻すと直前だけ消える', async () => {
     await p.click('#b-list'); await p.fill('#q0', '一つ目'); await p.click('[data-a=answer]'); await p.click('[data-a="judge:0:合っていた"]'); await until(async () => (await api('/recall')).list[0]?.verdicts[0] === '合っていた', '残らない'); await p.click('[data-a=list]'); assert.match(await p.textContent('#body'), /今できること/); await snap(p, 'list'); await p.click('#close');
     await p.click('#b-out'); await until(async () => /合っていた1/.test(await p.textContent('#measure')), '測れない'); const [f] = await Promise.all([p.waitForEvent('download'), p.click('[data-a=o-json]')]); assert.match(f.suggestedFilename(), /\.json$/); await snap(p, 'out'); await p.click('#close');

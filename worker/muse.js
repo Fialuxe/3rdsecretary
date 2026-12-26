@@ -74,7 +74,7 @@ export function look(s, a = {}, now = Date.now()) {
     const d = C.due(s, n, day), hist = s.all.filter(e => e.item === n.id).reverse();
     return { ok: true, text: [head, `■${n.title}${id(n)}`, brief(s, v, n), C.around(s, n.id).length && `入っている所: ${names(C.around(s, n.id))}`, C.inside(s, n.id).length && `中: ${names(C.inside(s, n.id))}`, links('to') && `手前: ${links('to')}`, links('from') && `次: ${links('from')}`,
       d && d.node !== n && `先の締切: ${d.node.title} ${wt(d.date)}`, n.size && `所要: ${n.size[0]}〜${n.size[1]}日`, `最後に確かめた日: ${n.checked ? `${n.checked.happened.slice(0, 10)}（${from(n.checked)}）` : `記録なし（情報は${C.idle(n, day)}日前）`}`,
-      `■出来事 ${hist.length}件（新しく積んだ順）`, ...cut(hist.map(e => `- ${e.happened} ${say(s, e)}（${from(e)}${e.source.quote ? `「${e.source.quote}」` : ''}）［${e.id}］${s.dead.has(e.id) ? '※打ち消した' : s.late.has(e.id) ? '※もっと新しい出来事があり、今の状態は変えていない' : e.certainty === 'guess' ? '※推測' : ''}`), 60)].filter(Boolean).join('\n') };
+      n.note && `■本人のメモ\n${n.note}`, `■出来事 ${hist.length}件（新しく積んだ順）`, ...cut(hist.map(e => `- ${e.happened} ${say(s, e)}（${from(e)}${e.source.quote ? `「${e.source.quote}」` : ''}）［${e.id}］${s.dead.has(e.id) ? '※打ち消した' : s.late.has(e.id) ? '※もっと新しい出来事があり、今の状態は変えていない' : e.certainty === 'guess' ? '※推測' : ''}`), 60)].filter(Boolean).join('\n') };
   }
   if (a.find) {
     const q = String(a.find).toLowerCase(), v = C.view(s, day), hit = s.nodes.filter(n => [n.title, n.who, n.owner].some(t => t.toLowerCase().includes(q)));

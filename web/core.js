@@ -21,9 +21,9 @@ const isWhen = v => typeof v === 'string' && isDay(v.slice(0, 10)) && (v.length 
 const isClock = v => /^([01]\d|2[0-3]):[0-5]\d$/.test(v), isOn = v => typeof v === 'string' && (v.length < 17 ? isWhen(v) : v[16] === '-' && isWhen(v.slice(0, 16)) && isClock(v.slice(17)) && v.slice(17) > v.slice(11, 16));
 // 日付だけの出来事は、その日に積んだなら積んだ時刻、後から積んだなら昼とみなす
 const key = e => (e.happened.length > 10 ? e.happened : e.happened === e.recorded.slice(0, 10) ? e.recorded.slice(0, 16) : `${e.happened}T12:00`);
-const GROUP = { done: 'state', reopen: 'state', ask: 'state', reply: 'state', decide: 'state', type: 'type', name: 'title', move: 'in', drop: 'gone', by: 'by', on: 'when', maybe: 'when', top: 'top', owner: 'owner', size: 'size', did: 'did', until: 'until', weekly: 'weekly', me: 'me' };
+const GROUP = { done: 'state', reopen: 'state', ask: 'state', reply: 'state', decide: 'state', type: 'type', name: 'title', move: 'in', drop: 'gone', by: 'by', on: 'when', maybe: 'when', top: 'top', owner: 'owner', size: 'size', did: 'did', until: 'until', weekly: 'weekly', me: 'me', note: 'note' };
 const slot = e => (e.kind === 'link' || e.kind === 'unlink' ? `link:${e.data.to}` : GROUP[e.kind]);
-export const KIND = { conflict: '食い違いがあった', make: '作った', name: '名前を変えた', move: '移した', link: 'つないだ', unlink: '線を外した', drop: 'やめた', by: '締切', on: '決まった日', maybe: '候補', top: '最優先', type: '種類', owner: '担当者', size: '所要の幅', me: '自分の名前を決めた', until: 'いつまで待つか', weekly: '毎週の時間', done: '終わった', reopen: '開き直した', ask: '相手に渡した', reply: '返事が来た', decide: '決まった', did: '今日やった', check: '確かめた', void: '打ち消した', settle: '確かめることに答えた' };
+export const KIND = { conflict: '食い違いがあった', make: '作った', name: '名前を変えた', move: '移した', link: 'つないだ', unlink: '線を外した', drop: 'やめた', by: '締切', on: '決まった日', maybe: '候補', top: '最優先', type: '種類', owner: '担当者', size: '所要の幅', me: '自分の名前を決めた', note: 'メモ', until: 'いつまで待つか', weekly: '毎週の時間', done: '終わった', reopen: '開き直した', ask: '相手に渡した', reply: '返事が来た', decide: '決まった', did: '今日やった', check: '確かめた', void: '打ち消した', settle: '確かめることに答えた' };
 export const TYPE = { task: 'やること', wait: '待ち', wish: 'いつか', habit: '習慣', block: '使えない時間' };
 export const SURE = { said: '本人の発言', record: '記録', guess: '推測' };
 
@@ -35,7 +35,7 @@ export function build(events) {
   const real = live.filter(e => e.certainty !== 'guess');
   const nodes = [], byId = new Map(), links = [], late = new Set(), top = new Map();
   for (const e of real) if (e.kind === 'make' && !byId.has(e.item)) {
-    const n = { id: e.item, title: e.data.title, kind: e.data.kind ?? 'task', in: e.data.in ?? null, by: '', on: [], maybe: [], top: false, who: e.data.who ?? '', owner: e.data.owner ?? '', size: null, until: null, weekly: null, done: false, doneAt: '', result: '', did: '', asked: false, checked: null, since: e.happened.slice(0, 10), gone: false, made: e, last: e };
+    const n = { id: e.item, title: e.data.title, kind: e.data.kind ?? 'task', in: e.data.in ?? null, by: '', on: [], maybe: [], top: false, who: e.data.who ?? '', owner: e.data.owner ?? '', size: null, until: null, weekly: null, done: false, doneAt: '', result: '', note: '', did: '', asked: false, checked: null, since: e.happened.slice(0, 10), gone: false, made: e, last: e };
     nodes.push(n); byId.set(n.id, n);
   }
   const order = [...real].filter(e => e.kind !== 'make').sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : a.seq - b.seq));
@@ -43,7 +43,7 @@ export function build(events) {
   for (const e of order) {
     if (e.kind === 'me') { Object.assign(me, e.data, { set: true }); continue; }
     const n = byId.get(e.item), d = e.data ?? {}; if (!n) continue;
-    if (e.kind !== 'conflict' && (key(e) >= key(n.last) || n.last.kind === 'make')) n.last = e;
+    if (e.kind !== 'conflict' && e.kind !== 'note' && (key(e) >= key(n.last) || n.last.kind === 'make')) n.last = e;
     const g = slot(e), k = `${e.item}/${g}`;
     if (g) { const was = top.get(k) ?? []; for (const p of was) if (p.seq > e.seq) late.add(p.id); top.set(k, [...was, e]); } // 後から届いたが、もっと新しい出来事が既にあった
     switch (e.kind) {
@@ -55,6 +55,7 @@ export function build(events) {
       case 'by': n.by = d.day ?? ''; break;
       case 'on': n.on = [...(d.days ?? [])].sort(); if (n.on.length) n.maybe = []; break;
       case 'maybe': n.maybe = d.spans ?? []; if (n.maybe.length) n.on = []; break;
+      case 'note': n.note = d.text; break;
       case 'top': n.top = !!d.yes; break;
       case 'type': if (d.kind === 'wait' && n.kind !== 'wait') { n.since = e.happened.slice(0, 10); n.asked = true; } n.kind = d.kind; if (d.kind === 'habit') n.done = false; if (d.who !== undefined) n.who = d.who; break;
       case 'owner': n.owner = d.who ?? ''; break;
@@ -273,6 +274,7 @@ function words(s, e) {
     case 'conflict': return `食い違い: ${d.text}`;
     case 'on': return d.days?.length ? `${daysText(d.days)}に決まった` : '決まった日を外した';
     case 'maybe': return d.spans?.length ? `候補は${d.spans.map(spanText).join('か')}` : '候補をやめた';
+    case 'note': return d.text ? `メモ: ${d.text.replace(/\s+/g, ' ').slice(0, 60)}${d.text.length > 60 ? '…' : ''}` : 'メモを消した';
     case 'top': return d.yes ? '最優先の印を付けた' : '最優先の印を外した';
     case 'type': return `種類を「${TYPE[d.kind]}」にした`;
     case 'owner': return d.who ? `担当は${d.who}` : '担当を外した';
@@ -296,6 +298,7 @@ const SHAPE = {
   by: d => d.day !== '' && !isWhen(d.day) && DAYS,
   on: d => !(Array.isArray(d.days) && d.days.length <= 100 && d.days.every(isOn)) && `${DAYS}終わりの時刻は 2026-12-28T16:00-17:00、続く日は100日までです。`,
   maybe: d => !(Array.isArray(d.spans) && d.spans.length <= 10 && d.spans.every(p => Array.isArray(p) && p.length === 2 && (p[0] || p[1]) && p.every(x => x === '' || isDay(x)) && !(p[0] && p[1] && p[0] > p[1]))) && `候補の形が違います。${DAYS}`,
+  note: d => !(typeof d.text === 'string' && d.text.length <= 5000 && !/[\u0000-\u0009\u000b-\u001f]/.test(d.text)) && 'メモは5000文字までです。',
   top: d => typeof d.yes !== 'boolean' && '最優先の印を付けるか外すかを書いてください。',
   type: d => (!Object.hasOwn(TYPE, d.kind ?? '') || !maybeLine(d.who, 40)) && KINDS,
   until: d => !((!d.day || isWhen(d.day)) && maybeLine(d.then, 80)) && `いつまで待つか（day）と、来なければどうするか（then、80文字まで）を書いてください。${DAYS}`,

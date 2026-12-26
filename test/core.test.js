@@ -201,3 +201,10 @@ test('極限の場面: 200件に、割り込み10件と、古い情報5件が混
   const v = C.view(C.build(ev), T); assert.equal(errors, 0); assert.equal(v.waits.length, v0.waits.length - 5 + v.waits.filter(w => !v0.waits.some(o => o.n.id === w.n.id)).length); assert.ok(waits.every(w => !v.waits.some(x => x.n.id === w.n.id)));
   assert.deepEqual(v.clash.map(c => c.date), v0.clash.map(c => c.date)); assert.ok(v.now[0].rank <= v0.now[0].rank);
 });
+test('実例: 考えたことをメモに書ける。最後の出来事や放置の日数は変わらず、Museは読めるが書けない', () => {
+  const b = book([['v', { at: ago(5) }]]), last = find(b, 'v').last.id; b.put([{ kind: 'note', item: 'v', data: { text: '音が小さい\n先に3本だけ見る' } }], screen);
+  const n = find(b, 'v'); assert.equal(n.note, '音が小さい\n先に3本だけ見る'); assert.equal(n.last.id, last); assert.equal(C.idle(n, T), 5);
+  assert.match(look(b.s, { item: 'v' }, NOW).text, /■本人のメモ\n音が小さい\n先に3本だけ見る/);
+  b.put([{ kind: 'note', item: 'v', data: { text: '書き直した' } }], screen); b.put([{ kind: 'void', data: { ids: C.undoable(b.s, 'me').ids } }], screen); assert.match(find(b, 'v').note, /3本だけ/);
+  assert.equal(C.add(b.ev, [{ kind: 'note', item: 'v', data: { text: 'あ'.repeat(5001) } }], screen, { now: NOW }).ok, false);
+});
