@@ -19,6 +19,7 @@ const api = async (p) =>
 const openFreeMap = async (target) => {
   await target.click('[data-tab=map]');
   await target.click('[data-map-mode=free]');
+  await target.click('.levels >> text=項目');
 };
 const check = async (name, fn) => {
   try {
@@ -147,6 +148,7 @@ try {
       const state = await saved();
       assert.equal(state.me.show, '甲野');
       await page.reload({waitUntil: 'domcontentloaded'});
+      await page.click('[data-tab=todo]');
       await page.waitForSelector('#page .item-row >> text=申請書を送る');
       assert.ok(!(await page.isVisible('#welcome')));
       // もう一度見られる。全部とばしても、何も積まない
@@ -307,7 +309,7 @@ try {
     'つながらない間に置いたものは、つながったら送られ、開き直しても残る',
     async () => {
       await page.context().setOffline(true);
-      await twice(300, 160);
+      await twice(300, 195);
       await page.keyboard.type('圏外で置いた');
       await page.keyboard.press('Enter');
       await until(
@@ -324,6 +326,7 @@ try {
         '送られない',
       );
       await page.reload({waitUntil: 'domcontentloaded'});
+      await page.click('[data-tab=todo]');
       await page.waitForSelector('#page .item-row >> text=圏外で置いた');
       await openFreeMap(page);
       await page.waitForSelector('.node >> text=圏外で置いた');
@@ -372,9 +375,8 @@ try {
         '時刻が残らない',
       );
       await page.click('#panel-close');
-      await page.click('[data-tab=todo]');
-      await page.click('[data-fold=decide] summary');
-      await page.click('[data-action^="yes:"]');
+      await page.click('#ask-button');
+      await page.click('[data-action^="ask-yes:"]');
       await until(
         async () => (await saved()).nodes.some((n) => n.title === '推測の項目'),
         '「そう」で項目にならない',
@@ -382,7 +384,7 @@ try {
       await page.click('#settings-button');
       for (let i = 0; i < 2; i++) {
         const s = await saved();
-        await page.click('[data-action=undo]');
+        await page.click('#toast button');
         await until(async () => (await saved()).seq > s.seq, '戻らない');
       }
       await page.reload({waitUntil: 'domcontentloaded'});
@@ -446,7 +448,7 @@ try {
       );
       const state = await saved();
       await page.click('#settings-button');
-      await page.click('[data-action=undo]');
+      await page.click('#toast button');
       await until(async () => (await saved()).seq > state.seq, '戻らない');
       await page.click('#panel-close');
       await openFreeMap(page);
@@ -515,7 +517,7 @@ try {
       );
       await page.click('#panel-close');
       await page.click('#settings-button');
-      await page.click('[data-action=undo]');
+      await page.click('#toast button');
       await page.click('#panel-close');
       await until(
         async () => !core.findItem(await saved(), id).note,
@@ -533,7 +535,7 @@ try {
         page.click('[data-action=export-json]'),
       ]);
       assert.match(download.suggestedFilename(), /\.json$/);
-      await page.click('[data-action=undo]');
+      await page.click('#toast button');
       await until(
         async () =>
           !(await saved()).nodes.some((n) => n.title === '圏外で置いた'),
@@ -644,6 +646,7 @@ try {
         {certainty: 'guess'},
       );
       await page.reload({waitUntil: 'domcontentloaded'});
+      await page.click('[data-tab=todo]');
       await page.waitForSelector('#page .item-row >> text=返事待ち0');
       await wait(300);
       await snap(page, 'todo');
@@ -651,6 +654,7 @@ try {
         await page.locator('.three-columns h3').allTextContents(),
         ['今日やること', '待っていること', '決めること'],
       );
+      assert.equal(await page.innerText('#ask-button'), '確かめること6件');
       assert.ok(
         await inView(
           '.three-columns h3, .three-columns section > .item-row, .three-columns .check-row, .three-columns section > .highlight',
@@ -692,7 +696,7 @@ try {
         async () => (await saved()).nodes.some((n) => n.title === '書きかけ'),
         '入らない',
       );
-      assert.match(await page.textContent('#toast'), /追加しました。戻す/);
+      assert.match(await page.textContent('#toast'), /追加しました/);
       await page.click('#toast button');
       await until(
         async () => !(await saved()).nodes.some((n) => n.title === '書きかけ'),
@@ -718,11 +722,11 @@ try {
       await page.click('.card >> text=学会の発表');
       assert.deepEqual(
         await page.locator('.three-columns h3').allTextContents(),
-        ['今日やること', '待っていること', '決めること'],
+        ['今日やること', '待っていること'],
       );
       await snap(page, 'project1');
       await page.click('.card >> text=予稿');
-      assert.equal(await page.locator('.three-columns h3').count(), 3);
+      assert.equal(await page.locator('.three-columns h3').count(), 2);
       assert.match(
         await page.textContent('.breadcrumbs'),
         /プロジェクト›学会の発表/,
@@ -737,7 +741,9 @@ try {
       const words = async () =>
         (
           await page
-            .locator('nav button, header button, #map-tools button')
+            .locator(
+              'nav button, header button, #map-tools button, #add-button',
+            )
             .allTextContents()
         ).map((t) => t.trim());
       for (const text of ['todo', 'project', 'plan']) {
@@ -761,12 +767,13 @@ try {
         (await words()).sort(),
         [
           '設定',
+          '使い方',
+          '人',
+          '順番',
+          '人を足す',
+          '確かめること6件',
           '全体',
-          '見かた',
-          '人ごと',
-          '道すじ',
-          '自由',
-          'わたし',
+          '今日',
           'プロジェクト',
           '予定',
           '地図',
@@ -795,12 +802,12 @@ try {
         [true, []],
         '字か、ボタンが重なる',
       );
-      await page.click('#fit-button');
+      await page.click('.levels >> text=次にやること');
       await wait(100);
       await snap(page, 'far');
       assert.ok(
         await page.evaluate(() =>
-          [...document.querySelectorAll('.node b, .box b')].every(
+          [...document.querySelectorAll('.group b, .group span')].every(
             (e) =>
               parseFloat(getComputedStyle(e).fontSize) *
                 new DOMMatrix(
@@ -814,7 +821,7 @@ try {
       await page.click('#legend-button');
       assert.match(
         await page.textContent('#panel-body'),
-        /点線: ほかの人の番.*矢印/s,
+        /線を引くと、順番.*点線: ほかの人の番/s,
       );
       await snap(page, 'help');
       await page.click('#panel-close');
@@ -971,7 +978,7 @@ try {
     ]);
   });
   await check(
-    '今日は無理な時は「明日にする」、始められない時は「小さく分ける」、思いつきが多い時は「続けて追加」',
+    '今日は無理な時は「明日にする」、始められない時は「中に足す」、思いつきが多い時は「続けて追加」',
     async () => {
       const first = phone.locator('.check-row .item-row >> text=とても長い');
       const title = await first.first().textContent();
@@ -985,7 +992,7 @@ try {
       await phone.click('#toast button');
       await wait(300);
       await phone.locator('.check-row .item-row >> text=面談').click();
-      await phone.click('text=小さく分ける');
+      await phone.click('text=中に足す');
       await phone.keyboard.type('最初の一歩');
       await phone.click('#add-form .primary');
       await phone.click('#add-button');
@@ -1078,7 +1085,7 @@ try {
     async () => {
       await lost.click('[data-tab=plan]');
       await lost.click('[data-action="span:1"]');
-      assert.match(await read(), /ほかに今できることが3件/);
+      assert.match(await read(), /なし・今できる 3件/);
       await lost.click('[data-tab=project]');
       const card = (name) =>
         lost.innerText(`.card >> text=${name} >> xpath=..`);
@@ -1127,12 +1134,10 @@ try {
         '保存の合図がない',
       );
       await lost.click('#panel-close');
-      await lost.click('#settings-button');
       assert.match(
-        await lost.innerText('#panel-body'),
-        /直前の操作\s+今日 \d\d:\d\d\s+「紙を捨てる」/,
+        await lost.innerText('#toast'),
+        /^\d\d:\d\d\s*「紙を捨てる」/,
       );
-      await lost.click('#panel-close');
     },
   );
   await check('幅360でも横にはみ出さず、画面に誤りは出ていない', async () => {

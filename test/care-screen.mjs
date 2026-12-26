@@ -96,7 +96,7 @@ try {
       assert.equal(await page.locator('.one h2').count(), 1);
       assert.match(
         await text(),
-        /しまってあるもの: 今日の分 2件、ほかにできること 1件。消えていません/,
+        /ほかに: 今日の分 2件、ほかにできること 1件。消えていません/,
       );
       await page.waitForTimeout(300);
       await snap('one');
@@ -173,7 +173,7 @@ try {
     '調子が崩れかけた時: 前に書いた控えと電話がすぐ読める。病名は言わず、Museの道具には出ない',
     async () => {
       await page.click('#settings-button');
-      await page.click('text=調子の控えを開く');
+      await page.click('text=調子のメモを開く');
       await snap('care-empty');
       await page.fill('[data-care=who]', '姉 090-0000-0000');
       await page.fill('[data-care=signs]', 'ひみつのしるし');
@@ -237,9 +237,10 @@ try {
       );
       await context.setOffline(true);
       await page.reload({waitUntil: 'domcontentloaded'});
+      await page.click('[data-tab=todo]');
       await page.waitForSelector('#page .item-row');
       await page.click('#settings-button');
-      await page.click('text=調子の控えを開く');
+      await page.click('text=調子のメモを開く');
       assert.match(await page.innerText('.care-text >> nth=0'), /姉/);
       await page.click('#panel-close');
       await context.setOffline(false);

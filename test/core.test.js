@@ -10,7 +10,10 @@ import {
   groupByPerson,
   layoutPeople,
   listLikely,
+  findSamePerson,
+  readNames,
 } from '../web/people.js';
+import {readLine} from '../web/quick.js';
 import {look, change, undo} from '../worker/muse.js';
 import {
   TEST_NOW,
@@ -1568,5 +1571,52 @@ test('人の地図: 置いた所は動かさず、まだのものは空いた所
   const kept = lay([], {'': {x: 900, y: -300}}, {[far]: {x: 40, y: 500}});
   assert.deepEqual(kept.people.get(''), {x: 900, y: -300});
   assert.deepEqual(kept.tasks.get(far), {x: 940, y: 200, name: ''});
-  assert.ok(kept.folds.get('').count > 0);
+  // 読めない札を並べる代わりに、しまった数を人の所に出す
+  assert.ok(kept.counts.get('') > 0);
+});
+test('人: 題の「〇〇さん」から名前を取り出す。人ではない言葉は取らない', () => {
+  for (const [title, names] of [
+    ['さくらさんに本を返す', ['さくらさん']],
+    ['本をももさんへ返す', ['ももさん']],
+    ['駅からはなさんに電話', ['はなさん']],
+    ['にしのさんと会う', ['にしのさん']],
+    ['資料をにしのさんへ', ['にしのさん']],
+    ['明日甲野先生と面談', ['甲野先生']],
+    ['アンナさん、丙川さんに連絡', ['アンナさん', '丙川さん']],
+    ['みなさんへたくさん配る', []],
+    ['お客さんの名簿', []],
+    ['本屋さんに寄る', []],
+  ]) {
+    assert.deepEqual(readNames(title), names, title);
+  }
+});
+test('人: 書き方が違っても1人。姓が同じ人が2人いる時は、勝手にまとめない', () => {
+  assert.equal(findSamePerson(['鈴木 一郎'], '鈴木さん'), '鈴木 一郎');
+  assert.equal(findSamePerson(['甲さん'], '甲（営業）'), '甲さん');
+  assert.equal(findSamePerson(['渡邊先生'], '渡辺'), '渡邊先生');
+  assert.equal(
+    findSamePerson(['鈴木 一郎', '鈴木 花子'], '鈴木さん'),
+    undefined,
+  );
+  assert.equal(findSamePerson(['さくらさん'], 'さくらこさん'), undefined);
+});
+test('1行で足す: 締切と相手を読み取り、迷う書き方は題に残す', () => {
+  const state = core.buildState([]);
+  // 2026-12-26 は土曜日
+  for (const [line, title, due] of [
+    ['甲さんに図を送る 金曜まで', '甲さんに図を送る', '2027-01-01'],
+    ['明日までに家賃を払う', '家賃を払う', '2026-12-27'],
+    ['1/5 会費を送る', '会費を送る', '2027-01-05'],
+    ['報告 来週火曜 15時', '報告', '2026-12-29T15:00'],
+    ['5日間の旅の支度', '5日間の旅の支度', ''],
+    ['1/2サイズに切る', '1/2サイズに切る', ''],
+    ['日曜大工の道具を買う', '日曜大工の道具を買う', ''],
+    ['2/30まで', '2/30まで', ''],
+    ['明日', '明日', ''],
+  ]) {
+    const read = readLine(line, state, '2026-12-26');
+    assert.deepEqual([read.title, read.by], [title, due], line);
+  }
+  const wait = readLine('甲さんの返事待ち', state, '2026-12-26');
+  assert.deepEqual([wait.who, wait.isWait], ['甲さん', true]);
 });

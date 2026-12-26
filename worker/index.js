@@ -8,7 +8,7 @@ import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {WebStandardStreamableHTTPServerTransport} from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import {z} from 'zod';
 import * as core from '../web/core.js';
-import {look, change, undo, PARTS} from './muse.js';
+import {add, look, change, undo, PARTS} from './muse.js';
 import {ABOUT} from './about.js';
 import {ask} from './request.js';
 import page from './page.js';
@@ -81,6 +81,17 @@ export class Book extends DurableObject {
    */
   change(a) {
     const {save, ...r} = change(this.events, this.state, a);
+    if (save) {
+      this.save(save);
+    }
+    return r;
+  }
+  /**
+   * Museから、新しいタスクを足す。
+   * @param {*} a
+   */
+  addTasks(a) {
+    const {save, ...r} = add(this.events, this.state, a);
     if (save) {
       this.save(save);
     }
@@ -452,6 +463,47 @@ function createMcpServer(env) {
       annotations: {readOnlyHint: true, openWorldHint: false},
     },
     async (a) => out(await getBook(env).look(a)),
+  );
+  server.registerTool(
+    'add',
+    {
+      title: '足す',
+      description:
+        '新しいタスクを足す。look を先に呼ばなくてよい。要るのは title だけ。担当は本人になる。1つを後から分ける時は、in に元の項目の名前を書いて、分けた分を並べる。すでにあるものを変える時は change。',
+      inputSchema: {
+        items: z
+          .array(
+            z.strictObject({
+              title: z.string().min(1).describe('何をするか。日付は by へ'),
+              who: z.string().optional().describe('相手の名前'),
+              waiting: z
+                .boolean()
+                .optional()
+                .describe('who の返事を待っているなら true'),
+              by: z
+                .string()
+                .optional()
+                .describe('締切。2027-01-11 か 2027-01-11T07:59'),
+              on: z
+                .string()
+                .optional()
+                .describe('決まった日。2026-12-28 か 2026-12-28T16:00-17:00'),
+              in: z.string().optional().describe('入れる先の名前か番号'),
+              guess: z.boolean().optional().describe('推測なら true'),
+            }),
+          )
+          .min(1)
+          .max(40),
+        said: z.string().optional().describe('本人の言葉。1行'),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    async (a) => out(await getBook(env).addTasks(a)),
   );
   server.registerTool(
     'change',

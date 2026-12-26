@@ -958,7 +958,8 @@ export function getStatus(state, node, day = getToday()) {
   }
   const kids = getChildren(state, node.id);
   const must = kids.filter((k) => isCompletable(k) && !isSkipped(state, k));
-  if (kids.length) {
+  // 返事待ちは、中に小さいことを入れても、返事が来るまで待ちのまま
+  if (kids.length && node.kind !== 'wait') {
     return must.length && must.every((k) => k.done) ? 'check' : 'open';
   }
   return node.kind === 'wait'

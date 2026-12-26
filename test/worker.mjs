@@ -112,14 +112,14 @@ try {
     assert.equal(snapshot.events.length, result.events.length);
     assert.deepEqual(snapshot.layout, [{item: 'g-v', x: 10, y: 20}]);
   });
-  await check('鍵をそのまま使ってつながり、道具は4つ', async () => {
+  await check('鍵をそのまま使ってつながり、道具は5つ', async () => {
     client = await connect({
       requestInit: {headers: {authorization: `Bearer ${KEY}`}},
     });
     assert.match(client.getInstructions(), /決めるのは本人/);
     assert.deepEqual(
       (await client.listTools()).tools.map((t) => t.name),
-      ['look', 'change', 'undo', 'request'],
+      ['look', 'add', 'change', 'undo', 'request'],
     );
     const text = (await call(client, 'look')).text;
     assert.match(text, /乙さん 8日 待つもの/);
@@ -129,7 +129,7 @@ try {
       headers: {...bearer, accept: 'application/json'},
       body: JSON.stringify({jsonrpc: '2.0', id: 1, method: 'tools/list'}),
     });
-    assert.equal((await result.json()).result.tools.length, 4);
+    assert.equal((await result.json()).result.tools.length, 5);
   });
   await check('Museが積み、試し、戻す', async () => {
     const events = [

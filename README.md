@@ -69,14 +69,14 @@ Scan the QR code. The welcome screen asks for your name and your first task, the
 
 | Tab | What it shows |
 |---|---|
-| わたし (Me) | Today's tasks, people you are waiting for, and open decisions |
+| 今日 (Today) | Today's tasks, people you are waiting for, and open decisions |
 | プロジェクト (Projects) | The same three lists for each project, at any depth |
 | 予定 (Schedule) | One day, a week, a month, or everything up to the last deadline |
-| 地図 (Map) | A directed graph from what you can do now down to the goal. A second view lets you place items freely, double-tap to add and drag to connect |
+| 地図 (Map) | Three views. People: tasks placed near the person they concern. Whole: deadlines, then next steps, then items as you zoom in; double-tap to add, drag to connect. Order: a directed graph from what you can do now down to the goal |
 
-**1つずつ見る** (One at a time) on the Me tab hides everything but one task. **調子の控え** (Notes for low days), in Settings, keeps your own plan and phone numbers; the assistant's tools do not show it.
+**1つずつ見る** (One at a time) on the Today tab hides everything but one task. **調子のメモ** (Notes for low days), in Settings, keeps your own plan and phone numbers; the assistant's tools do not show it.
 
-**＋ 追加** (Add) is on every tab. **設定** (Settings) has undo, history, export, and your links.
+**＋ 追加** (Add) and **戻す** (Undo) are on every tab. Type one line, such as 「甲さんに図を送る 金曜まで」, and the due date and person are filled in. **設定** (Settings) has history, export, and your links.
 
 ## MCP tools
 
@@ -85,6 +85,7 @@ Give your assistant the link ending in `/m/…` as a remote MCP server (Streamab
 | Tool | Purpose |
 |---|---|
 | `look` | Read the current state, one item's history, today, or the week |
+| `add` | Add new tasks in one call. Only a title is needed; also splits an existing task |
 | `change` | Add events with a source and a certainty: `said`, `record`, or `guess` |
 | `undo` | Cancel the assistant's last change |
 | `request` | Send a bug report or an idea to the maintainer |

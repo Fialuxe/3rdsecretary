@@ -183,14 +183,13 @@ try {
         await card(phone, 'read').getAttribute('aria-label'),
         /甲さん。待ち/,
       );
-      assert.ok(await phone.isVisible('#move-hint'));
       assert.equal(await countOverlaps(phone), 0);
       assert.ok(
         await phone.evaluate(
           () => document.querySelector('#map-tools').scrollWidth <= innerWidth,
         ),
       );
-      await phone.click('#fit-button');
+      await phone.click('[data-map-mode=people]');
       await snap(phone, 'people-whole');
     },
   );
@@ -209,7 +208,7 @@ try {
       );
       assert.deepEqual(await gapOf(person(phone, '甲さん'), mail), before);
       // 一度動かせたら、案内は消える。人も「戻す」で元の所へ戻る
-      assert.ok(!(await phone.isVisible('#move-hint')));
+      assert.match(await phone.innerText('#toast'), /動かした/);
       await phone.click('#toast button');
       const back = await centerOf(person(phone, '甲さん'));
       assert.ok(Math.hypot(back.x - from.x, back.y - from.y) < 2);
@@ -251,7 +250,7 @@ try {
   await check(
     '人ごとに整理する時: タスクをほかの人の近くに置くと、線が付け替わる。返事待ちは、わたしには移らない',
     async () => {
-      await phone.click('#fit-button');
+      await phone.click('[data-map-mode=people]');
       const to = await centerOf(person(phone, '丙川'));
       const from = await centerOf(card(phone, 'room'));
       const home = await gapOf(person(phone, '乙山'), card(phone, 'room'));
@@ -299,9 +298,9 @@ try {
     async () => {
       await person(phone, '乙山').press('Enter');
       const text = await phone.innerText('#panel-body');
-      assert.match(text, /乙山が抱えている[\s\S]*名簿を作る/);
+      assert.match(text, /乙山のタスク[\s\S]*名簿を作る/);
       await snap(phone, 'people-person');
-      await phone.click('text=乙山が抱えていることを足す');
+      await phone.click('text=乙山に任せたタスクを足す');
       await phone.fill('#add-name', '鍵を受け取る');
       await phone.press('#add-name', 'Enter');
       await phone.waitForTimeout(300);
@@ -325,11 +324,8 @@ try {
         JSON.stringify(spot),
       );
       await phone.touchscreen.tap(spot.x, spot.y);
-      await phone.click('text=わたしがやることを足す');
-      assert.match(
-        await phone.innerText('#panel-body'),
-        /丁さんのことで、わたしがやること/,
-      );
+      await phone.click('text=丁さんとのタスクを足す');
+      assert.match(await phone.innerText('#panel-body'), /丁さんとのこと/);
       await phone.fill('#add-name', 'お礼を書く');
       await phone.press('#add-name', 'Enter');
       await phone.waitForSelector('.node[data-near="丁さん"]');
@@ -338,7 +334,7 @@ try {
   );
   await check('広い画面: マウスでも、人とタスクを動かせる', async () => {
     const desktop = await open({width: 1280, height: 860});
-    await desktop.click('#fit-button');
+    await desktop.click('[data-map-mode=people]');
     await snap(desktop, 'people-wide');
     const from = await centerOf(card(desktop, 'rent'));
     const to = await centerOf(person(desktop, '乙山'));

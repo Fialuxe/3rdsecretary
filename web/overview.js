@@ -48,14 +48,15 @@ export function listGroups(state, view, scope) {
       );
     const next = all.filter((x) => x.status in rank).slice(0, 3);
     const dates = [...(node ? [node] : []), ...items]
-      .flatMap((n) => {
+      .flatMap((item) => {
         const date =
-          n.by || (n.on.find((d) => d >= view.day) ?? n.on.at(-1) ?? '');
+          item.by ||
+          (item.on.find((d) => d >= view.day) ?? item.on.at(-1) ?? '');
         return date
           ? [
               {
                 date,
-                title: n.title,
+                title: item.title,
                 left: core.countDaysBetween(view.day, date),
               },
             ]

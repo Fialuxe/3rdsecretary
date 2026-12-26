@@ -202,7 +202,7 @@ try {
       assert.equal(await phone.locator('.stop').count(), 13);
       assert.match(await phone.innerText('#path'), /つながりのないもの 1件/);
       await phone.click('[data-map-mode=free]');
-      await phone.waitForSelector('.node');
+      await phone.waitForSelector('.ridge, .node');
       await phone.click('[data-map-mode=path]');
       await phone.waitForSelector('.stop');
     },

@@ -3,7 +3,7 @@
  */
 
 import * as core from '../web/core.js';
-import {listNames, toPersonKey} from '../web/people.js';
+import {findSamePerson, listNames} from '../web/people.js';
 const {
   findItem: find,
   formatDateTime: formatDateTime,
@@ -778,6 +778,12 @@ function parseEvents(state, list) {
       ? {id: made.get(v)}
       : ((p) => (p.node ? {id: p.node.id} : p))(resolveItem(state, v));
   for (const [index, x] of list.entries()) {
+    // 作る時に日付も書いてくることがある。黙って捨てずに、締切や決まった日として積む
+    if (x.what === 'make' && /^\d{4}-\d/.test(x.by ?? '')) {
+      return {
+        bad: `${index + 1}件目: by は、だれが言ったかです。締切は day に書いてください。`,
+      };
+    }
     const operation = {
       kind: x.what,
       happened: toJapanTime(x.happened),
@@ -888,6 +894,16 @@ function parseEvents(state, list) {
       }
     }
     ops.push(operation);
+    if (x.what === 'make' && x.day) {
+      ops.push({...operation, kind: 'by', data: {day: toJapanTime(x.day)}});
+    }
+    if (x.what === 'make' && x.days?.length) {
+      ops.push({
+        ...operation,
+        kind: 'on',
+        data: {days: x.days.flatMap(expandDates)},
+      });
+    }
   }
   return {ops};
 }
@@ -1154,9 +1170,7 @@ export function add(events, state, request, now = Date.now()) {
     known.set(key, title);
     const written = String(x.who ?? '').trim();
     // 前からある人なら、書き方をそろえる。同じ人が2人に分かれない
-    const who =
-      names.find((name) => toPersonKey(name) === toPersonKey(written)) ??
-      written;
+    const who = findSamePerson(names, written) ?? written;
     const item = `add-${index}`;
     const certainty = x.guess ? 'guess' : undefined;
     list.push({
@@ -1204,10 +1218,10 @@ export function add(events, state, request, now = Date.now()) {
     return result;
   }
   const made = result.save.filter((e) => e.kind === 'make');
-  const lines = made.map((e) => {
-    const {title, who, kind} = e.data;
+  const lines = made.map((event) => {
+    const {title, who, kind} = event.data;
     const dates = result.save
-      .filter((d) => d.item === e.item && d.kind !== 'make')
+      .filter((d) => d.item === event.item && d.kind !== 'make')
       .map((d) =>
         d.kind === 'by'
           ? `${core.formatDateTime(d.data.day)}まで`
@@ -1217,7 +1231,7 @@ export function add(events, state, request, now = Date.now()) {
       title,
       who && (kind === 'wait' ? `${who}を待っている` : `${who}のこと`),
       ...dates,
-      e.certainty === 'guess' && '推測なので「確かめること」へ',
+      event.certainty === 'guess' && '推測なので「確かめること」へ',
     ]
       .filter(Boolean)
       .join('。')}`;

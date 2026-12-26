@@ -14,21 +14,32 @@
   <body>
     <header>
       <h1>Acasic</h1>
+      <input
+        id="find"
+        type="search"
+        aria-label="探す"
+        placeholder="探す"
+        autocomplete="off"
+        enterkeyhint="search"
+      />
+      <span id="ask-slot" class="ask-slot"></span>
       <span
         id="connection-status"
         class="connection-status"
         role="status"
-      ></span
-      ><span id="news-slot" class="news-slot"></span>
+      ></span>
       <button id="settings-button">設定</button>
     </header>
+    <div id="news-slot" class="news-slot"></div>
+    <div id="found" class="found" hidden></div>
     <div id="map-tools" class="map-tools">
-      <button data-map-mode="people">人ごと</button
-      ><button data-map-mode="path">道すじ</button
-      ><button data-map-mode="free">自由</button
-      ><button id="fit-button">全体</button
-      ><button id="legend-button">見かた</button>
+      <button data-map-mode="people">人</button
+      ><button data-map-mode="free">全体</button
+      ><button data-map-mode="path">順番</button
+      ><button id="person-button">人を足す</button
+      ><button id="legend-button">使い方</button>
     </div>
+    <div id="map-bar" class="map-bar"></div>
     <section id="welcome" class="welcome" aria-label="はじめの案内"></section>
     <main>
       <div id="page" class="page"></div>
@@ -47,8 +58,12 @@
           />
         </form>
       </div>
-      <p id="move-hint" class="move-hint">長く押すと、動かせます</p>
-      <button id="person-button" class="person-button">＋ 人</button>
+      <button
+        id="minimap"
+        class="minimap"
+        aria-label="今見ている所"
+        hidden
+      ></button>
       <aside id="panel" aria-live="polite">
         <div id="panel-header" class="panel-header">
           <h2 id="panel-title"></h2>
@@ -57,12 +72,31 @@
         <div id="panel-body" class="panel-body"></div>
       </aside>
     </main>
-    <div id="toast" class="toast" role="status"></div>
+    <div class="band">
+      <div id="toast" class="toast" role="status"></div>
+      <button id="add-button" class="primary">＋ 追加</button>
+    </div>
     <nav>
-      <button data-tab="todo">わたし</button
-      ><button data-tab="project">プロジェクト</button
-      ><button data-tab="plan">予定</button><button data-tab="map">地図</button
-      ><button id="add-button" class="primary">＋ 追加</button>
+      <button data-tab="todo">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 12l5 5L20 6" /></svg
+        >今日
+      </button>
+      <button data-tab="project">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M3 6h7l2 2h9v11H3z" /></svg
+        >プロジェクト
+      </button>
+      <button data-tab="plan">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4" /></svg
+        >予定
+      </button>
+      <button data-tab="map">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14M15 6v14" /></svg
+        >地図
+      </button>
     </nav>
     <script type="module" src="app.js"></script>
   </body>

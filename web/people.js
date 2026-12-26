@@ -11,17 +11,119 @@ import * as core from './core.js';
  */
 
 /** 名前の後ろに付く呼び方。付けても付けなくても、同じ人とみなす。 */
-const NAME_ENDINGS = ['さん', 'さま', '様', 'くん', '君', 'ちゃん', '先生'];
+const NAME_ENDINGS = [
+  'さん',
+  'さま',
+  '様',
+  'くん',
+  '君',
+  'ちゃん',
+  '准教授',
+  '教授',
+  '先生',
+  '先輩',
+  '氏',
+  '殿',
+];
 const HONORIFIC = new RegExp(`(${NAME_ENDINGS.join('|')})$`);
+/** 同じ人の名前で、書き分けられることが多い字。 */
+const VARIANTS = {
+  冨: '富',
+  髙: '高',
+  﨑: '崎',
+  邊: '辺',
+  邉: '辺',
+  澤: '沢',
+  齋: '斉',
+  斎: '斉',
+  齊: '斉',
+  濱: '浜',
+  濵: '浜',
+  嶋: '島',
+  廣: '広',
+  國: '国',
+};
+/** 本人が「人ではない」とした名前。 */
+export const notPeople = new Set();
 /**
- * 同じ人かどうかを比べるための形にする。
+ * 同じ人かどうかを比べるための形にする。呼び方、かっこ書き、空白、字の違いを無視する。
  * @param {string} name
  * @return {string}
  */
 export const toPersonKey = (name) => {
-  const text = name.normalize('NFKC').trim().toLowerCase();
-  return text.replace(HONORIFIC, '') || text;
+  const text = name
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[（(【[].*$/, '')
+    .replace(/\s+/g, '')
+    .replace(/./gu, (c) => VARIANTS[c] ?? c);
+  return text.replace(HONORIFIC, '').replace(HONORIFIC, '') || text;
 };
+/**
+ * 同じ人の名前を探す。姓だけの書き方は、その姓の人が1人だけなら、同じ人とみなす。
+ * @param {!Array<string>} names
+ * @param {string} name
+ * @return {string|undefined}
+ */
+export function findSamePerson(names, name) {
+  const key = toPersonKey(name);
+  const exact = names.find((x) => toPersonKey(x) === key);
+  if (exact || !/^\p{Script=Han}{2,}/u.test(key)) {
+    return exact;
+  }
+  const isShortOf = (short, long) =>
+    /^\p{Script=Han}{2,3}$/u.test(short) &&
+    long.startsWith(short) &&
+    long.length > short.length &&
+    long.length - short.length <= 4;
+  const close = names.filter((x) => {
+    const other = toPersonKey(x);
+    return isShortOf(key, other) || isShortOf(other, key);
+  });
+  return close.length === 1 ? close[0] : undefined;
+}
+/** 「さん」などが付いても、特定の人ではない言葉。 */
+const COMMON = new Set(
+  'みな,皆,おく,奥,客,お客,たく,おとう,おかあ,おじ,おば,おじい,おばあ,おにい,おねえ,おまわり,あか,父,母,兄,姉,弟,妹,娘,息子,医者,業者,担当者,担当,学生,神,大家,店員,本屋,花屋,薬屋,指導,担任,主治医,だれ,どなた'.split(
+    ',',
+  ),
+);
+const DAY_WORD =
+  /^(今日|明日|昨日|明後日|来週|今週|先週|来月|今月|先月|毎週|毎月|毎日|午前|午後|至急|再度)/;
+/**
+ * 題の中の「〇〇さん」から、名前を取り出す。
+ * @param {string} title
+ * @return {!Array<string>}
+ */
+export function readNames(title) {
+  const found = [];
+  const pattern =
+    /([ぁ-ん]+?|\p{Script=Han}[\p{Script=Han}々]*|[ァ-ヶー]{2,10}|[A-Za-z]{2,15})(さん|くん|ちゃん|先生|教授|先輩)/gu;
+  const text = title.normalize('NFKC');
+  for (const hit of text.matchAll(pattern)) {
+    let [, name] = hit;
+    if (/^[ぁ-ん]+$/.test(name)) {
+      // 前の言葉に付いた助詞は、名前に入れない。文の頭なら、名前の1文字目とみなす
+      if (hit.index > 0) {
+        name = name.replace(
+          /^(から|まで|との|への|より|[をにへとがはのでも])(?=[ぁ-ん]{2})/,
+          '',
+        );
+      }
+    } else {
+      name = name.replace(DAY_WORD, '');
+    }
+    if (
+      name.length >= (/^\p{Script=Han}/u.test(name) ? 1 : 2) &&
+      name.length <= 10 &&
+      !(/^[\p{Script=Han}ぁ-ん]+$/u.test(name) && name.length > 5) &&
+      !COMMON.has(name)
+    ) {
+      found.push(name + hit[2]);
+    }
+  }
+  return found;
+}
 /**
  * 項目に書いてある、本人以外の名前を返す。
  * @param {!core.State} state
@@ -30,9 +132,14 @@ export const toPersonKey = (name) => {
  */
 const splitOthers = (state, text) =>
   core
-    .splitOwners(text)
+    .splitOwners(
+      text.replace(/(さん|くん|ちゃん|先生|様)(?:と|・|\s)+/g, '$1、'),
+    )
     .filter(
-      (name) => !['未定', '相手'].includes(name) && !core.isMe(state.me, name),
+      (name) =>
+        !['未定', '相手', 'Muse'].includes(name) &&
+        !core.isMe(state.me, name) &&
+        !notPeople.has(toPersonKey(name)),
     );
 /**
  * これまでに出てきた人を、出てきた順に返す。場所を覚えられるように、順番は変えない。
@@ -40,16 +147,39 @@ const splitOthers = (state, text) =>
  * @return {!Array<string>}
  */
 export function listNames(state) {
-  const names = new Map();
+  const names = [];
+  const meet = (name) => {
+    if (!findSamePerson(names, name)) {
+      names.push(name);
+    }
+  };
   for (const node of state.nodes) {
-    for (const name of splitOthers(state, `${node.who}、${node.owner}`)) {
-      const key = toPersonKey(name);
-      if (!names.has(key)) {
-        names.set(key, name);
-      }
+    splitOthers(state, `${node.who}、${node.owner}`).forEach(meet);
+  }
+  // 欄に書いていなくても、題に「〇〇さん」とあれば、その人もいる
+  for (const node of state.nodes) {
+    if (!names.some((name) => mentions(node.title, name))) {
+      splitOthers(state, readNames(node.title).join('、')).forEach(meet);
     }
   }
-  return [...names.values()];
+  return names;
+}
+/**
+ * 文に出てくる人を返す。前からいる人なら、その書き方にそろえる。
+ * @param {!core.State} state
+ * @param {string} text
+ * @return {!Array<string>}
+ */
+export function listNamesIn(state, text) {
+  const names = listNames(state);
+  return [
+    ...new Set([
+      ...names.filter((name) => mentions(text, name)),
+      ...splitOthers(state, readNames(text).join('、')).map(
+        (name) => findSamePerson(names, name) ?? name,
+      ),
+    ]),
+  ];
 }
 /**
  * 題に、その人の名前が出てくるかどうか。
@@ -58,7 +188,10 @@ export function listNames(state) {
  * @return {boolean}
  */
 function mentions(title, name) {
-  const text = title.normalize('NFKC').toLowerCase();
+  const text = title
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/./gu, (c) => VARIANTS[c] ?? c);
   const key = toPersonKey(name);
   if (/^[\x20-\x7e]+$/.test(key)) {
     const escaped = key.replace(/[^\w ]/g, '\\$&');
@@ -78,8 +211,7 @@ function mentions(title, name) {
  * @return {string} だれの近くでもなければ空。
  */
 export function findPerson(state, node, names = listNames(state)) {
-  const settle = (name) =>
-    names.find((x) => toPersonKey(x) === toPersonKey(name)) ?? name;
+  const settle = (name) => findSamePerson(names, name) ?? name;
   const owner = core.getAssignee(state, node);
   for (const item of [node, ...core.getAncestors(state, node.id)]) {
     if (item.who) {
@@ -103,13 +235,13 @@ export function findPerson(state, node, names = listNames(state)) {
  * @return {!Array<string>}
  */
 export function listOtherPeople(state, node, person) {
-  const written = splitOthers(state, `${node.who}、${node.owner}`).map(
-    toPersonKey,
+  const names = listNames(state);
+  const written = splitOthers(state, `${node.who}、${node.owner}`).map((name) =>
+    findSamePerson(names, name),
   );
-  return listNames(state).filter(
+  return names.filter(
     (name) =>
-      toPersonKey(name) !== toPersonKey(person) &&
-      (written.includes(toPersonKey(name)) || mentions(node.title, name)),
+      name !== person && (written.includes(name) || mentions(node.title, name)),
   );
 }
 /**
@@ -152,10 +284,8 @@ function isNeededByMe(state, node) {
 export function groupByPerson(state, view, added = []) {
   const names = listNames(state);
   const isAdded = (name) =>
-    added.some((x) => toPersonKey(x) === toPersonKey(name));
-  const fresh = added.filter(
-    (name) => !names.some((x) => toPersonKey(x) === toPersonKey(name)),
-  );
+    added.some((x) => findSamePerson(names, x) === name || x === name);
+  const fresh = added.filter((name) => !findSamePerson(names, name));
   const open = state.nodes.filter(
     (n) =>
       !['habit', 'wish', 'block'].includes(n.kind) &&
@@ -165,7 +295,9 @@ export function groupByPerson(state, view, added = []) {
   const leftOf = new Map(
     open.map((n) => [
       n.id,
-      core.findNearestDue(state, n, view.day)?.left ?? Infinity,
+      // 今日足したばかりのものは、日付がなくても、しばらく前の方に出す
+      core.findNearestDue(state, n, view.day)?.left ??
+        (n.made.happened.slice(0, 10) === view.day ? 7.5 : Infinity),
     ]),
   );
   const all = Map.groupBy(open, (n) => findPerson(state, n, names));
@@ -228,6 +360,10 @@ const ROW = CARD.h + GAP;
 const COLUMN = CARD.w + 24;
 /** 自分で置いていない札を、1人の近くにいくつまで出すか。 */
 const SHOWN_NEAR = 5;
+/** 札を、その人からどこまで離して置くか。 */
+const REACH = ROW * 7;
+/** 札の題が2行と日付まで読める、いちばん小さい大きさ。 */
+const READABLE = 0.5;
 /** 人のかたまりと、次のかたまりの間。 */
 const CLUSTER_GAP = 40;
 /**
@@ -279,7 +415,7 @@ function* listSlots(name, toward, sides) {
  * @param {!Array<{name: string, count: number}>} clusters わたしのほかの人と、札の数。
  * @param {number} own わたしだけの札の数。
  * @param {{width: number, height: number}} screen
- * @return {{people: !Map<string, {x: number, y: number}>, sides: number}}
+ * @return {{people: !Map<string, {x: number, y: number}>, sides: number, scale: number}}
  */
 function arrangePeople(clusters, own, screen) {
   /** @type {*} */
@@ -331,6 +467,7 @@ function arrangePeople(clusters, own, screen) {
  *   height: number,
  *   findPersonSpot: function(string): ?{x: number, y: number},
  *   findTaskSpot: function(string, string): ?{x: number, y: number},
+ *   isClose: boolean,
  *   isPlaced: function(string, string): boolean,
  *   opened: !Set<string>,
  * }} options 札の位置は、人の真ん中からの差。
@@ -338,26 +475,50 @@ function arrangePeople(clusters, own, screen) {
  *   people: !Map<string, {x: number, y: number}>,
  *   tasks: !Map<string, {x: number, y: number, name: string}>,
  *   folds: !Map<string, {x: number, y: number, count: number}>,
+ *   counts: !Map<string, number>,
  * }}
  */
 export function layoutPeople(places, options) {
-  const plans = places.map((place) => {
-    const {name, items} = place;
-    let room =
-      SHOWN_NEAR - items.filter((n) => options.isPlaced(n.id, name)).length;
-    const shown = items.filter(
-      (n) =>
-        options.opened.has(name) || options.isPlaced(n.id, name) || room-- > 0,
-    );
-    const hidden = items.length - shown.length;
-    return {name, shown, hidden, count: shown.length + (hidden ? 1 : 0)};
-  });
-  const own = plans.at(-1);
-  const first = arrangePeople(plans.slice(0, -1), own.count, options);
+  // 文字が読める大きさで全員が入るまで、出す札を減らす。寄った時は、多く出す
+  const plan = (limit, own) =>
+    places.map(({name, items}) => {
+      const isMine = !name;
+      const most = isMine ? own : limit;
+      let room =
+        most - items.filter((n) => options.isPlaced(n.id, name)).length;
+      const shown = items.filter(
+        (n) =>
+          options.opened.has(name) ||
+          options.isPlaced(n.id, name) ||
+          room-- > 0,
+      );
+      const hidden = items.length - shown.length;
+      // 引いて見ている時は「ほか」の札を置かず、しまった数を人の所に出す
+      const isFolded = hidden > 0 && options.isClose;
+      return {name, shown, hidden, isFolded, count: shown.length + +isFolded};
+    });
+  const arrange = (list) =>
+    arrangePeople(list.slice(0, -1), list.at(-1).count, options);
+  const base = [
+    [3, 6],
+    [2, 6],
+    [2, 4],
+    [2, 2],
+    [1, 4],
+    [1, 2],
+    [0, 0],
+  ].find(
+    ([limit, own]) => !limit || arrange(plan(limit, own)).scale >= READABLE,
+  );
+  const plans = options.isClose
+    ? plan(SHOWN_NEAR, SHOWN_NEAR * 2)
+    : plan(...base);
+  const first = arrange(plans);
   const isFirstTime = plans.every(({name}) => !options.findPersonSpot(name));
   const people = new Map();
   const tasks = new Map();
   const folds = new Map();
+  const counts = new Map();
   /** @type {!Array<*>} */
   const taken = [];
   const isFree = (box) =>
@@ -423,26 +584,35 @@ export function layoutPeople(places, options) {
       });
     }
   }
-  for (const {name, shown, hidden} of plans) {
+  for (const {name, shown, hidden, isFolded} of plans) {
     const toward = people.get(name).y <= people.get('').y ? 1 : -1;
     const findSlot = () => {
       for (const slot of listSlots(name, toward, first.sides)) {
         const box = toBox(name, slot);
+        // 遠くへ押し出すと、だれのものか分からない。置けない分は、しまった数に入れる
+        if (Math.abs(slot.y) > REACH && !options.opened.has(name)) {
+          return null;
+        }
         if (isFree(box)) {
           return box;
         }
       }
     };
     for (const node of shown.filter((n) => !tasks.has(n.id))) {
-      takeTask(name, node.id, findSlot());
+      const slot = findSlot();
+      if (slot) {
+        takeTask(name, node.id, slot);
+      }
     }
-    if (hidden) {
-      const box = findSlot();
-      folds.set(name, {x: box.x, y: box.y, count: hidden});
+    const left = hidden + shown.filter((n) => !tasks.has(n.id)).length;
+    const box = isFolded && findSlot();
+    if (box) {
+      folds.set(name, {x: box.x, y: box.y, count: left});
       taken.push(box);
     }
+    counts.set(name, box ? 0 : left);
   }
-  return {people, tasks, folds};
+  return {people, tasks, folds, counts};
 }
 /**
  * 重なったものは見失うので、置こうとした所にいちばん近い、空いた所までのずれを返す。
