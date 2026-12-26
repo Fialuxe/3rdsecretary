@@ -3,6 +3,7 @@
  */
 
 import * as core from '../web/core.js';
+import {listNames, toPersonKey} from '../web/people.js';
 const {
   findItem: find,
   formatDateTime: formatDateTime,
@@ -1095,6 +1096,142 @@ export function change(events, state, request, now = Date.now()) {
     `seen ${request.try ? state.seq : nextState.seq}`,
   ].join('\n');
   return {ok: true, text, save: request.try ? null : got.events};
+}
+
+/**
+ * 題を比べる時の形。空白、記号、字の幅の違いを無視する。
+ * @param {string} title
+ * @return {string}
+ */
+const toTitleKey = (title) =>
+  String(title)
+    .normalize('NFKC')
+    .replace(/[\s\p{P}\p{S}]/gu, '')
+    .toLowerCase();
+/**
+ * 新しいタスクを足す。先に読まなくてよく、要るのは題だけ。保存は呼び出し側がする。
+ * 送り直しや二重登録は題で見分けて、足さずに知らせる。
+ * @param {!Array<!core.LedgerEvent>} events
+ * @param {!core.State} state
+ * @param {{items: !Array<*>, said?: string}} request
+ * @param {number=} now
+ * @return {{ok: boolean, text: string, save?: ?Array<!core.LedgerEvent>}}
+ */
+export function add(events, state, request, now = Date.now()) {
+  currentMe = state.me;
+  const names = listNames(state);
+  const open = state.nodes.filter((n) => !core.isClosed(state, n));
+  const known = new Map([
+    ...open.map((n) => /** @type {const} */ ([toTitleKey(n.title), n.title])),
+    ...state.guesses
+      .filter((e) => e.kind === 'make')
+      .map(
+        (e) => /** @type {const} */ ([toTitleKey(e.data.title), e.data.title]),
+      ),
+  ]);
+  const skipped = [];
+  const notes = [];
+  const list = [];
+  for (const [index, x] of (request.items ?? []).entries()) {
+    const title = String(x.title ?? '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const key = toTitleKey(title);
+    if (known.has(key)) {
+      skipped.push(`- 「${known.get(key)}」は、もうあります。`);
+      continue;
+    }
+    const close = [...known].find(
+      ([other]) =>
+        Math.min(other.length, key.length) >= 4 &&
+        (other.includes(key) || key.includes(other)),
+    );
+    if (close) {
+      notes.push(
+        `- 「${title}」は、前からある「${close[1]}」と似ています。同じものなら undo してください。`,
+      );
+    }
+    known.set(key, title);
+    const written = String(x.who ?? '').trim();
+    // 前からある人なら、書き方をそろえる。同じ人が2人に分かれない
+    const who =
+      names.find((name) => toPersonKey(name) === toPersonKey(written)) ??
+      written;
+    const item = `add-${index}`;
+    const certainty = x.guess ? 'guess' : undefined;
+    list.push({
+      what: 'make',
+      item,
+      title,
+      kind: x.waiting ? 'wait' : 'task',
+      owner: '本人',
+      ...(who ? {who} : {}),
+      ...(x.in ? {in: x.in} : {}),
+      certainty,
+    });
+    if (x.by) {
+      list.push({what: 'by', item, day: x.by, certainty});
+    }
+    if (x.on) {
+      list.push({what: 'on', item, days: [x.on], certainty});
+    }
+  }
+  if (!list.length) {
+    return {
+      ok: true,
+      text: ['足したものはありません。', ...skipped].join('\n'),
+      save: null,
+    };
+  }
+  const time = core.getTimestamp(now);
+  const result = change(
+    events,
+    state,
+    {
+      events: list,
+      source: {
+        type: 'chat',
+        ref: `Museとの会話 ${time.replace('T', ' ')}`,
+        ...(request.said ? {quote: request.said} : {}),
+      },
+      certainty: 'said',
+      happened: time,
+      seen: state.seq,
+    },
+    now,
+  );
+  if (!result.ok || !result.save) {
+    return result;
+  }
+  const made = result.save.filter((e) => e.kind === 'make');
+  const lines = made.map((e) => {
+    const {title, who, kind} = e.data;
+    const dates = result.save
+      .filter((d) => d.item === e.item && d.kind !== 'make')
+      .map((d) =>
+        d.kind === 'by'
+          ? `${core.formatDateTime(d.data.day)}まで`
+          : core.formatDates(d.data.days),
+      );
+    return `- ${[
+      title,
+      who && (kind === 'wait' ? `${who}を待っている` : `${who}のこと`),
+      ...dates,
+      e.certainty === 'guess' && '推測なので「確かめること」へ',
+    ]
+      .filter(Boolean)
+      .join('。')}`;
+  });
+  return {
+    ok: true,
+    save: result.save,
+    text: [
+      `足しました（${made.length}件）。違っていたら undo に batch: "${made[0].batch}"。`,
+      ...lines,
+      ...skipped,
+      ...notes,
+    ].join('\n'),
+  };
 }
 
 /**

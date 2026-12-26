@@ -15,6 +15,7 @@
     "web/core.js",
     "web/path.js",
     "web/people.js",
+    "web/overview.js",
     "web/remote.js",
     "web/welcome.js",
     "worker/*.js",
