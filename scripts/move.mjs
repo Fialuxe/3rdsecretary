@@ -55,14 +55,14 @@ async function readSource(name, read, key) {
     if (!key) {
       return null;
     }
-    const r = await read(/^[\x21-\x7e]+$/.test(key) ? key : 'x');
-    if (r.data) {
-      return r.data;
+    const result = await read(/^[\x21-\x7e]+$/.test(key) ? key : 'x');
+    if (result.data) {
+      return result.data;
     }
     console.log(
-      r.status === 401
+      result.status === 401
         ? `受け付けられませんでした（受け取ったのは${key.length}文字）。作り直す前の古い鍵か、途中で切れています。`
-        : `読めませんでした（${r.status || '届かない'}）。`,
+        : `読めませんでした（${result.status || '届かない'}）。`,
     );
     key = '';
   }
@@ -83,18 +83,18 @@ const readMapState = async (key) => {
  * @return {!Promise<*>}
  */
 async function readAiroGraph(key) {
-  let r = await request(`${AIRO_URL}/api/graph`, key);
-  if (r.ok) {
-    return {data: (await r.json()).graph};
+  let result = await request(`${AIRO_URL}/api/graph`, key);
+  if (result.ok) {
+    return {data: (await result.json()).graph};
   }
-  if (r.status !== 403) {
-    return r;
+  if (result.status !== 403) {
+    return result;
   }
-  r = await request(`${AIRO_URL}/v1/look?view=graph`, key);
-  if (!r.ok) {
-    return r;
+  result = await request(`${AIRO_URL}/v1/look?view=graph`, key);
+  if (!result.ok) {
+    return result;
   }
-  const {text} = await r.json();
+  const {text} = await result.json();
   try {
     return {data: JSON.parse(text.slice(text.indexOf('\n') + 1))};
   } catch {
@@ -118,11 +118,11 @@ const sendImport = async (to, key, body) => {
 /**
  * 移行する。途中でやめても、何も入らない。
  * @param {string} to Acasicの住所。
- * @param {string} k3 Acasicの鍵。
+ * @param {string} acasicKey Acasicの鍵。
  */
-export async function migrate(to, k3) {
+export async function migrate(to, acasicKey) {
   try {
-    await runMigration(to, k3);
+    await runMigration(to, acasicKey);
   } catch (e) {
     if (!(e instanceof MigrationStopped)) {
       throw e;
@@ -135,10 +135,10 @@ export async function migrate(to, k3) {
 /**
  * 読む、見せる、聞く、入れる、の順に進める。
  * @param {string} to
- * @param {string} k3
+ * @param {string} acasicKey
  */
-async function runMigration(to, k3) {
-  const state = await request(`${to}/api/state`, k3);
+async function runMigration(to, acasicKey) {
+  const state = await request(`${to}/api/state`, acasicKey);
   if (!state.ok) {
     stopMigration('新しいAcasicに届きませんでした。');
   }
@@ -154,46 +154,50 @@ async function runMigration(to, k3) {
   if (old) {
     console.log('Airoの鍵は、このMacにあるもの（.airo.env）を試します。');
   }
-  const g = await readSource(
+  const airoGraph = await readSource(
     'Airoの鍵（airo_ で始まるもの）',
     readAiroGraph,
     old,
   );
-  const m = await readSource('地図の合言葉', readMapState);
-  if (!g && !m) {
+  const mapState = await readSource('地図の合言葉', readMapState);
+  if (!airoGraph && !mapState) {
     return console.log('取り込むものがないので、空のまま始めます。');
   }
-  if (m && !m.nodes?.length) {
+  if (mapState && !mapState.nodes?.length) {
     stopMigration('地図が空か、形が違います。');
   }
-  if (g && !g.nodes) {
+  if (airoGraph && !airoGraph.nodes) {
     stopMigration('Airoの形が違います。');
   }
-  const map = convertMap(m);
-  const airo = convertAiro(g);
+  const map = convertMap(mapState);
+  const airo = convertAiro(airoGraph);
   const {sure, ask: maybe} = findSameItems(map, airo);
   const same = [...sure];
   console.log(
-    `\n地図 ${map.items.length}件${m ? '' : '（飛ばした）'}、Airo ${airo.items.length}件${g ? '' : '（飛ばした）'}。名前が同じ ${sure.length}件は、1つにまとめます。`,
+    `\n地図 ${map.items.length}件${mapState ? '' : '（飛ばした）'}、Airo ${airo.items.length}件${airoGraph ? '' : '（飛ばした）'}。名前が同じ ${sure.length}件は、1つにまとめます。`,
   );
-  for (const [a, b] of maybe) {
+  for (const [mapItem, airoItem] of maybe) {
     if (
-      !same.some(([x, y]) => x === a || y === b) &&
+      !same.some(([x, y]) => x === mapItem || y === airoItem) &&
       /^y/i.test(
         await askLine(
-          `同じものですか？ 地図「${a.title}」 / Airo「${b.title}」 [y/N] `,
+          `同じものですか？ 地図「${mapItem.title}」 / Airo「${airoItem.title}」 [y/N] `,
         ),
       )
     ) {
-      same.push([a, b]);
+      same.push([mapItem, airoItem]);
     }
   }
-  let r = toEvents(map, airo, same);
-  let s = core.buildState(
-    r.events.map((e, i) => ({...e, seq: i + 1, recorded: core.getTimestamp()})),
+  let result = toEvents(map, airo, same);
+  let targetState = core.buildState(
+    result.events.map((e, i) => ({
+      ...e,
+      seq: i + 1,
+      recorded: core.getTimestamp(),
+    })),
   );
-  const waits = s.nodes.filter(
-    (n) => n.kind === 'wait' && !core.isClosed(s, n),
+  const waits = targetState.nodes.filter(
+    (n) => n.kind === 'wait' && !core.isClosed(targetState, n),
   );
   /** @type {!Object<string, {day: string, ref: string}>} */
   const replies = {};
@@ -201,49 +205,49 @@ async function runMigration(to, k3) {
     console.log('\n待ち:');
     waits.forEach((n, i) =>
       console.log(
-        `${i + 1}. ${n.who || '相手は未記入'} ${core.countWaitingDays(s, n)}日 ${n.title}`,
+        `${i + 1}. ${n.who || '相手は未記入'} ${core.countWaitingDays(targetState, n)}日 ${n.title}`,
       ),
     );
-    for (const i of (
+    for (const answerIndex of (
       await askLine('もう返事が来ているものの番号（例: 1 3。無ければ Enter）: ')
     )
       .split(/\D+/)
       .filter(Boolean)) {
-      const n = waits[Number(i) - 1];
-      if (!n) {
-        console.log(`${i} はありません。`);
+      const node = waits[Number(answerIndex) - 1];
+      if (!node) {
+        console.log(`${answerIndex} はありません。`);
         continue;
       }
       let day;
       do {
         day =
           (await askLine(
-            `「${n.title}」の返事が来た日 [YYYY-MM-DD。Enter なら今日]: `,
+            `「${node.title}」の返事が来た日 [YYYY-MM-DD。Enter なら今日]: `,
           )) || core.getToday();
       } while (!core.isDate(day) || day > core.getToday());
       const ref = (
         (await askLine('どこで分かったか [Enter なら Mainチャット]: ')) ||
         'Mainチャット'
       ).slice(0, 200);
-      replies[n.id] = {day, ref};
+      replies[node.id] = {day, ref};
     }
-    r = toEvents(map, airo, same, replies);
-    s = core.buildState(
-      r.events.map((e, i) => ({
+    result = toEvents(map, airo, same, replies);
+    targetState = core.buildState(
+      result.events.map((e, i) => ({
         ...e,
         seq: i + 1,
         recorded: core.getTimestamp(),
       })),
     );
   }
-  const w = core.buildView(s);
+  const summary = core.buildView(targetState);
   console.log(
-    `\n入れるもの: 項目${s.nodes.length}件、出来事${r.events.length}件\n今できること ${w.now.length}件、待ち ${w.waits.length}件、確かめること ${w.asks.length}件`,
+    `\n入れるもの: 項目${targetState.nodes.length}件、出来事${result.events.length}件\n今できること ${summary.now.length}件、待ち ${summary.waits.length}件、確かめること ${summary.asks.length}件`,
   );
-  w.waits.forEach((x) =>
+  summary.waits.forEach((x) =>
     console.log(`- 待ち: ${x.who} ${x.days}日 ${x.node.title}`),
   );
-  r.notes.forEach((t) => console.log(`- ${t}`));
+  result.notes.forEach((t) => console.log(`- ${t}`));
   if (airo.lost) {
     console.log(
       `- Airoの細かな情報（完了の判定方法、メモなど）がある${airo.lost}件は、元の形のまま記録に残し、画面には出ません。`,
@@ -254,21 +258,21 @@ async function runMigration(to, k3) {
       `- 人ごとの動けない日（${airo.off}人分）は、置き場がないので移りません。Airoには残ります。`,
     );
   }
-  const body = {events: r.events};
-  const t = await sendImport(to, k3, {...body, dry: true});
-  if (!t.ok) {
-    stopMigration(t.message);
+  const body = {events: result.events};
+  const trial = await sendImport(to, acasicKey, {...body, dry: true});
+  if (!trial.ok) {
+    stopMigration(trial.message);
   }
   if (
     !/^y/i.test(
       await askLine(
-        `\nこれで入れますか？ 入れられるのは1度だけです${m && g ? '' : `。${m ? 'Airo' : '地図'}は飛ばしたので、後からは入りません`} [y/N] `,
+        `\nこれで入れますか？ 入れられるのは1度だけです${mapState && airoGraph ? '' : `。${mapState ? 'Airo' : '地図'}は飛ばしたので、後からは入りません`} [y/N] `,
       ),
     )
   ) {
     stopMigration('');
   }
-  const done = await sendImport(to, k3, body);
+  const done = await sendImport(to, acasicKey, body);
   console.log(
     done.ok
       ? `入れました（出来事${done.count}件）。元の2つは変えていません。`

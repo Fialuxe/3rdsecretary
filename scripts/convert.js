@@ -56,25 +56,27 @@ const filterDates = (v) =>
 export function convertMap(state, now = Date.now()) {
   const nodes = (state?.nodes ?? []).filter((n) => n?.id && n.title);
   return {
-    items: nodes.map((n) => ({
-      id: createSafeId('g', n.id),
-      title: toLine(n.title, 80),
-      kind: Object.hasOwn(core.ITEM_TYPE_LABELS, n.kind) ? n.kind : 'task',
-      in: n.in ? createSafeId('g', n.in) : null,
-      at: formatMillis(n.touched) || core.getTimestamp(now),
-      since: formatMillis(n.since) || formatMillis(n.touched),
-      dated: !!formatMillis(n.touched),
+    items: nodes.map((node) => ({
+      id: createSafeId('g', node.id),
+      title: toLine(node.title, 80),
+      kind: Object.hasOwn(core.ITEM_TYPE_LABELS, node.kind)
+        ? node.kind
+        : 'task',
+      in: node.in ? createSafeId('g', node.in) : null,
+      at: formatMillis(node.touched) || core.getTimestamp(now),
+      since: formatMillis(node.since) || formatMillis(node.touched),
+      dated: !!formatMillis(node.touched),
       from: '地図の写し',
       guess: new Set(),
-      raw: n,
-      who: toLine(n.who, 40),
-      by: core.isDate(n.by) ? n.by : '',
-      on: filterDates(n.on),
-      maybe: (n.maybe ?? []).map(parseDateRange).filter(Boolean),
-      top: !!n.top,
-      done: !!n.done && n.kind !== 'habit',
-      result: toLine(n.result, 40),
-      did: core.isDate(n.did) ? n.did : '',
+      raw: node,
+      who: toLine(node.who, 40),
+      by: core.isDate(node.by) ? node.by : '',
+      on: filterDates(node.on),
+      maybe: (node.maybe ?? []).map(parseDateRange).filter(Boolean),
+      top: !!node.top,
+      done: !!node.done && node.kind !== 'habit',
+      result: toLine(node.result, 40),
+      did: core.isDate(node.did) ? node.did : '',
       owner: '',
       size: null,
     })),
@@ -103,12 +105,12 @@ const GUESS_LABELS = {
 };
 /**
  * Airoの中身を、共通の形にする。
- * @param {*} g
+ * @param {*} graph
  * @param {number=} now
  * @return {{items: !Array<*>, links: !Array<*>, lost: number, off: number}} lost は移せない細かな情報がある件数、off は動けない日がある人数。
  */
-export function convertAiro(g, now = Date.now()) {
-  const people = new Map((g?.people ?? []).map((p) => [p.id, p.name]));
+export function convertAiro(graph, now = Date.now()) {
+  const people = new Map((graph?.people ?? []).map((p) => [p.id, p.name]));
   const name = (v) => people.get(v) ?? v;
   const ref = 'Airoの写し';
   const back = core.getToday(now);
@@ -126,37 +128,38 @@ export function convertAiro(g, now = Date.now()) {
     since: '',
     from: ref,
   };
-  const nodes = g?.nodes ?? [];
+  const nodes = graph?.nodes ?? [];
   const side = (n, id) =>
     toLine(n.branch?.options.find((o) => o.id === id)?.label, 40);
   return {
     items: [
-      ...(g?.projects ?? []).map((p) => ({
+      ...(graph?.projects ?? []).map((project) => ({
         ...blank,
-        id: createSafeId('ap', p.id),
-        title: toLine(p.name, 80),
+        id: createSafeId('ap', project.id),
+        title: toLine(project.name, 80),
         kind: 'task',
         in: null,
         at:
           nodes
-            .filter((n) => n.project === p.id)
+            .filter((n) => n.project === project.id)
             .map((n) => n.updatedAt)
             .filter(core.isDate)
             .sort()
             .at(-1) ?? back,
         dated: false,
         guess: new Set(),
-        raw: p,
+        raw: project,
         box: true,
       })),
-      ...nodes.map((n) => {
-        const d = n.dur;
-        const by =
-          [n.cond?.by, n.deadline?.date].filter(core.isDate).sort()[0] ?? '';
-        const lo = d?.min ?? d?.typ;
-        const hi = d?.max ?? d?.typ;
+      ...nodes.map((node) => {
+        const duration = node.dur;
+        const deadline =
+          [node.cond?.by, node.deadline?.date].filter(core.isDate).sort()[0] ??
+          '';
+        const shortest = duration?.min ?? duration?.typ;
+        const longest = duration?.max ?? duration?.typ;
         const mark = (k) =>
-          n.guesses?.some(
+          node.guesses?.some(
             (x) =>
               x === WHOLE_NODE ||
               GUESS_LABELS[k].some(
@@ -165,29 +168,33 @@ export function convertAiro(g, now = Date.now()) {
           );
         return {
           ...blank,
-          id: createSafeId('a', n.id),
-          title: toLine(n.title, 80),
-          kind: n.kind === 'wait' ? 'wait' : 'task',
-          in: g.projects?.some((p) => p.id === n.project)
-            ? createSafeId('ap', n.project)
+          id: createSafeId('a', node.id),
+          title: toLine(node.title, 80),
+          kind: node.kind === 'wait' ? 'wait' : 'task',
+          in: graph.projects?.some((p) => p.id === node.project)
+            ? createSafeId('ap', node.project)
             : null,
-          at: core.isDate(n.updatedAt) ? n.updatedAt : back,
-          dated: core.isDate(n.updatedAt),
-          raw: n,
-          who: toLine(name(n.wait?.on), 40),
-          since: n.wait?.sentAt ?? '',
-          by,
-          on: filterDates(n.cond?.on),
-          owner: toLine((n.who ?? []).map(name).join('、'), 40),
+          at: core.isDate(node.updatedAt) ? node.updatedAt : back,
+          dated: core.isDate(node.updatedAt),
+          raw: node,
+          who: toLine(name(node.wait?.on), 40),
+          since: node.wait?.sentAt ?? '',
+          by: deadline,
+          on: filterDates(node.cond?.on),
+          owner: toLine((node.who ?? []).map(name).join('、'), 40),
           size:
-            lo !== undefined && hi !== undefined && lo <= hi ? [lo, hi] : null,
-          done: n.status === 'done' || !!n.branch?.decided,
-          result: n.branch?.decided ? side(n, n.branch.selected) : '',
+            shortest !== undefined &&
+            longest !== undefined &&
+            shortest <= longest
+              ? [shortest, longest]
+              : null,
+          done: node.status === 'done' || !!node.branch?.decided,
+          result: node.branch?.decided ? side(node, node.branch.selected) : '',
           guess: new Set(Object.keys(GUESS_LABELS).filter(mark)),
         };
       }),
     ],
-    links: (g?.edges ?? []).map((e) => {
+    links: (graph?.edges ?? []).map((e) => {
       const from = nodes.find((n) => n.id === e.from);
       return {
         from: createSafeId('a', e.from),
@@ -206,7 +213,7 @@ export function convertAiro(g, now = Date.now()) {
         n.note ||
         n.deadline?.time,
     ).length,
-    off: (g?.people ?? []).filter((p) => p.off?.length).length,
+    off: (graph?.people ?? []).filter((p) => p.off?.length).length,
   };
 }
 
@@ -216,7 +223,7 @@ export function convertAiro(g, now = Date.now()) {
  * @return {string}
  */
 const normalizeTitle = (t) =>
-  t.toLowerCase().replace(/[\s　「」『』（）()・、。,.\-ー〜~]/g, '');
+  t.toLowerCase().replace(/[\s「」『』（）()・、。,.\-ー〜~]/g, '');
 /**
  * 隣り合う2文字の組を集める。
  * @param {string} t
@@ -225,21 +232,22 @@ const normalizeTitle = (t) =>
 const getBigrams = (t) => new Set([...t].slice(1).map((c, i) => [...t][i] + c));
 /**
  * 2つの名前がどのくらい似ているかを、0〜1で返す。
- * @param {string} a
- * @param {string} b
+ * @param {string} first
+ * @param {string} second
  * @return {number}
  */
-function getSimilarity(a, b) {
-  const [x, y] = [normalizeTitle(a), normalizeTitle(b)];
+function getSimilarity(first, second) {
+  const [x, y] = [normalizeTitle(first), normalizeTitle(second)];
   if (x === y) {
     return 1;
   }
   if (Math.min(x.length, y.length) >= 3 && (x.includes(y) || y.includes(x))) {
     return 0.8;
   }
-  const [p, q] = [getBigrams(x), getBigrams(y)];
-  return p.size + q.size
-    ? (2 * [...p].filter((c) => q.has(c)).length) / (p.size + q.size)
+  const [firstPairs, secondPairs] = [getBigrams(x), getBigrams(y)];
+  return firstPairs.size + secondPairs.size
+    ? (2 * [...firstPairs].filter((c) => secondPairs.has(c)).length) /
+        (firstPairs.size + secondPairs.size)
     : 0;
 }
 /**
@@ -254,23 +262,23 @@ export function findSameItems(map, airo) {
   const used = new Set();
   const count = (xs, t) =>
     xs.filter((x) => normalizeTitle(x.title) === normalizeTitle(t)).length;
-  for (const a of airo.items) {
+  for (const airoItem of airo.items) {
     const best = map.items
       .filter((m) => !used.has(m.id))
-      .map((m) => ({m, v: getSimilarity(m.title, a.title)}))
+      .map((m) => ({m, v: getSimilarity(m.title, airoItem.title)}))
       .sort((x, y) => y.v - x.v)[0];
     if (!best || best.v < 0.5) {
       continue;
     }
     if (
       best.v === 1 &&
-      count(map.items, a.title) === 1 &&
-      count(airo.items, a.title) === 1
+      count(map.items, airoItem.title) === 1 &&
+      count(airo.items, airoItem.title) === 1
     ) {
-      sure.push([best.m, a]);
+      sure.push([best.m, airoItem]);
       used.add(best.m.id);
     } else {
-      ask.push([best.m, a]);
+      ask.push([best.m, airoItem]);
     }
   }
   return {sure, ask};
@@ -289,26 +297,26 @@ const FIELD_LABELS = {
 };
 /**
  * 食い違った値を文にする。
- * @param {string} k
- * @param {*} v
+ * @param {string} field
+ * @param {*} value
  * @return {string}
  */
-const formatField = (k, v) =>
-  k === 'done'
-    ? v
+const formatField = (field, value) =>
+  field === 'done'
+    ? value
       ? '終わった'
       : 'まだ'
-    : k === 'kind'
-      ? core.ITEM_TYPE_LABELS[v]
-      : k === 'on'
-        ? core.formatDates(v)
-        : k === 'maybe'
-          ? v.map(core.formatDateRange).join('か')
-          : k === 'by'
-            ? core.formatDateTime(v)
-            : k === 'size'
-              ? v.join('〜') + '日'
-              : v;
+    : field === 'kind'
+      ? core.ITEM_TYPE_LABELS[value]
+      : field === 'on'
+        ? core.formatDates(value)
+        : field === 'maybe'
+          ? value.map(core.formatDateRange).join('か')
+          : field === 'by'
+            ? core.formatDateTime(value)
+            : field === 'size'
+              ? value.join('〜') + '日'
+              : value;
 /**
  * 値がないかどうか。
  * @param {*} v
@@ -318,48 +326,49 @@ const isEmpty = (v) =>
   v === '' || v === null || (Array.isArray(v) && !v.length);
 /**
  * 同じ項目の2つの写しを1つにする。食い違いは新しい方を採り、食い違ったことも残す。
- * @param {*} m
- * @param {*} a
+ * @param {*} mapItem
+ * @param {*} airoItem
  * @return {*}
  */
-function mergeItems(m, a) {
+function mergeItems(mapItem, airoItem) {
   const [neu, old] =
-    !a.dated || (m.dated && m.at.slice(0, 10) >= a.at.slice(0, 10))
-      ? [m, a]
-      : [a, m];
+    !airoItem.dated ||
+    (mapItem.dated && mapItem.at.slice(0, 10) >= airoItem.at.slice(0, 10))
+      ? [mapItem, airoItem]
+      : [airoItem, mapItem];
   const out = {
-    ...m,
+    ...mapItem,
     at: neu.at,
     from: neu.from,
     dated: neu.dated,
     guess: new Set(),
     notes: [],
-    raw: {地図: m.raw, Airo: a.raw},
+    raw: {地図: mapItem.raw, Airo: airoItem.raw},
   };
-  for (const k of Object.keys(FIELD_LABELS)) {
-    if (a.box && (k === 'kind' || k === 'done')) {
+  for (const field of Object.keys(FIELD_LABELS)) {
+    if (airoItem.box && (field === 'kind' || field === 'done')) {
       continue;
     }
-    const use = isEmpty(neu[k]) ? old : neu;
-    out[k] = use[k];
-    if (use.guess.has(k)) {
-      out.guess.add(k);
+    const use = isEmpty(neu[field]) ? old : neu;
+    out[field] = use[field];
+    if (use.guess.has(field)) {
+      out.guess.add(field);
     }
     if (
-      !isEmpty(neu[k]) &&
-      !isEmpty(old[k]) &&
-      JSON.stringify(neu[k]) !== JSON.stringify(old[k])
+      !isEmpty(neu[field]) &&
+      !isEmpty(old[field]) &&
+      JSON.stringify(neu[field]) !== JSON.stringify(old[field])
     ) {
       out.notes.push(
-        `${FIELD_LABELS[k]}は、${neu.from}が「${formatField(k, neu[k])}」、${old.from}が「${formatField(k, old[k])}」。新しい${neu.from}を採った`,
+        `${FIELD_LABELS[field]}は、${neu.from}が「${formatField(field, neu[field])}」、${old.from}が「${formatField(field, old[field])}」。新しい${neu.from}を採った`,
       );
     }
   }
   if (out.on.length && out.maybe.length) {
     out[neu.on.length ? 'maybe' : 'on'] = [];
   }
-  out.since = m.since || a.since;
-  out.top = m.top;
+  out.since = mapItem.since || airoItem.since;
+  out.top = mapItem.top;
   return out;
 }
 
@@ -386,51 +395,55 @@ export function toEvents(map, airo, same = [], replies = {}, now = Date.now()) {
   ];
   const out = [];
   const notes = [];
-  const by = new Map(items.map((n) => [n.id, n]));
-  const put = (n, kind, data = {}, o = {}) =>
+  const byId = new Map(items.map((n) => [n.id, n]));
+  const put = (target, kind, data = {}, options = {}) =>
     out.push({
       id: `im-${out.length}`,
       batch: 'im',
       kind,
-      item: n.id,
+      item: target.id,
       data,
-      happened: n.at,
-      by: n.from,
+      happened: target.at,
+      by: target.from,
       certainty: 'record',
       source: {
         type: 'import',
-        ref: n.from + (n.dated ? '' : '（元の日付なし）'),
+        ref: target.from + (target.dated ? '' : '（元の日付なし）'),
       },
-      ...o,
+      ...options,
     });
   // 入れ物から先に作る。輪になっていたら外に出す
   const made = new Set();
-  const make = (n, trail = []) => {
-    if (made.has(n.id)) {
+  const make = (node, trail = []) => {
+    if (made.has(node.id)) {
       return;
     }
-    const up = by.get(n.in);
-    if (n.in && (!up || trail.includes(n.in))) {
-      notes.push(`「${n.title}」の入る先が見つからないか輪なので、外に出した`);
-      n.in = null;
-    } else if (up) {
-      make(up, [...trail, n.id]);
+    const parent = byId.get(node.in);
+    if (node.in && (!parent || trail.includes(node.in))) {
+      notes.push(
+        `「${node.title}」の入る先が見つからないか輪なので、外に出した`,
+      );
+      node.in = null;
+    } else if (parent) {
+      make(parent, [...trail, node.id]);
     }
-    if (made.has(n.id)) {
+    if (made.has(node.id)) {
       return;
     }
-    made.add(n.id);
+    made.add(node.id);
     const start =
-      n.since && n.since.slice(0, 10) < n.at.slice(0, 10) ? n.since : n.at;
+      node.since && node.since.slice(0, 10) < node.at.slice(0, 10)
+        ? node.since
+        : node.at;
     put(
-      n,
+      node,
       'make',
       {
-        title: n.title,
-        in: n.in,
-        kind: n.kind,
-        ...(n.who ? {who: n.who} : {}),
-        was: n.raw,
+        title: node.title,
+        in: node.in,
+        kind: node.kind,
+        ...(node.who ? {who: node.who} : {}),
+        was: node.raw,
       },
       {happened: start},
     );
@@ -440,14 +453,14 @@ export function toEvents(map, airo, same = [], replies = {}, now = Date.now()) {
     out.map((e, i) => ({...e, seq: i + 1, recorded: core.getTimestamp(now)})),
   );
   const seen = new Set();
-  for (const l of [...map.links, ...airo.links]) {
-    const from = by.get(id(l.from));
-    const to = by.get(id(l.to));
+  for (const link of [...map.links, ...airo.links]) {
+    const from = byId.get(id(link.from));
+    const to = byId.get(id(link.to));
     if (!from || !to || from === to || seen.has(from.id + '|' + to.id)) {
       continue;
     }
     const bad =
-      !l.guess &&
+      !link.guess &&
       core.findCycle(state, {kind: 'link', item: from.id, data: {to: to.id}});
     if (bad) {
       notes.push(`「${from.title}」→「${to.title}」の線は、輪になるので外した`);
@@ -457,73 +470,73 @@ export function toEvents(map, airo, same = [], replies = {}, now = Date.now()) {
     put(
       from,
       'link',
-      {to: to.id, when: l.when},
-      l.guess
+      {to: to.id, when: link.when},
+      link.guess
         ? {
             certainty: 'guess',
-            source: {type: 'import', ref: `${l.ref}（推測の線）`},
+            source: {type: 'import', ref: `${link.ref}（推測の線）`},
           }
         : {},
     );
-    if (!l.guess) {
-      state.links.push({from: from.id, to: to.id, when: l.when});
+    if (!link.guess) {
+      state.links.push({from: from.id, to: to.id, when: link.when});
     }
   }
-  for (const n of items) {
-    const sure = (k) => (n.guess.has(k) ? {certainty: 'guess'} : {});
-    for (const text of n.notes ?? []) {
+  for (const node of items) {
+    const sure = (k) => (node.guess.has(k) ? {certainty: 'guess'} : {});
+    for (const text of node.notes ?? []) {
       put(
-        n,
+        node,
         'conflict',
         {text: text.slice(0, 300)},
         {happened: core.getTimestamp(now)},
       );
-      notes.push(`食い違い「${n.title}」: ${text}`);
+      notes.push(`食い違い「${node.title}」: ${text}`);
     }
-    if (n.owner) {
-      put(n, 'owner', {who: n.owner}, sure('owner'));
+    if (node.owner) {
+      put(node, 'owner', {who: node.owner}, sure('owner'));
     }
-    if (n.size) {
-      put(n, 'size', {days: n.size}, sure('size'));
+    if (node.size) {
+      put(node, 'size', {days: node.size}, sure('size'));
     }
-    if (n.by) {
-      put(n, 'by', {day: n.by}, sure('by'));
+    if (node.by) {
+      put(node, 'by', {day: node.by}, sure('by'));
     }
-    if (n.on.length) {
-      put(n, 'on', {days: n.on}, sure('on'));
-    } else if (n.maybe.length) {
-      put(n, 'maybe', {spans: n.maybe});
+    if (node.on.length) {
+      put(node, 'on', {days: node.on}, sure('on'));
+    } else if (node.maybe.length) {
+      put(node, 'maybe', {spans: node.maybe});
     }
-    if (n.top) {
-      put(n, 'top', {yes: true});
+    if (node.top) {
+      put(node, 'top', {yes: true});
     }
-    if (n.did && n.did <= core.getToday(now)) {
-      put(n, 'did', {}, {happened: n.did});
+    if (node.did && node.did <= core.getToday(now)) {
+      put(node, 'did', {}, {happened: node.did});
     }
     if (
-      n.kind === 'wait' &&
-      n.since &&
-      n.since.slice(0, 10) <= core.getToday(now)
+      node.kind === 'wait' &&
+      node.since &&
+      node.since.slice(0, 10) <= core.getToday(now)
     ) {
-      put(n, 'ask', {who: n.who}, {happened: n.since, ...sure('who')});
+      put(node, 'ask', {who: node.who}, {happened: node.since, ...sure('who')});
     }
-    const r = replies[n.id];
-    if (r) {
+    const reply = replies[node.id];
+    if (reply) {
       put(
-        n,
+        node,
         'reply',
         {},
         {
-          happened: r.day,
-          by: n.who || '相手',
-          source: {type: 'chat', ref: r.ref},
+          happened: reply.day,
+          by: node.who || '相手',
+          source: {type: 'chat', ref: reply.ref},
         },
       );
-    } else if (n.done) {
+    } else if (node.done) {
       put(
-        n,
-        n.result ? 'decide' : 'done',
-        n.result ? {result: n.result} : {},
+        node,
+        node.result ? 'decide' : 'done',
+        node.result ? {result: node.result} : {},
         sure('done'),
       );
     }

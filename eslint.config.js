@@ -1,8 +1,9 @@
 import eslintJs from '@eslint/js';
+import jsdoc from 'eslint-plugin-jsdoc';
 import globals from 'globals';
 
 /** 短くても意味の決まっている名前。 */
-const CLEAR_SHORT_NAMES = new Set(['id', 'x', 'y', 'to']);
+const CLEAR_SHORT_NAMES = new Set(['id', 'x', 'y', 'z', 'to']);
 
 /** 短い名前を使ってよい範囲の行数。Google JavaScript Style Guide 6.1 */
 const MAX_SHORT_NAME_LINES = 10;
@@ -36,11 +37,17 @@ export default [
   eslintJs.configs.recommended,
   {
     languageOptions: {globals: {...globals.browser, ...globals.node}},
-    plugins: {acasic: {rules: {'descriptive-names': descriptiveNames}}},
+    plugins: {
+      acasic: {rules: {'descriptive-names': descriptiveNames}},
+      jsdoc,
+    },
     rules: {
       'acasic/descriptive-names': 'error',
       curly: 'error',
       eqeqeq: ['error', 'always', {null: 'ignore'}],
+      'jsdoc/check-param-names': ['error', {checkDestructured: false}],
+      'jsdoc/require-jsdoc': ['error', {publicOnly: true}],
+      'jsdoc/require-param': ['error', {checkDestructured: false}],
       'no-control-regex': 'off', // 制御文字を断るために使う
       'no-irregular-whitespace': ['error', {skipTemplates: true}],
       'no-var': 'error',

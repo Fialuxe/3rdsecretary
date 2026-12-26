@@ -171,22 +171,22 @@ export const formatDateTime = (d) =>
   formatMonthDay(d) + (getTimePart(d) && ` ${getTimePart(d)}`);
 /**
  * 続く日をまとめて「12/28〜12/30と1/5」の形にする。
- * @param {!Array<string>} ds 早い順の日時。
+ * @param {!Array<string>} dates 早い順の日時。
  * @return {string}
  */
-export const formatDates = (ds) => {
+export const formatDates = (dates) => {
   const out = [];
-  for (const d of ds) {
-    const r = out.at(-1);
+  for (const date of dates) {
+    const scope = out.at(-1);
     if (
-      r &&
-      d.length === 10 &&
-      r[1].length === 10 &&
-      countDaysBetween(r[1], d) === 1
+      scope &&
+      date.length === 10 &&
+      scope[1].length === 10 &&
+      countDaysBetween(scope[1], date) === 1
     ) {
-      r[1] = d;
+      scope[1] = date;
     } else {
-      out.push([d, d]);
+      out.push([date, date]);
     }
   }
   return out
@@ -392,19 +392,19 @@ export function buildState(events) {
   const links = [];
   const late = new Set();
   const top = new Map();
-  for (const e of real) {
-    if (e.kind === 'make' && !byId.has(e.item)) {
-      const n = {
-        id: e.item,
-        title: e.data.title,
-        kind: e.data.kind ?? 'task',
-        in: e.data.in ?? null,
+  for (const event of real) {
+    if (event.kind === 'make' && !byId.has(event.item)) {
+      const node = {
+        id: event.item,
+        title: event.data.title,
+        kind: event.data.kind ?? 'task',
+        in: event.data.in ?? null,
         by: '',
         on: [],
         maybe: [],
         top: false,
-        who: e.data.who ?? '',
-        owner: e.data.owner ?? '',
+        who: event.data.who ?? '',
+        owner: event.data.owner ?? '',
         size: null,
         until: null,
         weekly: null,
@@ -415,13 +415,13 @@ export function buildState(events) {
         did: '',
         asked: false,
         checked: null,
-        since: e.happened.slice(0, 10),
+        since: event.happened.slice(0, 10),
         gone: false,
-        made: e,
-        last: e,
+        made: event,
+        last: event,
       };
-      nodes.push(n);
-      byId.set(n.id, n);
+      nodes.push(node);
+      byId.set(node.id, node);
     }
   }
   const order = [...real]
@@ -433,181 +433,187 @@ export function buildState(events) {
           ? 1
           : a.seq - b.seq,
     );
-  const me = {show: '本人', names: [], set: false};
-  for (const e of order) {
-    if (e.kind === 'me') {
-      Object.assign(me, e.data, {set: true});
+  const myself = {show: '本人', names: [], set: false};
+  for (const event of order) {
+    if (event.kind === 'me') {
+      Object.assign(myself, event.data, {set: true});
       continue;
     }
-    const n = byId.get(e.item);
-    const d = e.data ?? {};
-    if (!n) {
+    const node = byId.get(event.item);
+    const data = event.data ?? {};
+    if (!node) {
       continue;
     }
     if (
-      e.kind !== 'conflict' &&
-      e.kind !== 'note' &&
-      (getSortKey(e) >= getSortKey(n.last) || n.last.kind === 'make')
+      event.kind !== 'conflict' &&
+      event.kind !== 'note' &&
+      (getSortKey(event) >= getSortKey(node.last) || node.last.kind === 'make')
     ) {
-      n.last = e;
+      node.last = event;
     }
-    const g = getSlot(e);
-    const k = `${e.item}/${g}`;
-    if (g) {
-      const was = top.get(k) ?? [];
+    const slotName = getSlot(event);
+    const slotKey = `${event.item}/${slotName}`;
+    if (slotName) {
+      const was = top.get(slotKey) ?? [];
       for (const p of was) {
-        if (p.seq > e.seq) {
+        if (p.seq > event.seq) {
           late.add(p.id);
         }
       }
-      top.set(k, [...was, e]);
+      top.set(slotKey, [...was, event]);
     } // 後から届いたが、もっと新しい出来事が既にあった
-    switch (e.kind) {
+    switch (event.kind) {
       case 'name':
-        n.title = d.title;
+        node.title = data.title;
         break;
       case 'move':
         if (
-          !d.in ||
-          (byId.has(d.in) &&
-            d.in !== n.id &&
-            !getAncestorIds(byId, d.in).includes(n.id))
+          !data.in ||
+          (byId.has(data.in) &&
+            data.in !== node.id &&
+            !getAncestorIds(byId, data.in).includes(node.id))
         ) {
-          n.in = d.in ?? null;
+          node.in = data.in ?? null;
         }
         break;
       case 'link': {
-        const i = links.findIndex((l) => l.from === n.id && l.to === d.to);
-        if (i >= 0) {
-          links[i].when = d.when ?? '';
-        } else if (byId.has(d.to)) {
-          links.push({from: n.id, to: d.to, when: d.when ?? ''});
+        const index = links.findIndex(
+          (l) => l.from === node.id && l.to === data.to,
+        );
+        if (index >= 0) {
+          links[index].when = data.when ?? '';
+        } else if (byId.has(data.to)) {
+          links.push({from: node.id, to: data.to, when: data.when ?? ''});
         }
         break;
       }
       case 'unlink': {
-        const i = links.findIndex((l) => l.from === n.id && l.to === d.to);
+        const i = links.findIndex(
+          (l) => l.from === node.id && l.to === data.to,
+        );
         if (i >= 0) {
           links.splice(i, 1);
         }
         break;
       }
       case 'drop':
-        n.gone = true;
+        node.gone = true;
         break;
       case 'by':
-        n.by = d.day ?? '';
+        node.by = data.day ?? '';
         break;
       case 'on':
-        n.on = [...(d.days ?? [])].sort();
-        if (n.on.length) {
-          n.maybe = [];
+        node.on = [...(data.days ?? [])].sort();
+        if (node.on.length) {
+          node.maybe = [];
         }
         break;
       case 'maybe':
-        n.maybe = d.spans ?? [];
-        if (n.maybe.length) {
-          n.on = [];
+        node.maybe = data.spans ?? [];
+        if (node.maybe.length) {
+          node.on = [];
         }
         break;
       case 'note':
-        n.note = d.text;
+        node.note = data.text;
         break;
       case 'top':
-        n.top = !!d.yes;
+        node.top = !!data.yes;
         break;
       case 'type':
-        if (d.kind === 'wait' && n.kind !== 'wait') {
-          n.since = e.happened.slice(0, 10);
-          n.asked = true;
+        if (data.kind === 'wait' && node.kind !== 'wait') {
+          node.since = event.happened.slice(0, 10);
+          node.asked = true;
         }
-        n.kind = d.kind;
-        if (d.kind === 'habit') {
-          n.done = false;
+        node.kind = data.kind;
+        if (data.kind === 'habit') {
+          node.done = false;
         }
-        if (d.who !== undefined) {
-          n.who = d.who;
+        if (data.who !== undefined) {
+          node.who = data.who;
         }
         break;
       case 'owner':
-        n.owner = d.who ?? '';
+        node.owner = data.who ?? '';
         break;
       case 'size':
-        n.size = d.days ?? null;
+        node.size = data.days ?? null;
         break;
       case 'until':
-        n.until =
-          d.day || d.then ? {day: d.day ?? '', then: d.then ?? ''} : null;
+        node.until =
+          data.day || data.then
+            ? {day: data.day ?? '', then: data.then ?? ''}
+            : null;
         break;
       case 'weekly':
-        n.weekly = d.week?.length ? d : null;
+        node.weekly = data.week?.length ? data : null;
         break;
       case 'done':
-        n.done = true;
-        n.doneAt = e.happened.slice(0, 10);
+        node.done = true;
+        node.doneAt = event.happened.slice(0, 10);
         break;
       case 'reopen':
-        n.done = false;
-        n.result = '';
-        n.since = e.happened.slice(0, 10);
+        node.done = false;
+        node.result = '';
+        node.since = event.happened.slice(0, 10);
         break;
       case 'check':
-        n.checked = e;
+        node.checked = event;
         break;
       case 'ask':
-        n.kind = 'wait';
-        n.done = false;
-        n.asked = true;
-        if (d.who) {
-          n.who = d.who;
+        node.kind = 'wait';
+        node.done = false;
+        node.asked = true;
+        if (data.who) {
+          node.who = data.who;
         }
-        n.since = e.happened.slice(0, 10);
+        node.since = event.happened.slice(0, 10);
         break;
       case 'reply':
-        n.done = true;
-        n.doneAt = e.happened.slice(0, 10);
+        node.done = true;
+        node.doneAt = event.happened.slice(0, 10);
         break;
       case 'decide':
-        n.done = true;
-        n.result = d.result;
-        n.doneAt = e.happened.slice(0, 10);
+        node.done = true;
+        node.result = data.result;
+        node.doneAt = event.happened.slice(0, 10);
         break;
       case 'did':
-        n.did = e.happened.slice(0, 10);
+        node.did = event.happened.slice(0, 10);
         break;
     }
   }
   // やめたものを挟んでいた順番は、前後をつなぎ直して残す
-  for (const n of nodes) {
-    if (n.gone) {
-      const pre = links.filter((l) => l.to === n.id);
-      const post = links.filter((l) => l.from === n.id);
+  for (const node of nodes) {
+    if (node.gone) {
+      const pre = links.filter((l) => l.to === node.id);
+      const post = links.filter((l) => l.from === node.id);
       for (let i = links.length - 1; i >= 0; i--) {
-        if (links[i].from === n.id || links[i].to === n.id) {
+        if (links[i].from === node.id || links[i].to === node.id) {
           links.splice(i, 1);
         }
       }
-      for (const a of pre) {
+      for (const previous of pre) {
         for (const b of post) {
           if (
-            a.from !== b.to &&
-            !getAncestorIds(byId, a.from).includes(b.to) &&
-            !getAncestorIds(byId, b.to).includes(a.from) &&
-            !links.some((l) => l.from === a.from && l.to === b.to)
+            previous.from !== b.to &&
+            !getAncestorIds(byId, previous.from).includes(b.to) &&
+            !getAncestorIds(byId, b.to).includes(previous.from) &&
+            !links.some((l) => l.from === previous.from && l.to === b.to)
           ) {
-            links.push({from: a.from, to: b.to, when: a.when});
+            links.push({from: previous.from, to: b.to, when: previous.when});
           }
         }
       }
     }
   }
   for (const n of nodes) {
-    n.title = unifyMyName(me, n.title);
-    n.who = unifyMyName(me, n.who);
+    n.title = unifyMyName(myself, n.title);
+    n.who = unifyMyName(myself, n.who);
     n.owner =
       n.owner &&
       splitOwners(n.owner)
-        .map((o) => (isMe(me, o) ? me.show : o))
+        .map((o) => (isMe(myself, o) ? myself.show : o))
         .join('、');
   }
   const out = nodes.filter((n) => !n.gone);
@@ -617,31 +623,31 @@ export function buildState(events) {
       n.in = byId.get(n.in)?.in ?? null;
     }
   }
-  const s = /** @type {!State} */ ({
+  const state = /** @type {!State} */ ({
     nodes: out,
     byId: new Map(out.map((n) => [n.id, n])),
     links: links.filter((l) => has.has(l.from) && has.has(l.to)),
     all,
     dead,
     late,
-    me,
+    me: myself,
     seq: all.at(-1)?.seq ?? 0,
     guesses: [],
   });
-  s.guesses = live.filter(
-    (e) =>
-      e.certainty === 'guess' &&
-      !settled.has(e.id) &&
-      (e.kind === 'make' ? !byId.has(e.item) : has.has(e.item)) &&
+  state.guesses = live.filter(
+    (event) =>
+      event.certainty === 'guess' &&
+      !settled.has(event.id) &&
+      (event.kind === 'make' ? !byId.has(event.item) : has.has(event.item)) &&
       !real.some(
         (r) =>
-          r.item === e.item &&
+          r.item === event.item &&
           getSlot(r) &&
-          getSlot(r) === getSlot(e) &&
-          r.seq > e.seq,
+          getSlot(r) === getSlot(event) &&
+          r.seq > event.seq,
       ),
   );
-  return s;
+  return state;
 }
 /**
  * 全角半角と大文字小文字の違いを無視して比べる。
@@ -673,63 +679,65 @@ export const isMe = (me, o) =>
   me.names.some((x) => isSameName(x, o));
 /**
  * 文の中の本人の名前を、見せる名前に揃える。記録の原文は変えない。
- * @param {!Me} me
- * @param {string} t
+ * @param {!Me} myself
+ * @param {string} text
  * @return {string}
  */
-export const unifyMyName = (me, t) =>
-  [...me.names]
+export const unifyMyName = (myself, text) =>
+  [...myself.names]
     .sort((a, b) => b.length - a.length)
     .reduce(
-      (r, x) =>
-        x === me.show
-          ? r
-          : r.replace(
+      (unified, x) =>
+        x === myself.show
+          ? unified
+          : unified.replace(
               new RegExp(
                 /^[\x20-\x7e]+$/.test(x)
                   ? `(?<![A-Za-z0-9])${x.replace(/[^\w ]/g, '\\$&')}(?![A-Za-z0-9])`
                   : x.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&'),
                 'gi',
               ),
-              () => me.show,
+              () => myself.show,
             ),
-      t,
+      text,
     );
 /**
  * 担当を決める。書いてあればそれ、なければ入れ物の担当を引き継ぐ。
  * 本人が画面で作ったものは、書いてなければ本人とみなす。
- * @param {!State} s
- * @param {!Node} n
+ * @param {!State} state
+ * @param {!Node} node
  * @return {{text: string, from: ?Node, side: string}} side は me、theirs、unset のどれか。
  */
-export function getAssignee(s, n) {
-  const p = n.owner ? n : getAncestors(s, n.id).find((p) => p.owner);
+export function getAssignee(state, node) {
+  const ownerNode = node.owner
+    ? node
+    : getAncestors(state, node.id).find((p) => p.owner);
   const text =
-    p?.owner ??
-    (['screen', 'import'].includes(n.made.source.type) ? s.me.show : '');
+    ownerNode?.owner ??
+    (['screen', 'import'].includes(node.made.source.type) ? state.me.show : '');
   const list = splitOwners(text).filter((o) => o !== '未定');
   return {
     text: list.join('、'),
-    from: p && p !== n ? p : null,
+    from: ownerNode && ownerNode !== node ? ownerNode : null,
     side: !list.length
       ? 'unset'
-      : list.some((o) => isMe(s.me, o))
+      : list.some((o) => isMe(state.me, o))
         ? 'me'
         : 'theirs',
   };
 }
 /**
  * 外側の入れ物の番号を、内側から順に返す。
- * @param {!Map<string, !Node>} m
+ * @param {!Map<string, !Node>} byId
  * @param {string} id
  * @return {!Array<string>}
  */
-const getAncestorIds = (m, id) => {
+const getAncestorIds = (byId, id) => {
   const out = [];
   for (
-    let n = m.get(m.get(id)?.in);
+    let n = byId.get(byId.get(id)?.in);
     n && !out.includes(n.id);
-    n = m.get(n.in)
+    n = byId.get(n.in)
   ) {
     out.push(n.id);
   }
@@ -801,25 +809,28 @@ const isRejectedPath = (s, l) => {
 };
 /**
  * 線にたどり着くまでに通る、分かれ目と選択肢を集める。
- * @param {!State} s
- * @param {!Link} l
+ * @param {!State} state
+ * @param {!Link} link
  * @param {!Set<!Link>=} seen
  * @return {!Map<string, !Set<string>>}
  */
-function collectDecisions(s, l, seen = new Set()) {
+function collectDecisions(state, link, seen = new Set()) {
   const out = new Map();
   const add = (k, w) => out.set(k, new Set([...(out.get(k) ?? []), w]));
-  if (l.when) {
-    add(l.from, l.when);
+  if (link.when) {
+    add(link.from, link.when);
   }
-  if (seen.has(l)) {
+  if (seen.has(link)) {
     return out;
   }
-  seen.add(l);
-  const up = new Set([l.from, ...getAncestorIds(s.byId, l.from)]);
-  for (const k of s.links) {
-    if (up.has(k.to)) {
-      for (const [d, ws] of collectDecisions(s, k, seen)) {
+  seen.add(link);
+  const fromIds = new Set([
+    link.from,
+    ...getAncestorIds(state.byId, link.from),
+  ]);
+  for (const k of state.links) {
+    if (fromIds.has(k.to)) {
+      for (const [d, ws] of collectDecisions(state, k, seen)) {
         for (const w of ws) {
           add(d, w);
         }
@@ -838,22 +849,22 @@ const areExclusive = (a, b) =>
   [...a].some(([d, ws]) => b.has(d) && ![...ws].some((w) => b.get(d).has(w)));
 /**
  * 手前の線を、どれか1つを通れば足りる組ごとにまとめる。
- * @param {!State} s
- * @param {!Node} n
+ * @param {!State} state
+ * @param {!Node} node
  * @return {!Array<!Array<!Link>>}
  */
-function groupIncomingLinks(s, n) {
+function groupIncomingLinks(state, node) {
   const groups = [];
-  const some = s.links.some((l) => l.when);
-  for (const l of s.links) {
-    if (l.to === n.id) {
-      const r = some ? collectDecisions(s, l) : new Map();
+  const some = state.links.some((l) => l.when);
+  for (const link of state.links) {
+    if (link.to === node.id) {
+      const r = some ? collectDecisions(state, link) : new Map();
       const g =
         some && groups.find((g) => g.every((x) => areExclusive(x.r, r)));
       if (g) {
-        g.push({l, r});
+        g.push({l: link, r});
       } else {
-        groups.push([{l, r}]);
+        groups.push([{l: link, r}]);
       }
     }
   }
@@ -861,29 +872,31 @@ function groupIncomingLinks(s, n) {
 }
 /**
  * 分かれ目で選ばれず、通らなくなった項目かどうか。
- * @param {!State} s
- * @param {!Node} n
+ * @param {!State} state
+ * @param {!Node} node
  * @return {boolean}
  */
-export function isSkipped(s, n) {
-  s.offs ??= new Map();
-  if (s.offs.has(n.id)) {
-    return s.offs.get(n.id);
+export function isSkipped(state, node) {
+  state.offs ??= new Map();
+  if (state.offs.has(node.id)) {
+    return state.offs.get(node.id);
   }
-  s.offs.set(n.id, false);
-  let v = false;
-  if (s.links.some((l) => l.when) && !isDone(s, n)) {
-    const up = findItem(s, n.in);
+  state.offs.set(node.id, false);
+  let skipped = false;
+  if (state.links.some((l) => l.when) && !isDone(state, node)) {
+    const ancestorIds = findItem(state, node.in);
     const gone = (l) =>
-      isRejectedPath(s, l) || isSkipped(s, findItem(s, l.from));
-    const all = groupIncomingLinks(s, n);
-    v =
-      !!(up && isSkipped(s, up)) ||
-      all.some((g) => g.every(gone) && g.some((l) => isRejectedPath(s, l))) ||
+      isRejectedPath(state, l) || isSkipped(state, findItem(state, l.from));
+    const all = groupIncomingLinks(state, node);
+    skipped =
+      !!(ancestorIds && isSkipped(state, ancestorIds)) ||
+      all.some(
+        (g) => g.every(gone) && g.some((l) => isRejectedPath(state, l)),
+      ) ||
       (all.length > 0 && all.every((g) => g.every(gone)));
   }
-  s.offs.set(n.id, v);
-  return v;
+  state.offs.set(node.id, skipped);
+  return skipped;
 }
 /**
  * もうすることがない（終わったか、通らない）かどうか。
@@ -894,55 +907,57 @@ export function isSkipped(s, n) {
 export const isClosed = (s, n) => isDone(s, n) || isSkipped(s, n);
 /**
  * 先に終わらせる必要がある項目を返す。
- * @param {!State} s
- * @param {!Node} n
+ * @param {!State} state
+ * @param {!Node} node
  * @return {!Array<!Node>}
  */
-export const getBlockers = (s, n) => {
-  const me = new Set([n.id, ...getAncestorIds(s.byId, n.id)]);
+export const getBlockers = (state, node) => {
+  const selfIds = new Set([node.id, ...getAncestorIds(state.byId, node.id)]);
   return unique(
-    s.links
-      .filter((l) => me.has(l.to))
+    state.links
+      .filter((l) => selfIds.has(l.to))
       .filter((l) => {
-        const a = findItem(s, l.from);
+        const a = findItem(state, l.from);
         return (
           isCompletable(a) &&
-          (!isClosed(s, a) || (!!l.when && a.done && !a.result))
+          (!isClosed(state, a) || (!!l.when && a.done && !a.result))
         );
       })
-      .map((l) => findItem(s, l.from)),
+      .map((l) => findItem(state, l.from)),
   );
 };
 /**
  * 項目の今の状態を決める。
- * @param {!State} s
- * @param {!Node} n
+ * @param {!State} state
+ * @param {!Node} node
  * @param {string=} day
  * @return {string} STATE の見出しのどれか。
  */
-export function getStatus(s, n, day = getToday()) {
-  if (isDone(s, n)) {
+export function getStatus(state, node, day = getToday()) {
+  if (isDone(state, node)) {
     return 'done';
   }
-  if (isSkipped(s, n)) {
+  if (isSkipped(state, node)) {
     return 'off';
   }
-  if (!isCompletable(n)) {
-    return n.kind;
+  if (!isCompletable(node)) {
+    return node.kind;
   }
-  if (getBlockers(s, n).length) {
+  if (getBlockers(state, node).length) {
     return 'rest';
   }
-  const kids = getChildren(s, n.id);
-  const must = kids.filter((k) => isCompletable(k) && !isSkipped(s, k));
+  const kids = getChildren(state, node.id);
+  const must = kids.filter((k) => isCompletable(k) && !isSkipped(state, k));
   if (kids.length) {
     return must.length && must.every((k) => k.done) ? 'check' : 'open';
   }
-  return n.kind === 'wait'
+  return node.kind === 'wait'
     ? 'wait'
-    : n.on.length && n.on.every((d) => getDatePart(d) > day)
+    : node.on.length && node.on.every((d) => getDatePart(d) > day)
       ? 'rest'
-      : {me: 'ready', theirs: 'theirs', unset: 'unset'}[getAssignee(s, n).side];
+      : {me: 'ready', theirs: 'theirs', unset: 'unset'}[
+          getAssignee(state, node).side
+        ];
 }
 /**
  * 項目の状態と、画面に出す名前。
@@ -965,37 +980,45 @@ export const STATUS_LABELS = {
 /* 締切。手前へ伝わるのは、締切と決まった日だけ。候補は伝えない */
 /**
  * 項目自身か、その先にある、いちばん近い締切か決まった日を探す。候補の日は数えない。
- * @param {!State} s
- * @param {!Node} n
+ * @param {!State} state
+ * @param {!Node} node
  * @param {string=} day
  * @return {?{date: string, left: number, node: !Node}}
  */
-export function findNearestDue(s, n, day = getToday()) {
+export function findNearestDue(state, node, day = getToday()) {
   const seen = new Set();
   let best = null;
-  const see = (m) => {
-    if (!m || seen.has(m.id) || isClosed(s, m) || !isCompletable(m)) {
+  const see = (candidate) => {
+    if (
+      !candidate ||
+      seen.has(candidate.id) ||
+      isClosed(state, candidate) ||
+      !isCompletable(candidate)
+    ) {
       return;
     }
-    seen.add(m.id);
-    const own = [m.by, m.on.find((d) => d >= day) ?? m.on.at(-1)]
+    seen.add(candidate.id);
+    const own = [
+      candidate.by,
+      candidate.on.find((d) => d >= day) ?? candidate.on.at(-1),
+    ]
       .filter(Boolean)
       .sort()[0];
     if (own && (!best || own < best.date)) {
-      best = {date: own, left: countDaysBetween(day, own), node: m};
+      best = {date: own, left: countDaysBetween(day, own), node: candidate};
     }
-    for (const l of s.links) {
-      if (l.from === m.id) {
-        const to = findItem(s, l.to);
+    for (const l of state.links) {
+      if (l.from === candidate.id) {
+        const to = findItem(state, l.to);
         see(to);
-        if (!isClosed(s, to)) {
-          getDescendants(s, to.id).forEach(see);
+        if (!isClosed(state, to)) {
+          getDescendants(state, to.id).forEach(see);
         }
       }
     }
-    see(findItem(s, m.in));
+    see(findItem(state, candidate.in));
   };
-  see(n);
+  see(node);
   return best;
 }
 /**
@@ -1027,53 +1050,57 @@ export const countWaitingDays = (s, n, day = getToday()) => {
 
 /**
  * 今できること、待ち、重なり、点検などを、状態からまとめて導く。
- * @param {!State} s
+ * @param {!State} state
  * @param {string=} day
  * @param {?string=} root この入れ物の中だけに絞る。
  */
-export function buildView(s, day = getToday(), root = null) {
+export function buildView(state, day = getToday(), root = null) {
   const scope = root
-    ? new Set([root, ...getDescendants(s, root).map((n) => n.id)])
+    ? new Set([root, ...getDescendants(state, root).map((n) => n.id)])
     : null;
-  const ns = s.nodes.filter((n) => !scope || scope.has(n.id));
-  const st = new Map(s.nodes.map((n) => [n.id, getStatus(s, n, day)]));
-  const of = (k) => ns.filter((n) => st.get(n.id) === k);
-  const blocks = ns.filter((n) => n.kind === 'block' && !isClosed(s, n));
-  const allBlocks = s.nodes.filter(
-    (n) => n.kind === 'block' && !isClosed(s, n),
+  const scopedNodes = state.nodes.filter((n) => !scope || scope.has(n.id));
+  const statuses = new Map(
+    state.nodes.map((n) => [n.id, getStatus(state, n, day)]),
   );
-  const shutBy = createBlockFinder(s, allBlocks);
-  const rows = (k) =>
-    of(k)
-      .map((n) => {
-        const d = findNearestDue(s, n, day);
-        const t = n.top;
-        const box = getAncestors(s, n.id).find((p) => p.top);
-        const stop = shutBy(n, day)[0];
+  const withStatus = (k) => scopedNodes.filter((n) => statuses.get(n.id) === k);
+  const blocks = scopedNodes.filter(
+    (n) => n.kind === 'block' && !isClosed(state, n),
+  );
+  const allBlocks = state.nodes.filter(
+    (n) => n.kind === 'block' && !isClosed(state, n),
+  );
+  const shutBy = createBlockFinder(state, allBlocks);
+  const rows = (statusName) =>
+    withStatus(statusName)
+      .map((node) => {
+        const due = findNearestDue(state, node, day);
+        const isTop = node.top;
+        const box = getAncestors(state, node.id).find((p) => p.top);
+        const stop = shutBy(node, day)[0];
         const rank = stop
           ? 4
-          : d && d.left <= LIMIT_DAYS.near
+          : due && due.left <= LIMIT_DAYS.near
             ? 0
-            : t
+            : isTop
               ? 1
-              : d
+              : due
                 ? 2
                 : 3;
         const why =
           [
-            d &&
-              (d.left < 0
-                ? `「${d.node.title}」の日（${formatDateTime(d.date)}）を過ぎている`
-                : `${d.node === n ? '' : `先の「${d.node.title}」が`}${formatDateTime(d.date)}${d.node.by === d.date ? 'まで' : ''}`),
-            t && '最優先の印',
+            due &&
+              (due.left < 0
+                ? `「${due.node.title}」の日（${formatDateTime(due.date)}）を過ぎている`
+                : `${due.node === node ? '' : `先の「${due.node.title}」が`}${formatDateTime(due.date)}${due.node.by === due.date ? 'まで' : ''}`),
+            isTop && '最優先の印',
             box && `最優先の「${box.title}」の中`,
             stop && `今日は「${stop.title}」で使えない`,
-            countIdleDays(n, day) >= LIMIT_DAYS.aging &&
-              `${countIdleDays(n, day)}日前の情報`,
+            countIdleDays(node, day) >= LIMIT_DAYS.aging &&
+              `${countIdleDays(node, day)}日前の情報`,
           ]
             .filter(Boolean)
             .join('、') || '日付も印もない';
-        return {node: n, due: d, rank, why};
+        return {node, due, rank, why};
       })
       .sort(
         (a, b) =>
@@ -1086,28 +1113,32 @@ export function buildView(s, day = getToday(), root = null) {
   const now = rows('ready');
   const theirs = rows('theirs').map((x) => ({
     ...x,
-    who: getAssignee(s, x.node).text,
-    next: s.links
+    who: getAssignee(state, x.node).text,
+    next: state.links
       .filter((l) => l.from === x.node.id)
-      .map((l) => findItem(s, l.to)),
+      .map((l) => findItem(state, l.to)),
   }));
   const unset = rows('unset');
-  const waits = of('wait')
+  const waits = withStatus('wait')
     .map((n) => ({
       node: n,
       who: n.who || '相手は未記入',
-      days: countWaitingDays(s, n, day),
+      days: countWaitingDays(state, n, day),
     }))
     .sort((a, b) => b.days - a.days);
-  const open = ns.filter((n) => isCompletable(n) && !isClosed(s, n));
-  const ours = open.filter((n) => getAssignee(s, n).side !== 'theirs');
+  const open = scopedNodes.filter(
+    (n) => isCompletable(n) && !isClosed(state, n),
+  );
+  const ours = open.filter((n) => getAssignee(state, n).side !== 'theirs');
   const nested = (a, b) =>
-    getAncestorIds(s.byId, a.id).includes(b.id) ||
-    getAncestorIds(s.byId, b.id).includes(a.id);
+    getAncestorIds(state.byId, a.id).includes(b.id) ||
+    getAncestorIds(state.byId, b.id).includes(a.id);
   const pairs = (xs, d) => {
     const ys = xs.filter(
       (n) =>
-        !xs.some((m) => m !== n && getAncestorIds(s.byId, m.id).includes(n.id)),
+        !xs.some(
+          (m) => m !== n && getAncestorIds(state.byId, m.id).includes(n.id),
+        ),
     );
     return ys.length > 1 ? [{date: d, items: ys}] : [];
   };
@@ -1131,34 +1162,40 @@ export function buildView(s, day = getToday(), root = null) {
       d,
     ),
   );
-  const soft = days('on').flatMap((d) => {
-    const m = ours.filter(
+  const soft = days('on').flatMap((day) => {
+    const fixed = ours.filter(
       (n) =>
-        n.maybe.some(([a, b]) => (!a || a <= d) && (!b || b >= d)) &&
+        n.maybe.some(([a, b]) => (!a || a <= day) && (!b || b >= day)) &&
         !n.on.length,
     );
-    const o = ours.filter(
+    const flexible = ours.filter(
       (n) =>
-        n.on.some((x) => getDatePart(x) === d) && !m.some((x) => nested(x, n)),
+        n.on.some((x) => getDatePart(x) === day) &&
+        !fixed.some((x) => nested(x, n)),
     );
-    return m.length && o.length ? [{date: d, on: o, maybe: m}] : [];
+    return fixed.length && flexible.length
+      ? [{date: day, on: flexible, maybe: fixed}]
+      : [];
   });
   const forks = open
-    .filter((n) => getDecisionOptions(s, n).length)
+    .filter((n) => getDecisionOptions(state, n).length)
     .map((n) => ({
       node: n,
-      options: getDecisionOptions(s, n).map((o) => ({
+      options: getDecisionOptions(state, n).map((o) => ({
         name: o,
-        to: s.links
+        to: state.links
           .filter((l) => l.from === n.id && l.when === o)
-          .map((l) => findItem(s, l.to).title),
+          .map((l) => findItem(state, l.to).title),
       })),
     }));
-  const habits = of('habit').map((n) => ({node: n, did: n.did === day}));
+  const habits = withStatus('habit').map((n) => ({
+    node: n,
+    did: n.did === day,
+  }));
   const stale = open
     .filter(
       (n) =>
-        ['ready', 'theirs', 'unset', 'wait'].includes(st.get(n.id)) &&
+        ['ready', 'theirs', 'unset', 'wait'].includes(statuses.get(n.id)) &&
         countIdleDays(n, day) >= LIMIT_DAYS.stale,
     )
     .map((n) => ({node: n, days: countIdleDays(n, day)}))
@@ -1166,26 +1203,28 @@ export function buildView(s, day = getToday(), root = null) {
   // 点検
   const found = [];
   const add = (title, n, text) => found.push({title, node: n, text});
-  for (const n of open) {
-    const when = n.by || n.on[0];
+  for (const node of open) {
+    const when = node.by || node.on[0];
     if (
       !when ||
-      !['rest', 'ready', 'theirs', 'unset', 'open'].includes(st.get(n.id))
+      !['rest', 'ready', 'theirs', 'unset', 'open'].includes(
+        statuses.get(node.id),
+      )
     ) {
       continue;
     }
-    const pre = s.links
-      .filter((l) => l.to === n.id)
-      .map((l) => findItem(s, l.from))
-      .filter((m) => !isClosed(s, m));
+    const pre = state.links
+      .filter((l) => l.to === node.id)
+      .map((l) => findItem(state, l.from))
+      .filter((m) => !isClosed(state, m));
     if (
       pre.length &&
-      !getChildren(s, n.id).length &&
+      !getChildren(state, node.id).length &&
       pre.every((m) => m.by || m.on.length)
     ) {
       const free = countUsableDays(
-        s,
-        n,
+        state,
+        node,
         getDatePart(
           pre
             .map((m) => m.on.at(-1) ?? m.by)
@@ -1198,24 +1237,24 @@ export function buildView(s, day = getToday(), root = null) {
       if (free >= LIMIT_DAYS.room) {
         add(
           '間に作業がない',
-          n,
-          `${pre.map((m) => `「${m.title}」`).join('')}から「${n.title}」（${formatDateTime(when)}）までの間に、使える日が${free}日あり、作業が置かれていない`,
+          node,
+          `${pre.map((m) => `「${m.title}」`).join('')}から「${node.title}」（${formatDateTime(when)}）までの間に、使える日が${free}日あり、作業が置かれていない`,
         );
       }
     }
   }
-  for (const w of waits) {
-    if (w.node.until?.day && getDatePart(w.node.until.day) <= day) {
+  for (const waiting of waits) {
+    if (waiting.node.until?.day && getDatePart(waiting.node.until.day) <= day) {
       add(
         '待つのを決め直す日',
-        w.node,
-        `${w.who}の「${w.node.title}」は${formatDateTime(w.node.until.day)}まで待つと決めていた${w.node.until.then ? `。来なければ「${w.node.until.then}」` : ''}`,
+        waiting.node,
+        `${waiting.who}の「${waiting.node.title}」は${formatDateTime(waiting.node.until.day)}まで待つと決めていた${waiting.node.until.then ? `。来なければ「${waiting.node.until.then}」` : ''}`,
       );
-    } else if (w.days >= LIMIT_DAYS.wait && !w.node.until?.day) {
+    } else if (waiting.days >= LIMIT_DAYS.wait && !waiting.node.until?.day) {
       add(
         '待ちが長い',
-        w.node,
-        `${w.who}を${w.days}日待っている「${w.node.title}」`,
+        waiting.node,
+        `${waiting.who}を${waiting.days}日待っている「${waiting.node.title}」`,
       );
     }
   }
@@ -1226,33 +1265,33 @@ export function buildView(s, day = getToday(), root = null) {
       `「${x.node.title}」は${x.days}日動きがない`,
     );
   }
-  for (const n of open) {
-    if (!n.on.length) {
-      for (const v of [...n.maybe]
+  for (const node of open) {
+    if (!node.on.length) {
+      for (const span of [...node.maybe]
         .sort((a, b) => ((a[0] || a[1]) < (b[0] || b[1]) ? -1 : 1))
         .slice(0, 1)) {
-        const left = countDaysBetween(day, v[0] || v[1]);
+        const left = countDaysBetween(day, span[0] || span[1]);
         if (left <= LIMIT_DAYS.maybe) {
           add(
             '候補が決まらないまま近い',
-            n,
-            `「${n.title}」の候補は${n.maybe.map(formatDateRange).join('か')}。まだ決まっていない`,
+            node,
+            `「${node.title}」の候補は${node.maybe.map(formatDateRange).join('か')}。まだ決まっていない`,
           );
         }
       }
     }
   }
-  for (const f of forks) {
-    const d = s.links
-      .filter((l) => l.from === f.node.id && l.when)
-      .map((l) => findNearestDue(s, findItem(s, l.to), day))
+  for (const fork of forks) {
+    const due = state.links
+      .filter((l) => l.from === fork.node.id && l.when)
+      .map((l) => findNearestDue(state, findItem(state, l.to), day))
       .filter(Boolean)
       .sort((a, b) => a.left - b.left)[0];
-    if (d && d.left <= LIMIT_DAYS.fork) {
+    if (due && due.left <= LIMIT_DAYS.fork) {
       add(
         '分かれ道の先の締切が近い',
-        f.node,
-        `「${f.node.title}」が決まらないまま、先の「${d.node.title}」が${formatMonthDay(d.date)}`,
+        fork.node,
+        `「${fork.node.title}」が決まらないまま、先の「${due.node.title}」が${formatMonthDay(due.date)}`,
       );
     }
   }
@@ -1273,7 +1312,9 @@ export function buildView(s, day = getToday(), root = null) {
   const unsure = open
     .filter(
       (n) =>
-        !n.checked && countIdleDays(n, day) > 0 && !getChildren(s, n.id).length,
+        !n.checked &&
+        countIdleDays(n, day) > 0 &&
+        !getChildren(state, n.id).length,
     )
     .sort((a, b) => countIdleDays(b, day) - countIdleDays(a, day));
   if (unsure.length) {
@@ -1286,20 +1327,20 @@ export function buildView(s, day = getToday(), root = null) {
         .join('、')}`,
     );
   }
-  for (const n of ours) {
-    for (const d of n.on) {
-      if (getDatePart(d) >= day) {
-        for (const b of blocks) {
+  for (const node of ours) {
+    for (const fixedTime of node.on) {
+      if (getDatePart(fixedTime) >= day) {
+        for (const block of blocks) {
           if (
-            getBlockScope(s, b).has(n.id) &&
-            getTimesOn(b, getDatePart(d)).some(
-              (t) => !t || isOverlapping(t, getTimePart(d)),
+            getBlockScope(state, block).has(node.id) &&
+            getTimesOn(block, getDatePart(fixedTime)).some(
+              (t) => !t || isOverlapping(t, getTimePart(fixedTime)),
             )
           ) {
             add(
               '使えない時間に予定',
-              n,
-              `${formatDateTime(d)}の「${n.title}」は、「${b.title}」と重なる`,
+              node,
+              `${formatDateTime(fixedTime)}の「${node.title}」は、「${block.title}」と重なる`,
             );
           }
         }
@@ -1307,25 +1348,25 @@ export function buildView(s, day = getToday(), root = null) {
     }
   }
   // 使えない時間が、締切や決まった日のあるどれに、何日分効くか
-  const limits = blocks.map((b) => {
-    const r = getBlockScope(s, b);
+  const limits = blocks.map((node) => {
+    const scope = getBlockScope(state, node);
     const hits = open
-      .filter((n) => r.has(n.id) && !getChildren(s, n.id).length)
+      .filter((n) => scope.has(n.id) && !getChildren(state, n.id).length)
       .map((n) => ({node: n, to: n.by || n.on.at(-1)}))
       .filter((x) => x.to && getDatePart(x.to) >= day)
       .map((x) => ({
         ...x,
         ...countUsableDays(
-          s,
+          state,
           x.node,
-          getStartDate(s, x.node, day),
+          getStartDate(state, x.node, day),
           getDatePart(x.to),
           shutBy,
         ),
       }))
-      .filter((x) => x.by.has(b))
+      .filter((x) => x.by.has(node))
       .sort((a, b) => (a.to < b.to ? -1 : 1));
-    return {node: b, scope: r.name, hits};
+    return {node, scope: scope.name, hits};
   });
   return {
     blocks,
@@ -1334,7 +1375,7 @@ export function buildView(s, day = getToday(), root = null) {
     theirs,
     unset,
     day,
-    statuses: st,
+    statuses,
     now,
     waits,
     clash,
@@ -1344,10 +1385,10 @@ export function buildView(s, day = getToday(), root = null) {
     habits,
     stale,
     found,
-    asks: s.guesses.filter(
+    asks: state.guesses.filter(
       (e) => !scope || scope.has(e.item) || scope.has(e.data.in),
     ),
-    check: of('check'),
+    check: withStatus('check'),
   };
 }
 
@@ -1384,24 +1425,24 @@ const isOverlapping = (a, b) => {
 /**
  * 使えない時間が効く範囲を返す。
  * 線を引いてあればその先だけ、なければ同じ入れ物の中、一番外にあれば全部。
- * @param {!State} s
- * @param {!Node} b
+ * @param {!State} state
+ * @param {!Node} node
  * @return {!Set<string> & {name: string}}
  */
-export function getBlockScope(s, b) {
-  const to = s.links
-    .filter((l) => l.from === b.id)
-    .map((l) => findItem(s, l.to));
+export function getBlockScope(state, node) {
+  const to = state.links
+    .filter((l) => l.from === node.id)
+    .map((l) => findItem(state, l.to));
   const all = to.length
-    ? to.flatMap((n) => [n, ...getDescendants(s, n.id)])
-    : b.in
-      ? getDescendants(s, b.in)
-      : s.nodes;
+    ? to.flatMap((n) => [n, ...getDescendants(state, n.id)])
+    : node.in
+      ? getDescendants(state, node.in)
+      : state.nodes;
   return Object.assign(new Set(all.map((n) => n.id)), {
     name: to.length
       ? to.map((n) => `「${n.title}」`).join('')
-      : b.in
-        ? `「${findItem(s, b.in).title}」の中`
+      : node.in
+        ? `「${findItem(state, node.in).title}」の中`
         : '全部',
   });
 }
@@ -1420,44 +1461,44 @@ const createBlockFinder = (s, blocks) => {
 };
 /**
  * 項目を始められる、いちばん早い日を返す。
- * @param {!State} s
- * @param {!Node} n
+ * @param {!State} state
+ * @param {!Node} node
  * @param {string} day
  * @return {string}
  */
-const getStartDate = (s, n, day) =>
+const getStartDate = (state, node, day) =>
   [
     day,
-    ...s.links
-      .filter((l) => l.to === n.id)
-      .map((l) => findItem(s, l.from))
-      .filter((m) => isCompletable(m) && !isClosed(s, m))
+    ...state.links
+      .filter((l) => l.to === node.id)
+      .map((l) => findItem(state, l.from))
+      .filter((m) => isCompletable(m) && !isClosed(state, m))
       .map((m) => getDatePart(m.on.at(-1) || m.by || day)),
   ]
     .sort()
     .at(-1);
 /**
  * 期間の中の、使える日数を数える。
- * @param {!State} s
- * @param {!Node} n
+ * @param {!State} state
+ * @param {!Node} node
  * @param {string} from
  * @param {string} to
  * @param {function(!Node, string): !Array<!Node>} shutBy
  * @return {{from: string, all: number, free: number, by: !Set<!Node>}}
  */
-export function countUsableDays(s, n, from, to, shutBy) {
+export function countUsableDays(state, node, from, to, shutBy) {
   let free = 0;
-  const by = new Set();
+  const blockedBy = new Set();
   const all = Math.max(0, countDaysBetween(from, to) + 1);
   for (let i = 0; i < Math.min(all, 800); i++) {
-    const b = shutBy(n, addDays(from, i));
+    const b = shutBy(node, addDays(from, i));
     if (b.length) {
-      b.forEach((x) => by.add(x));
+      b.forEach((x) => blockedBy.add(x));
     } else {
       free++;
     }
   }
-  return {from, all, free, by};
+  return {from, all, free, by: blockedBy};
 }
 /**
  * 時間帯の長さを分で返す。終わりがなければ0。
@@ -1470,17 +1511,17 @@ const countMinutes = (t) => {
 };
 /**
  * 日付のあるもののうち、いちばん遠い日までの日数を返す。
- * @param {!State} s
+ * @param {!State} state
  * @param {string=} day
  * @return {number} 7〜800。
  */
-export const getHorizonDays = (s, day = getToday()) =>
+export const getHorizonDays = (state, day = getToday()) =>
   Math.min(
     800,
     Math.max(
       7,
-      ...s.nodes
-        .filter((n) => isCompletable(n) && !isClosed(s, n))
+      ...state.nodes
+        .filter((n) => isCompletable(n) && !isClosed(state, n))
         .flatMap((n) => [n.by, ...n.on, ...n.maybe.flat()])
         .filter(Boolean)
         .map((d) => countDaysBetween(day, d) + 1),
@@ -1489,26 +1530,28 @@ export const getHorizonDays = (s, day = getToday()) =>
 /* 今日や今週の枠。その中で、何が重なり、何を待ち、何を決めるか */
 /**
  * 決めた期間の中の、予定、重なり、待ち、決めることをまとめる。
- * @param {!State} s
+ * @param {!State} state
  * @param {string=} day 期間のはじめの日。今日は v.day。
  * @param {number=} span 日数。
- * @param {!View=} v
+ * @param {!View=} summary
  */
 export function buildFrame(
-  s,
+  state,
   day = getToday(),
   span = 1,
-  v = buildView(s, day),
+  summary = buildView(state, day),
 ) {
   const last = addDays(day, span - 1);
-  const early = day <= v.day;
+  const early = day <= summary.day;
   const inside = (d) =>
     !!d && getDatePart(d) <= last && (early || getDatePart(d) >= day);
-  const theirs = (n) => getAssignee(s, n).side === 'theirs';
-  const open = s.nodes.filter((n) => isCompletable(n) && !isClosed(s, n));
+  const theirs = (n) => getAssignee(state, n).side === 'theirs';
+  const open = state.nodes.filter(
+    (n) => isCompletable(n) && !isClosed(state, n),
+  );
   const days = [];
-  for (let i = 0; i < span; i++) {
-    const date = addDays(day, i);
+  for (let offset = 0; offset < span; offset++) {
+    const date = addDays(day, offset);
     const rows = [];
     const put = (what, n, time) => rows.push({what, node: n, time});
     for (const n of open) {
@@ -1516,7 +1559,7 @@ export function buildFrame(
         put('on', n, t);
       }
     }
-    for (const n of v.blocks) {
+    for (const n of summary.blocks) {
       for (const t of getTimesOn(n, date)) {
         put('block', n, t);
       }
@@ -1528,27 +1571,32 @@ export function buildFrame(
     }
     rows.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
     const busy = rows.filter((r) => r.what !== 'by' && !theirs(r.node));
-    const over = busy.flatMap((a, i) =>
+    const over = busy.flatMap((first, offset) =>
       busy
-        .slice(i + 1)
+        .slice(offset + 1)
         .filter(
-          (b) =>
-            a.node !== b.node &&
-            (a.what === 'on' || b.what === 'on') &&
-            !getAncestorIds(s.byId, a.node.id).includes(b.node.id) &&
-            !getAncestorIds(s.byId, b.node.id).includes(a.node.id) &&
-            (isOverlapping(a.time, b.time) ||
-              (a.what === 'block' && !a.time) ||
-              (b.what === 'block' && !b.time)) &&
+          (second) =>
+            first.node !== second.node &&
+            (first.what === 'on' || second.what === 'on') &&
+            !getAncestorIds(state.byId, first.node.id).includes(
+              second.node.id,
+            ) &&
+            !getAncestorIds(state.byId, second.node.id).includes(
+              first.node.id,
+            ) &&
+            (isOverlapping(first.time, second.time) ||
+              (first.what === 'block' && !first.time) ||
+              (second.what === 'block' && !second.time)) &&
             [
-              [a, b],
-              [b, a],
+              [first, second],
+              [second, first],
             ].every(
               ([x, y]) =>
-                x.what !== 'block' || getBlockScope(s, x.node).has(y.node.id),
+                x.what !== 'block' ||
+                getBlockScope(state, x.node).has(y.node.id),
             ),
         )
-        .map((b) => [a.node, b.node]),
+        .map((b) => [first.node, b.node]),
     );
     if (rows.length) {
       days.push({
@@ -1561,11 +1609,11 @@ export function buildFrame(
       });
     }
   }
-  const waits = v.waits.filter(
+  const waits = summary.waits.filter(
     (w) =>
       inside(w.node.until?.day) ||
       (early && !w.node.until?.day && w.days >= LIMIT_DAYS.wait) ||
-      inside(findNearestDue(s, w.node, v.day)?.date),
+      inside(findNearestDue(state, w.node, summary.day)?.date),
   );
   const decide = [];
   for (const w of waits) {
@@ -1576,27 +1624,29 @@ export function buildFrame(
       });
     }
   }
-  for (const f of v.forks) {
-    const d = s.links
-      .filter((l) => l.from === f.node.id && l.when)
-      .map((l) => findNearestDue(s, findItem(s, l.to), v.day)?.date)
+  for (const fork of summary.forks) {
+    const due = state.links
+      .filter((l) => l.from === fork.node.id && l.when)
+      .map(
+        (l) => findNearestDue(state, findItem(state, l.to), summary.day)?.date,
+      )
       .filter(inside)
       .sort()[0];
-    if (d) {
+    if (due) {
       decide.push({
-        node: f.node,
-        text: `${f.options.map((o) => o.name).join('か')}。先の締切は${formatDateTime(d)}`,
+        node: fork.node,
+        text: `${fork.options.map((o) => o.name).join('か')}。先の締切は${formatDateTime(due)}`,
       });
     }
   }
-  for (const n of open) {
+  for (const node of open) {
     if (
-      !n.on.length &&
-      n.maybe.some(([a, b]) => (a || b) <= last && (!b || b >= day))
+      !node.on.length &&
+      node.maybe.some(([a, b]) => (a || b) <= last && (!b || b >= day))
     ) {
       decide.push({
-        node: n,
-        text: `候補は${n.maybe.map(formatDateRange).join('か')}`,
+        node,
+        text: `候補は${node.maybe.map(formatDateRange).join('か')}`,
       });
     }
   }
@@ -1604,29 +1654,31 @@ export function buildFrame(
   const bars = open
     .filter(
       (n) =>
-        !getDescendants(s, n.id).some(
+        !getDescendants(state, n.id).some(
           (k) => k.by || k.on.length || k.maybe.length,
         ),
     )
-    .flatMap((n) => {
+    .flatMap((node) => {
       const to =
-        n.by || n.on.at(-1) || n.maybe.map(([a, b]) => a || b).sort()[0];
+        node.by ||
+        node.on.at(-1) ||
+        node.maybe.map(([a, b]) => a || b).sort()[0];
       return to && inside(to)
         ? [
             {
-              node: n,
+              node,
               to,
-              soft: !n.by && !n.on.length,
-              left: countDaysBetween(v.day, to),
-              who: getAssignee(s, n),
+              soft: !node.by && !node.on.length,
+              left: countDaysBetween(summary.day, to),
+              who: getAssignee(state, node),
               ...countUsableDays(
-                s,
-                n,
-                n.on.length && !n.by
-                  ? getDatePart(n.on[0])
-                  : getStartDate(s, n, v.day),
+                state,
+                node,
+                node.on.length && !node.by
+                  ? getDatePart(node.on[0])
+                  : getStartDate(state, node, summary.day),
                 getDatePart(to),
-                v.shutBy,
+                summary.shutBy,
               ),
             },
           ]
@@ -1645,10 +1697,13 @@ export function buildFrame(
     decide,
     bars,
     beyond: open.filter((n) => n.by && getDatePart(n.by) > last).length,
-    work: pick(v.now),
-    theirs: pick(v.theirs),
-    unset: pick(v.unset),
-    rest: {waits: v.waits.length - waits.length, asks: v.asks.length},
+    work: pick(summary.now),
+    theirs: pick(summary.theirs),
+    unset: pick(summary.unset),
+    rest: {
+      waits: summary.waits.length - waits.length,
+      asks: summary.asks.length,
+    },
   };
 }
 
@@ -1662,73 +1717,77 @@ export function buildFrame(
 export const describeEvent = (s, e) => unifyMyName(s.me, describeRaw(s, e));
 /**
  * 出来事を言葉にする。本人の名前はまだ揃えない。
- * @param {!State} s
- * @param {!LedgerEvent} e
+ * @param {!State} state
+ * @param {!LedgerEvent} event
  * @return {string}
  */
-function describeRaw(s, e) {
-  const d = e.data ?? {};
-  const t = (id) =>
-    findItem(s, id)?.title ??
-    s.all.find((x) => x.kind === 'make' && x.item === id)?.data.title ??
+function describeRaw(state, event) {
+  const data = event.data ?? {};
+  const titleOf = (id) =>
+    findItem(state, id)?.title ??
+    state.all.find((x) => x.kind === 'make' && x.item === id)?.data.title ??
     '不明';
-  switch (e.kind) {
+  switch (event.kind) {
     case 'make':
-      return e.certainty === 'guess'
-        ? `「${d.title}」という項目を作る`
+      return event.certainty === 'guess'
+        ? `「${data.title}」という項目を作る`
         : EVENT_LABELS.make;
     case 'me':
-      return `自分の名前を「${d.show}」に揃えた${d.names.length ? `（別の書き方: ${d.names.map((x) => [...x].join('\u2060')).join('、')}）` : ''}`;
+      return `自分の名前を「${data.show}」に揃えた${data.names.length ? `（別の書き方: ${data.names.map((x) => [...x].join('\u2060')).join('、')}）` : ''}`;
     case 'until':
-      return d.day || d.then
-        ? `${d.day ? `${formatDateTime(d.day)}まで待つ` : '待つ日は未定'}${d.then ? `。来なければ「${d.then}」` : ''}`
+      return data.day || data.then
+        ? `${data.day ? `${formatDateTime(data.day)}まで待つ` : '待つ日は未定'}${data.then ? `。来なければ「${data.then}」` : ''}`
         : '待つ日を外した';
     case 'weekly':
-      return d.week?.length ? formatWeekly(d) : '毎週の時間を外した';
+      return data.week?.length ? formatWeekly(data) : '毎週の時間を外した';
     case 'name':
-      return `名前を「${d.title}」にした`;
+      return `名前を「${data.title}」にした`;
     case 'move':
-      return d.in ? `「${t(d.in)}」の中に入れた` : '外に出した';
+      return data.in ? `「${titleOf(data.in)}」の中に入れた` : '外に出した';
     case 'link':
-      return `この次に「${t(d.to)}」${d.when ? `（${d.when}場合）` : ''}`;
+      return `この次に「${titleOf(data.to)}」${data.when ? `（${data.when}場合）` : ''}`;
     case 'unlink':
-      return `「${t(d.to)}」への線を外した`;
+      return `「${titleOf(data.to)}」への線を外した`;
     case 'by':
-      return d.day ? `締切を${formatDateTime(d.day)}にした` : '締切を外した';
+      return data.day
+        ? `締切を${formatDateTime(data.day)}にした`
+        : '締切を外した';
     case 'conflict':
-      return `食い違い: ${d.text}`;
+      return `食い違い: ${data.text}`;
     case 'on':
-      return d.days?.length
-        ? `${formatDates(d.days)}に決まった`
+      return data.days?.length
+        ? `${formatDates(data.days)}に決まった`
         : '決まった日を外した';
     case 'maybe':
-      return d.spans?.length
-        ? `候補は${d.spans.map(formatDateRange).join('か')}`
+      return data.spans?.length
+        ? `候補は${data.spans.map(formatDateRange).join('か')}`
         : '候補をやめた';
     case 'note':
-      return d.text
-        ? `メモ: ${d.text.replace(/\s+/g, ' ').slice(0, 60)}${d.text.length > 60 ? '…' : ''}`
+      return data.text
+        ? `メモ: ${data.text.replace(/\s+/g, ' ').slice(0, 60)}${data.text.length > 60 ? '…' : ''}`
         : 'メモを消した';
     case 'top':
-      return d.yes ? '最優先の印を付けた' : '最優先の印を外した';
+      return data.yes ? '最優先の印を付けた' : '最優先の印を外した';
     case 'type':
-      return `種類を「${ITEM_TYPE_LABELS[d.kind]}」にした`;
+      return `種類を「${ITEM_TYPE_LABELS[data.kind]}」にした`;
     case 'owner':
-      return d.who ? `担当は${d.who}` : '担当を外した';
+      return data.who ? `担当は${data.who}` : '担当を外した';
     case 'size':
-      return d.days ? `所要は${d.days[0]}〜${d.days[1]}日` : '所要の幅を外した';
+      return data.days
+        ? `所要は${data.days[0]}〜${data.days[1]}日`
+        : '所要の幅を外した';
     case 'ask':
-      return `${d.who || '相手'}に渡した。ここから待ち`;
+      return `${data.who || '相手'}に渡した。ここから待ち`;
     case 'reply':
       return '返事が来た';
     case 'decide':
-      return `「${d.result}」に決まった`;
+      return `「${data.result}」に決まった`;
     case 'void':
-      return `${d.ids.length}件を打ち消した`;
+      return `${data.ids.length}件を打ち消した`;
     case 'settle':
-      return d.ok ? '推測は合っていた' : '推測は違っていた';
+      return data.ok ? '推測は合っていた' : '推測は違っていた';
     default:
-      return EVENT_LABELS[e.kind] ?? e.kind;
+      return EVENT_LABELS[event.kind] ?? event.kind;
   }
 }
 
@@ -1786,11 +1845,11 @@ const DATA_CHECKS = {
       d.days.every(isScheduleTime)
     ) &&
     `${DATE_HELP}終わりの時刻は 2026-12-28T16:00-17:00、続く日は100日までです。`,
-  maybe: (d) =>
+  maybe: (data) =>
     !(
-      Array.isArray(d.spans) &&
-      d.spans.length <= 10 &&
-      d.spans.every(
+      Array.isArray(data.spans) &&
+      data.spans.length <= 10 &&
+      data.spans.every(
         (p) =>
           Array.isArray(p) &&
           p.length === 2 &&
@@ -1852,141 +1911,156 @@ const DATA_CHECKS = {
 };
 /**
  * 積めない理由を返す。積めるなら空の文字。
- * @param {!State} s
- * @param {*} o
+ * @param {!State} state
+ * @param {*} operation
  * @param {string} certainty
  * @param {number} now
  * @return {string}
  */
-function findProblem(s, o, certainty, now) {
-  const d = o.data ?? {};
-  const n = findItem(s, o.item);
-  if (!Object.hasOwn(EVENT_LABELS, o.kind) || o.kind === 'conflict') {
-    return `「${o.kind}」という出来事はありません。`;
+function findProblem(state, operation, certainty, now) {
+  const data = operation.data ?? {};
+  const node = findItem(state, operation.item);
+  if (
+    !Object.hasOwn(EVENT_LABELS, operation.kind) ||
+    operation.kind === 'conflict'
+  ) {
+    return `「${operation.kind}」という出来事はありません。`;
   }
-  if (!isDateTime(o.happened)) {
+  if (!isDateTime(operation.happened)) {
     return 'いつ起きたか（happened）がありません。2026-12-25 か 2026-12-25T14:30 の形で書いてください。';
   }
   if (
-    o.happened.slice(0, 10) > getToday(now) ||
-    (o.happened.length > 10 && o.happened > getTimestamp(now))
+    operation.happened.slice(0, 10) > getToday(now) ||
+    (operation.happened.length > 10 && operation.happened > getTimestamp(now))
   ) {
     return '起きた時刻が未来です。先の予定は、締切や決まった日の中身として積んでください。';
   }
-  if (!isLine(o.by, 40)) {
+  if (!isLine(operation.by, 40)) {
     return '誰が言ったか（by）がありません。';
   }
-  const bad = DATA_CHECKS[o.kind]?.(d);
+  const bad = DATA_CHECKS[operation.kind]?.(data);
   if (bad) {
     return String(bad);
   }
-  if (o.kind === 'make') {
-    if (!isId(o.item) || s.all.some((e) => e.item === o.item)) {
+  if (operation.kind === 'make') {
+    if (
+      !isId(operation.item) ||
+      state.all.some((e) => e.item === operation.item)
+    ) {
       return '項目の番号が使えません。';
     }
-    return d.in && !findItem(s, d.in) ? '入れる先が見つかりません。' : '';
+    return data.in && !findItem(state, data.in)
+      ? '入れる先が見つかりません。'
+      : '';
   }
-  if (o.kind === 'me') {
+  if (operation.kind === 'me') {
     return certainty === 'guess'
       ? '自分の名前は、推測では決められません。'
       : '';
   }
-  if (o.kind === 'void') {
-    return d.ids.every((id) => s.all.some((e) => e.id === id))
+  if (operation.kind === 'void') {
+    return data.ids.every((id) => state.all.some((e) => e.id === id))
       ? ''
       : '打ち消す出来事が見つかりません。';
   }
-  if (o.kind === 'settle' && certainty === 'guess') {
+  if (operation.kind === 'settle' && certainty === 'guess') {
     return '推測に、推測では答えられません。';
   }
-  if (o.kind === 'settle') {
-    return s.guesses.some((e) => e.id === d.of)
+  if (operation.kind === 'settle') {
+    return state.guesses.some((e) => e.id === data.of)
       ? ''
       : 'その推測は見つからないか、もう答えが出ています。';
   }
-  if (!n) {
-    const g = s.guesses.find((e) => e.kind === 'make' && e.item === o.item);
+  if (!node) {
+    const g = state.guesses.find(
+      (e) => e.kind === 'make' && e.item === operation.item,
+    );
     return g
       ? `「${g.data.title}」はまだ推測で、項目になっていません。本人に確かめて settle で答えてから積んでください。`
       : '対象の項目が見つかりません。';
   }
-  if (o.kind === 'until' && n.kind !== 'wait') {
-    return `「${n.title}」は待ちではありません。いつまで待つかは、待ちにだけ置けます。`;
+  if (operation.kind === 'until' && node.kind !== 'wait') {
+    return `「${node.title}」は待ちではありません。いつまで待つかは、待ちにだけ置けます。`;
   }
-  if (o.kind === 'weekly' && n.kind !== 'block') {
-    return `「${n.title}」は「使えない時間」ではありません。毎週の時間は、使えない時間にだけ置けます。`;
+  if (operation.kind === 'weekly' && node.kind !== 'block') {
+    return `「${node.title}」は「使えない時間」ではありません。毎週の時間は、使えない時間にだけ置けます。`;
   }
   if (
-    o.kind === 'unlink' &&
-    !s.links.some((l) => l.from === n.id && l.to === d.to)
+    operation.kind === 'unlink' &&
+    !state.links.some((l) => l.from === node.id && l.to === data.to)
   ) {
     return 'その線はありません。';
   }
   if (
-    o.kind === 'decide' &&
-    getDecisionOptions(s, n).length &&
-    !getDecisionOptions(s, n).includes(d.result)
+    operation.kind === 'decide' &&
+    getDecisionOptions(state, node).length &&
+    !getDecisionOptions(state, node).includes(data.result)
   ) {
-    return `「${n.title}」の道は ${getDecisionOptions(s, n)
+    return `「${node.title}」の道は ${getDecisionOptions(state, node)
       .map((x) => `「${x}」`)
       .join('')} です。`;
   }
   if (
-    (o.kind === 'done' || o.kind === 'reply') &&
-    getDecisionOptions(s, n).length
+    (operation.kind === 'done' || operation.kind === 'reply') &&
+    getDecisionOptions(state, node).length
   ) {
-    return `「${n.title}」は分かれ目です。どれに決まったか（decide）を積んでください。`;
+    return `「${node.title}」は分かれ目です。どれに決まったか（decide）を積んでください。`;
   }
-  if (o.kind === 'ask' && !d.who && !n.who) {
+  if (operation.kind === 'ask' && !data.who && !node.who) {
     return '誰に渡したかがありません。';
   }
-  if (o.kind === 'link' || (o.kind === 'move' && d.in)) {
-    return !findItem(s, d.to ?? d.in)
+  if (operation.kind === 'link' || (operation.kind === 'move' && data.in)) {
+    return !findItem(state, data.to ?? data.in)
       ? 'つなぐ先が見つかりません。'
-      : findCycle(s, o);
+      : findCycle(state, operation);
   }
   return '';
 }
 /**
  * 1つの変更に、一緒に起きるはずの出来事を足す。
- * @param {!State} s
- * @param {*} o
+ * @param {!State} state
+ * @param {*} operation
  * @param {string} certainty
  * @return {!Array<*>}
  */
-function expandOperation(s, o, certainty) {
-  const n = findItem(s, o.item);
-  const more = (kind, item, data = {}) => ({...o, kind, item, data});
-  if (o.kind === 'done' && n?.kind === 'habit') {
-    return [more('did', o.item)];
+function expandOperation(state, operation, certainty) {
+  const node = findItem(state, operation.item);
+  const more = (kind, item, data = {}) => ({...operation, kind, item, data});
+  if (operation.kind === 'done' && node?.kind === 'habit') {
+    return [more('did', operation.item)];
   }
   if (certainty === 'guess') {
-    return [o];
+    return [operation];
   }
-  if (o.kind === 'settle' && o.data.ok) {
-    const g = s.guesses.find((e) => e.id === o.data.of);
+  if (operation.kind === 'settle' && operation.data.ok) {
+    const g = state.guesses.find((e) => e.id === operation.data.of);
     return g
-      ? [more(g.kind, g.item, g.data), more('settle', g.item, o.data)]
-      : [o];
+      ? [more(g.kind, g.item, g.data), more('settle', g.item, operation.data)]
+      : [operation];
   }
-  if (o.kind === 'drop' && o.data?.deep && n) {
-    return [...getDescendants(s, n.id).reverse(), n].map((k) =>
+  if (operation.kind === 'drop' && operation.data?.deep && node) {
+    return [...getDescendants(state, node.id).reverse(), node].map((k) =>
       more('drop', k.id),
     );
   }
   // 終わった入れ物の中に、これから終わらせるものが増えたら、入れ物も開き直す
-  const into = o.kind === 'make' || o.kind === 'move' ? o.data.in : n?.in;
+  const into =
+    operation.kind === 'make' || operation.kind === 'move'
+      ? operation.data.in
+      : node?.in;
   const live =
-    o.kind === 'make'
-      ? isCompletable({kind: o.data.kind ?? 'task'})
-      : o.kind === 'move'
-        ? n && isCompletable(n) && !n.done
-        : o.kind === 'reopen' || o.kind === 'ask';
+    operation.kind === 'make'
+      ? isCompletable({kind: operation.data.kind ?? 'task'})
+      : operation.kind === 'move'
+        ? node && isCompletable(node) && !node.done
+        : operation.kind === 'reopen' || operation.kind === 'ask';
   const shut =
     live && into
-      ? [findItem(s, into), ...getAncestors(s, into)].filter((p) => p?.done)
+      ? [findItem(state, into), ...getAncestors(state, into)].filter(
+          (p) => p?.done,
+        )
       : [];
-  return [...shut.map((p) => more('reopen', p.id)), o];
+  return [...shut.map((p) => more('reopen', p.id)), operation];
 }
 /**
  * 新しい番号を作る。
@@ -2010,43 +2084,43 @@ export function addEvents(
   src,
   {now = Date.now(), batch = createId('b'), start = buildState(events)} = {},
 ) {
-  const no = (m) => ({ok: false, message: `積んでいません。${m}`});
+  const refuse = (m) => ({ok: false, message: `積んでいません。${m}`});
   const out = [];
-  let s = start;
+  let state = start;
   if (!Array.isArray(ops) || !ops.length || ops.length > 80) {
-    return no('一度に積めるのは1〜80件です。');
+    return refuse('一度に積めるのは1〜80件です。');
   }
   if (
     !Object.hasOwn(SOURCE_LABELS, src?.source?.type ?? '') ||
     !isLine(src.source.ref, 200)
   ) {
-    return no(
+    return refuse(
       '出典（どのチャット、メール、画面か。原文へ戻れる手がかり）がありません。',
     );
   }
   if (!isOptionalLine(src.source.quote, 300)) {
-    return no('引用は1行、300文字までです。');
+    return refuse('引用は1行、300文字までです。');
   }
-  for (const [i, op] of ops.entries()) {
-    const certainty = op.certainty ?? src.certainty;
-    const o = {
-      kind: op.kind,
-      item: op.item ?? null,
-      data: op.data ?? {},
-      by: op.by ?? src.by,
-      happened: op.happened ?? src.happened,
+  for (const [index, raw] of ops.entries()) {
+    const certainty = raw.certainty ?? src.certainty;
+    const operation = {
+      kind: raw.kind,
+      item: raw.item ?? null,
+      data: raw.data ?? {},
+      by: raw.by ?? src.by,
+      happened: raw.happened ?? src.happened,
     };
-    const at = ops.length > 1 ? `${i + 1}件目: ` : '';
+    const prefix = ops.length > 1 ? `${index + 1}件目: ` : '';
     if (!Object.hasOwn(CERTAINTY_LABELS, certainty ?? '')) {
-      return no(
-        `${at}確かさ（said 本人の発言、record 記録、guess 推測）がありません。`,
+      return refuse(
+        `${prefix}確かさ（said 本人の発言、record 記録、guess 推測）がありません。`,
       );
     }
-    const bad = findProblem(s, o, certainty, now);
+    const bad = findProblem(state, operation, certainty, now);
     if (bad) {
-      return no(at + bad);
+      return refuse(prefix + bad);
     }
-    for (const x of expandOperation(s, o, certainty)) {
+    for (const x of expandOperation(state, operation, certainty)) {
       out.push({
         id: `${batch}-${out.length}`,
         seq: start.seq + out.length + 1,
@@ -2061,9 +2135,9 @@ export function addEvents(
         certainty,
       });
     }
-    s = buildState([...events, ...out]);
+    state = buildState([...events, ...out]);
   }
-  return {ok: true, events: out, state: s};
+  return {ok: true, events: out, state};
 }
 /**
  * 取り込む出来事を確かめる。
@@ -2078,58 +2152,61 @@ export function validateImport(list, now = Date.now()) {
   }
   const ids = new Set();
   const items = new Set();
-  for (const [i, e] of list.entries()) {
-    const at = `${i + 1}件目: `;
-    if (!isId(e?.id) || ids.has(e.id)) {
-      return `${at}番号が使えません。`;
+  for (const [index, event] of list.entries()) {
+    const prefix = `${index + 1}件目: `;
+    if (!isId(event?.id) || ids.has(event.id)) {
+      return `${prefix}番号が使えません。`;
     }
-    ids.add(e.id);
+    ids.add(event.id);
     if (
-      !Object.hasOwn(EVENT_LABELS, e.kind) ||
-      ['void', 'settle', 'me'].includes(e.kind)
+      !Object.hasOwn(EVENT_LABELS, event.kind) ||
+      ['void', 'settle', 'me'].includes(event.kind)
     ) {
-      return `${at}この種類は取り込めません。`;
-    }
-    if (!isDateTime(e.happened) || e.happened.slice(0, 10) > getToday(now)) {
-      return `${at}いつ起きたかが違います。`;
+      return `${prefix}この種類は取り込めません。`;
     }
     if (
-      !Object.hasOwn(CERTAINTY_LABELS, e.certainty ?? '') ||
-      (e.source?.type !== 'import' &&
-        !['chat', 'mail', 'calendar'].includes(e.source?.type)) ||
-      !isLine(e.source.ref, 200) ||
-      !isLine(e.by, 40)
+      !isDateTime(event.happened) ||
+      event.happened.slice(0, 10) > getToday(now)
     ) {
-      return `${at}出典、確かさ、誰が、のどれかがありません。`;
+      return `${prefix}いつ起きたかが違います。`;
     }
     if (
-      typeof e.data !== 'object' ||
-      !e.data ||
-      JSON.stringify(e.data).length > 20000
+      !Object.hasOwn(CERTAINTY_LABELS, event.certainty ?? '') ||
+      (event.source?.type !== 'import' &&
+        !['chat', 'mail', 'calendar'].includes(event.source?.type)) ||
+      !isLine(event.source.ref, 200) ||
+      !isLine(event.by, 40)
     ) {
-      return `${at}中身が大きすぎるか、ありません。`;
+      return `${prefix}出典、確かさ、誰が、のどれかがありません。`;
+    }
+    if (
+      typeof event.data !== 'object' ||
+      !event.data ||
+      JSON.stringify(event.data).length > 20000
+    ) {
+      return `${prefix}中身が大きすぎるか、ありません。`;
     }
     const bad =
-      e.kind === 'conflict'
-        ? !isLine(e.data.text, 300) && '食い違いの中身がありません。'
-        : DATA_CHECKS[e.kind]?.(e.data);
+      event.kind === 'conflict'
+        ? !isLine(event.data.text, 300) && '食い違いの中身がありません。'
+        : DATA_CHECKS[event.kind]?.(event.data);
     if (bad) {
-      return `${at}${bad}`;
+      return `${prefix}${bad}`;
     }
-    if (e.kind === 'make') {
+    if (event.kind === 'make') {
       if (
-        !isId(e.item) ||
-        items.has(e.item) ||
-        (e.data.in && !items.has(e.data.in))
+        !isId(event.item) ||
+        items.has(event.item) ||
+        (event.data.in && !items.has(event.data.in))
       ) {
-        return `${at}項目の番号か、入れる先が違います。`;
+        return `${prefix}項目の番号か、入れる先が違います。`;
       }
-      items.add(e.item);
+      items.add(event.item);
     } else if (
-      !items.has(e.item) ||
-      (e.kind === 'link' && !items.has(e.data.to))
+      !items.has(event.item) ||
+      (event.kind === 'link' && !items.has(event.data.to))
     ) {
-      return `${at}対象の項目がありません。`;
+      return `${prefix}対象の項目がありません。`;
     }
   }
   return findCycle(
@@ -2151,41 +2228,45 @@ export const SOURCE_LABELS = {
 };
 /**
  * 変更すると順番が輪になるかどうかを調べる。
- * @param {!State} s
- * @param {*} o
+ * @param {!State} state
+ * @param {*} operation
  * @return {string} だめな理由。よければ空の文字。
  */
-export function findCycle(s, o) {
-  const ns = s.nodes.map((n) =>
-    o.kind === 'move' && n.id === o.item ? {...n, in: o.data.in ?? null} : n,
+export function findCycle(state, operation) {
+  const nodes = state.nodes.map((n) =>
+    operation.kind === 'move' && n.id === operation.item
+      ? {...n, in: operation.data.in ?? null}
+      : n,
   );
-  const ls =
-    o.kind === 'link' ? [...s.links, {from: o.item, to: o.data.to}] : s.links;
+  const links =
+    operation.kind === 'link'
+      ? [...state.links, {from: operation.item, to: operation.data.to}]
+      : state.links;
   const next = new Map(
-    ns.flatMap((n) => [
+    nodes.flatMap((n) => [
       ['<' + n.id, ['>' + n.id]],
       ['>' + n.id, []],
     ]),
   );
-  for (const n of ns) {
+  for (const n of nodes) {
     if (next.has('<' + n.in)) {
       next.get('<' + n.in).push('<' + n.id);
       next.get('>' + n.id).push('>' + n.in);
     }
   }
-  for (const l of ls) {
+  for (const l of links) {
     next.get('>' + l.from)?.push('<' + l.to);
   }
   const mark = new Map();
-  const walk = (k) => {
-    if (mark.has(k)) {
-      return mark.get(k) === 1;
+  const walk = (nodeId) => {
+    if (mark.has(nodeId)) {
+      return mark.get(nodeId) === 1;
     }
-    mark.set(k, 1);
-    if ((next.get(k) ?? []).some(walk)) {
+    mark.set(nodeId, 1);
+    if ((next.get(nodeId) ?? []).some(walk)) {
       return true;
     }
-    mark.set(k, 2);
+    mark.set(nodeId, 2);
     return false;
   };
   return [...next.keys()].some(walk)
@@ -2194,14 +2275,14 @@ export function findCycle(s, o) {
 }
 /**
  * Museが読んだ後に、本人が画面で同じ所を変えた出来事を返す。
- * @param {!State} s
+ * @param {!State} state
  * @param {!Array<*>} ops
  * @param {number} seen Museが最後に読んだ番号。
  * @return {!Array<!LedgerEvent>}
  */
-export function findConflictingEdits(s, ops, seen) {
-  const mine = s.all.filter(
-    (e) => e.seq > seen && !s.dead.has(e.id) && e.source.type === 'screen',
+export function findConflictingEdits(state, ops, seen) {
+  const mine = state.all.filter(
+    (e) => e.seq > seen && !state.dead.has(e.id) && e.source.type === 'screen',
   );
   return mine.filter((e) =>
     ops.some(
@@ -2214,16 +2295,16 @@ export function findConflictingEdits(s, ops, seen) {
 }
 /**
  * 戻せる直前の変更を探す。
- * @param {!State} s
+ * @param {!State} state
  * @param {string} who me か muse。自分の変更だけを戻せる。
  * @return {{ok: boolean, message?: string, after?: !Array<!LedgerEvent>, ids?: !Array<string>, last?: !LedgerEvent, batch?: string}}
  */
-export function findUndoTarget(s, who) {
-  const last = [...s.all]
+export function findUndoTarget(state, who) {
+  const last = [...state.all]
     .reverse()
     .find(
       (e) =>
-        !s.dead.has(e.id) &&
+        !state.dead.has(e.id) &&
         e.kind !== 'void' &&
         e.source.type !== 'import' &&
         (who === 'muse') === (e.source.type !== 'screen'),
@@ -2233,7 +2314,7 @@ export function findUndoTarget(s, who) {
   }
   const after =
     who === 'muse'
-      ? s.all.filter((e) => e.seq > last.seq && e.source.type === 'screen')
+      ? state.all.filter((e) => e.seq > last.seq && e.source.type === 'screen')
       : [];
   if (after.length) {
     return {
@@ -2242,7 +2323,7 @@ export function findUndoTarget(s, who) {
         .slice(-3)
         .map(
           (e) =>
-            `「${findItem(s, e.item)?.title ?? '項目'}」${describeEvent(s, e)}`,
+            `「${findItem(state, e.item)?.title ?? '項目'}」${describeEvent(state, e)}`,
         )
         .join('、')}`,
       after,
@@ -2250,8 +2331,8 @@ export function findUndoTarget(s, who) {
   }
   return {
     ok: true,
-    ids: s.all
-      .filter((e) => e.batch === last.batch && !s.dead.has(e.id))
+    ids: state.all
+      .filter((e) => e.batch === last.batch && !state.dead.has(e.id))
       .map((e) => e.id),
     last,
     batch: last.batch,

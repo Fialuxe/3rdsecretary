@@ -21,27 +21,27 @@ const getTimestamp = () =>
   new Date(Date.now() + 9 * 36e5).toISOString().slice(0, 16);
 /**
  * 要望を受け取る。題も中身もなければ、前に出した要望と返事を返す。
- * @param {*} kv
- * @param {{keep: function(*): *, all: function(): *}} db
- * @param {{title?: string, text?: string, kind?: string}} a
+ * @param {*} requestStore
+ * @param {{keep: function(*): *, all: function(): *}} bookStore
+ * @param {{title?: string, text?: string, kind?: string}} request
  * @return {!Promise<{ok: boolean, text: string}>}
  */
-export async function ask(kv, db, a) {
-  const all = new Map((await db.all()).map((r) => [r.id, r]));
-  for (const {name} of (await kv.list({prefix: 'r:'})).keys) {
+export async function ask(requestStore, bookStore, request) {
+  const all = new Map((await bookStore.all()).map((r) => [r.id, r]));
+  for (const {name} of (await requestStore.list({prefix: 'r:'})).keys) {
     const id = name.slice(2);
     if (!all.has(id)) {
-      const r = await kv.get(name, 'json');
+      const r = await requestStore.get(name, 'json');
       if (r) {
         all.set(id, {...r, id});
       }
     }
   } // 前の版で出したもの
-  if (!a.title && !a.text) {
+  if (!request.title && !request.text) {
     const list = [...all.values()].sort((x, y) => (x.at < y.at ? 1 : -1));
     const rows = await Promise.all(
       list.slice(0, 20).map(async (r) => {
-        const b = await kv.get(`a:${r.id}`, 'json');
+        const b = await requestStore.get(`a:${r.id}`, 'json');
         return `- ${r.at.slice(0, 10)} ${r.title}［${r.id}］ ${b ? `${ANSWER_LABELS[b.state] ?? b.state}（${b.at.slice(0, 10)}）: ${b.text}${b.checked ? `。確かめたこと: ${b.checked}` : ''}` : 'まだ返事はない'}`;
       }),
     );
@@ -53,8 +53,8 @@ export async function ask(kv, db, a) {
       ].join('\n'),
     };
   }
-  const title = a.title?.trim();
-  const text = a.text?.trim();
+  const title = request.title?.trim();
+  const text = request.text?.trim();
   if (!title || !text) {
     return {
       ok: false,
@@ -72,7 +72,7 @@ export async function ask(kv, db, a) {
     .slice(0, 5)
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('');
-  const save = ({id, ...r}) => kv.put(`r:${id}`, JSON.stringify(r));
+  const save = ({id, ...r}) => requestStore.put(`r:${id}`, JSON.stringify(r));
   const old = [...all.values()].find((r) => r.id.endsWith(print));
   if (old) {
     await save(old);
@@ -87,18 +87,18 @@ export async function ask(kv, db, a) {
       text: '出していません。要望が500件たまっています。本人に知らせてください。',
     };
   }
-  const at = getTimestamp();
-  const r = {
-    id: `${at.slice(0, 10).replaceAll('-', '')}-${print}`,
-    at,
-    kind: a.kind ?? 'want',
+  const timestamp = getTimestamp();
+  const entry = {
+    id: `${timestamp.slice(0, 10).replaceAll('-', '')}-${print}`,
+    at: timestamp,
+    kind: request.kind ?? 'want',
     title,
     text,
   };
-  await db.keep(r);
-  await save(r);
+  await bookStore.keep(entry);
+  await save(entry);
   return {
     ok: true,
-    text: `要望を出しました［${r.id}］。Claudeが週1回（月曜の朝）に1件ずつ読み、要るかを検討してから、直すか、理由を付けて断る。結果は、request を引数なしで呼ぶと読める。`,
+    text: `要望を出しました［${entry.id}］。Claudeが週1回（月曜の朝）に1件ずつ読み、要るかを検討してから、直すか、理由を付けて断る。結果は、request を引数なしで呼ぶと読める。`,
   };
 }

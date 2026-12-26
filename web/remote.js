@@ -51,7 +51,7 @@ export function connectServer({got, key: ask, state, refused}) {
   let again = false;
   let halted = false;
   const call = async (path, body) => {
-    const r = await fetch(`api${path}`, {
+    const response = await fetch(`api${path}`, {
       method: body ? 'POST' : 'GET',
       cache: 'no-store',
       headers: {
@@ -60,20 +60,20 @@ export function connectServer({got, key: ask, state, refused}) {
       },
       body: body && JSON.stringify(body),
     });
-    if (r.status === 401) {
+    if (response.status === 401) {
       halted = true;
       ask(
         key ? 'このリンクはもう使えません。新しいリンクで開いてください。' : '',
       );
       throw new Error('key');
     }
-    if (!r.ok) {
-      throw Object.assign(new Error(`HTTP ${r.status}`), {
-        status: r.status,
-        message: (await r.json().catch(() => ({}))).message ?? '',
+    if (!response.ok) {
+      throw Object.assign(new Error(`HTTP ${response.status}`), {
+        status: response.status,
+        message: (await response.json().catch(() => ({}))).message ?? '',
       });
     }
-    return r.json();
+    return response.json();
   };
   /**
    * 画面に渡す。送っている間に手元で積んだ分は、届いた出来事の後ろに重ねる。
@@ -115,11 +115,11 @@ export function connectServer({got, key: ask, state, refused}) {
     let sentAny = false;
     try {
       while (queue.length) {
-        const q = queue[0];
-        const r = await call('/add', {
-          batch: q.batch,
-          ops: q.ops,
-          happened: q.happened,
+        const pending = queue[0];
+        const result = await call('/add', {
+          batch: pending.batch,
+          ops: pending.ops,
+          happened: pending.happened,
         }).catch((e) => {
           if (e.status >= 400 && e.status < 500 && e.status !== 429) {
             return {
@@ -130,14 +130,14 @@ export function connectServer({got, key: ask, state, refused}) {
           throw e;
         });
         sentAny = true;
-        if (!r.ok) {
+        if (!result.ok) {
           queue.shift();
           store();
           tell();
-          refused(r.message);
+          refused(result.message);
           continue;
         }
-        const fresh = r.events.filter((e) => e.seq > have.seq);
+        const fresh = result.events.filter((e) => e.seq > have.seq);
         queue.shift();
         // 間にほかの出来事が無ければそのまま足す。あれば、下でまとめて読む
         if (fresh[0]?.seq === have.seq + 1) {
@@ -164,12 +164,18 @@ export function connectServer({got, key: ask, state, refused}) {
         }
         store();
       }
-      const r = await call(`/state?after=${have.seq}&moved=${have.moved}`);
-      const news = sentAny || r.reset || r.events.length || r.layout.length;
-      if (r.reset) {
+      const response = await call(
+        `/state?after=${have.seq}&moved=${have.moved}`,
+      );
+      const news =
+        sentAny ||
+        response.reset ||
+        response.events.length ||
+        response.layout.length;
+      if (response.reset) {
         have = {events: [], pos: {}, seq: 0, moved: 0};
       }
-      for (const l of r.layout) {
+      for (const l of response.layout) {
         if (l.x === null) {
           delete have.pos[l.item];
         } else {
@@ -178,22 +184,22 @@ export function connectServer({got, key: ask, state, refused}) {
       }
       have = {
         ...have,
-        events: [...have.events, ...r.events],
-        seq: r.seq,
-        moved: r.moved,
+        events: [...have.events, ...response.events],
+        seq: response.seq,
+        moved: response.moved,
       };
       if (news) {
         store();
         tell();
       }
       state(queue.length ? '送っています' : '');
-    } catch (e) {
-      if (e.message !== 'key') {
+    } catch (error) {
+      if (error.message !== 'key') {
         state(
-          e.status === 429
-            ? e.message
-            : e.status
-              ? `つながりません（${e.status}）`
+          error.status === 429
+            ? error.message
+            : error.status
+              ? `つながりません（${error.status}）`
               : queue.length
                 ? `つながりません。${queue.length}件は、つながったら送ります`
                 : 'つながりません。手元の写しです',

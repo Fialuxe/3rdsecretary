@@ -26,26 +26,26 @@ const check = async (name, fn) => {
   }
 };
 const open = async (opt) => {
-  const c = await browser.newContext({
+  const context = await browser.newContext({
     locale: 'ja-JP',
     timezoneId: 'Asia/Tokyo',
     ...opt,
   });
-  const p = await c.newPage();
-  p.setDefaultTimeout(5000);
-  p.on('pageerror', (e) => errors.push(e.message));
-  return p;
+  const newPage = await context.newPage();
+  newPage.setDefaultTimeout(5000);
+  newPage.on('pageerror', (e) => errors.push(e.message));
+  return newPage;
 };
 const snap = (p, n) => shots && p.screenshot({path: `${shots}/${n}.png`});
 try {
-  const p = await open(devices['Pixel 7']);
-  const cdp = await p.context().newCDPSession(p);
-  const T = (type, ...touchPoints) =>
+  const page = await open(devices['Pixel 7']);
+  const cdp = await page.context().newCDPSession(page);
+  const sendTouch = (type, ...touchPoints) =>
     cdp.send('Input.dispatchTouchEvent', {type, touchPoints});
-  const wait = (ms) => p.waitForTimeout(ms);
+  const wait = (ms) => page.waitForTimeout(ms);
   const tap = async (x, y) => {
-    await T('touchStart', {x, y});
-    await T('touchEnd');
+    await sendTouch('touchStart', {x, y});
+    await sendTouch('touchEnd');
   };
   const twice = async (x, y) => {
     await tap(x, y);
@@ -56,23 +56,23 @@ try {
   const spot = async (sel, text) => {
     let b;
     for (let i = 0; !b && i < 10; i++) {
-      b = await p
+      b = await page
         .locator(sel, text ? {hasText: text} : {})
         .first()
         .boundingBox();
     }
     return {x: b.x + b.width / 2, y: b.y + b.height / 2};
   };
-  const pull = async (a, b, hold = 0) => {
-    await T('touchStart', a);
+  const pull = async (from, to, hold = 0) => {
+    await sendTouch('touchStart', from);
     await wait(hold);
     for (let i = 1; i <= 6; i++) {
-      await T('touchMove', {
-        x: a.x + ((b.x - a.x) * i) / 6,
-        y: a.y + ((b.y - a.y) * i) / 6,
+      await sendTouch('touchMove', {
+        x: from.x + ((to.x - from.x) * i) / 6,
+        y: from.y + ((to.y - from.y) * i) / 6,
       });
     }
-    await T('touchEnd');
+    await sendTouch('touchEnd');
     await wait(100);
   };
   const until = async (f, what) => {
@@ -86,56 +86,69 @@ try {
   };
   const saved = async () => core.buildState((await api('/state')).events);
   await check('リンクを貼る欄があり、違えば断り、合えば開く', async () => {
-    await p.goto(baseUrl, {waitUntil: 'domcontentloaded'});
-    await p.waitForSelector('#f-key');
-    await snap(p, 'key');
-    await p.fill('#f-key', 'chigau-kagi-chigau-kagi');
-    await p.click('#keyform button');
+    await page.goto(baseUrl, {waitUntil: 'domcontentloaded'});
+    await page.waitForSelector('#key-input');
+    await snap(page, 'key');
+    await page.fill('#key-input', 'chigau-kagi-chigau-kagi');
+    await page.click('#key-form button');
     await until(
-      async () => /もう使えません/.test(await p.textContent('#toast')),
+      async () => /もう使えません/.test(await page.textContent('#toast')),
       '断らない',
     );
-    await p.fill('#f-key', `${baseUrl}/#key=${KEY}`);
-    await p.click('#keyform button');
-    await until(async () => !(await p.isVisible('#side')), '開かない');
-    await p.click('[data-tab=map]');
+    await page.fill('#key-input', `${baseUrl}/#key=${KEY}`);
+    await page.click('#key-form button');
+    await until(async () => !(await page.isVisible('#panel')), '開かない');
+    await page.click('[data-tab=map]');
   });
   await check('ダブルタップした場所に項目が生え、名前を書ける', async () => {
     await twice(200, 280);
-    assert.equal(await p.evaluate(() => document.activeElement.id), 'newname');
-    await p.keyboard.type('一つ目');
-    await p.keyboard.press('Enter');
+    assert.equal(
+      await page.evaluate(() => document.activeElement.id),
+      'naming-input',
+    );
+    await page.keyboard.type('一つ目');
+    await page.keyboard.press('Enter');
     await wait(100);
-    const s = await spot('.n', '一つ目');
-    assert.ok(Math.hypot(s.x - 200, s.y - 280) < 4, JSON.stringify(s));
+    const spotPoint = await spot('.node', '一つ目');
+    assert.ok(
+      Math.hypot(spotPoint.x - 200, spotPoint.y - 280) < 4,
+      JSON.stringify(spotPoint),
+    );
     await twice(200, 500);
-    await p.keyboard.type('二つ目');
-    await p.keyboard.press('Enter');
+    await page.keyboard.type('二つ目');
+    await page.keyboard.press('Enter');
     await wait(100);
     await twice(90, 640);
-    await p.keyboard.type('三つ目');
-    await p.keyboard.press('Enter');
+    await page.keyboard.type('三つ目');
+    await page.keyboard.press('Enter');
     await until(async () => (await saved()).nodes.length === 3, '保存されない');
-    const n = (await saved()).nodes[0];
-    assert.deepEqual([n.made.source.ref, n.made.by], ['画面操作', '本人']);
+    const node = (await saved()).nodes[0];
+    assert.deepEqual(
+      [node.made.source.ref, node.made.by],
+      ['画面操作', '本人'],
+    );
   });
   await check(
     '丸から線を引くと順番、線に条件、長押しで重ねると中に入る',
     async () => {
       const id = (await saved()).nodes.find((n) => n.title === '一つ目').id;
       await pull(
-        await spot(`.dot[data-dot="${id}"]`),
-        await spot('.n', '二つ目'),
+        await spot(`.link-handle[data-link-from="${id}"]`),
+        await spot('.node', '二つ目'),
       );
-      await p.click('#toast button');
-      await p.click('[data-a="cond:続ける"]');
+      await page.click('#toast button');
+      await page.click('[data-action="condition:続ける"]');
       await until(
         async () => (await saved()).links[0]?.when === '続ける',
         '条件がない',
       );
-      await p.click('#close');
+      await page.click('#panel-close');
       await wait(400);
-      await pull(await spot('.n', '三つ目'), await spot('.n', '二つ目'), 450);
+      await pull(
+        await spot('.node', '三つ目'),
+        await spot('.node', '二つ目'),
+        450,
+      );
       await until(async () => {
         const s = await saved();
         return (
@@ -143,18 +156,19 @@ try {
           s.nodes.find((n) => n.title === '二つ目').id
         );
       }, '中に入らない');
-      await snap(p, 'map');
+      await snap(page, 'map');
     },
   );
-  const c = new Client({name: 't', version: '1'});
-  await c.connect(
+  const client = new Client({name: 't', version: '1'});
+  await client.connect(
     new StreamableHTTPClientTransport(new URL(`${baseUrl}/mcp`), {
       requestInit: {headers: {authorization: `Bearer ${KEY}`}},
     }),
   );
-  const muse = async (events, o = {}) => {
-    const t = (await c.callTool({name: 'look', arguments: {}})).content[0].text;
-    const r = await c.callTool({
+  const muse = async (events, options = {}) => {
+    const text = (await client.callTool({name: 'look', arguments: {}}))
+      .content[0].text;
+    const result = await client.callTool({
       name: 'change',
       arguments: {
         events,
@@ -165,11 +179,11 @@ try {
         },
         certainty: 'record',
         happened: core.getToday(),
-        seen: +/seen (\d+)/.exec(t)[1],
-        ...o,
+        seen: +/seen (\d+)/.exec(text)[1],
+        ...options,
       },
     });
-    assert.ok(!r.isError, r.content[0].text);
+    assert.ok(!result.isError, result.content[0].text);
   };
   await check(
     'Museが積むと画面に届き、押すと最後の出来事と出典が見える',
@@ -179,50 +193,53 @@ try {
         certainty: 'guess',
       });
       await until(async () => {
-        await p.evaluate(() =>
+        await page.evaluate(() =>
           document.dispatchEvent(new Event('visibilitychange')),
         );
-        return /12\/28まで/.test(await p.textContent('#world'));
+        return /12\/28まで/.test(await page.textContent('#world'));
       }, '届かない');
-      const s = await spot('.n', '一つ目');
-      await tap(s.x, s.y);
+      const spotPoint = await spot('.node', '一つ目');
+      await tap(spotPoint.x, spotPoint.y);
       await wait(100);
-      const t = await p.textContent('#body');
-      assert.match(t, /締切を12\/28にした/);
-      assert.match(t, /メール 試験のメール「日程」/);
-      assert.match(t, /照合はしていません/);
-      await snap(p, 'item');
-      await p.click('[data-a^="yes:"]');
+      const text = await page.textContent('#panel-body');
+      assert.match(text, /締切を12\/28にした/);
+      assert.match(text, /メール 試験のメール「日程」/);
+      assert.match(text, /照合はしていません/);
+      await snap(page, 'item');
+      await page.click('[data-action^="yes:"]');
       await until(
         async () =>
           (await saved()).nodes.find((n) => n.title === '一つ目').owner ===
           '甲さん',
         '「そう」が効かない',
       );
-      await p.click('#close');
+      await page.click('#panel-close');
     },
   );
   await check(
     'つながらない間に置いたものは、つながったら送られ、開き直しても残る',
     async () => {
-      await p.context().setOffline(true);
+      await page.context().setOffline(true);
       await twice(300, 160);
-      await p.keyboard.type('圏外で置いた');
-      await p.keyboard.press('Enter');
+      await page.keyboard.type('圏外で置いた');
+      await page.keyboard.press('Enter');
       await until(
-        async () => /つながったら送ります/.test(await p.textContent('#net')),
+        async () =>
+          /つながったら送ります/.test(
+            await page.textContent('#connection-status'),
+          ),
         '知らせない',
       );
-      await p.context().setOffline(false);
+      await page.context().setOffline(false);
       await until(
         async () =>
           (await saved()).nodes.some((n) => n.title === '圏外で置いた'),
         '送られない',
       );
-      await p.reload({waitUntil: 'domcontentloaded'});
-      await p.waitForSelector('#page .pick >> text=圏外で置いた');
-      await p.click('[data-tab=map]');
-      await p.waitForSelector('.n >> text=圏外で置いた');
+      await page.reload({waitUntil: 'domcontentloaded'});
+      await page.waitForSelector('#page .item-row >> text=圏外で置いた');
+      await page.click('[data-tab=map]');
+      await page.waitForSelector('.node >> text=圏外で置いた');
     },
   );
   await check(
@@ -242,125 +259,125 @@ try {
       ]);
       await muse([{what: 'make', title: '推測の項目'}], {certainty: 'guess'});
       await until(async () => {
-        await p.evaluate(() =>
+        await page.evaluate(() =>
           document.dispatchEvent(new Event('visibilitychange')),
         );
-        return /休憩/.test(await p.textContent('#world'));
+        return /休憩/.test(await page.textContent('#world'));
       }, '届かない');
-      await p.click('[data-tab=plan]');
+      await page.click('[data-tab=plan]');
       assert.match(
-        await p.textContent('#page'),
+        await page.textContent('#page'),
         /16:00-17:00会議予定.*重なり: 会議と休憩/s,
       );
-      await snap(p, 'week');
-      await p.click('[data-a="span:1"]');
-      assert.match(await p.textContent('#page'), /重なり: 会議と休憩/);
-      await snap(p, 'day');
-      await p.click('.pick >> text=会議');
-      await p.click('[data-f=edit] summary');
-      await p.fill('#f-byt', '07:59');
-      await p.fill('#f-by', near);
-      await p.locator('#f-by').blur();
+      await snap(page, 'week');
+      await page.click('[data-action="span:1"]');
+      assert.match(await page.textContent('#page'), /重なり: 会議と休憩/);
+      await snap(page, 'day');
+      await page.click('.item-row >> text=会議');
+      await page.click('[data-fold=edit] summary');
+      await page.fill('#due-time', '07:59');
+      await page.fill('#due-date', near);
+      await page.locator('#due-date').blur();
       await until(
         async () =>
           (await saved()).nodes.find((n) => n.title === '会議').by ===
           `${near}T07:59`,
         '時刻が残らない',
       );
-      await p.click('#close');
-      await p.click('[data-tab=todo]');
-      await p.click('[data-f=decide] summary');
-      await p.click('[data-a^="yes:"]');
+      await page.click('#panel-close');
+      await page.click('[data-tab=todo]');
+      await page.click('[data-fold=decide] summary');
+      await page.click('[data-action^="yes:"]');
       await until(
         async () => (await saved()).nodes.some((n) => n.title === '推測の項目'),
         '「そう」で項目にならない',
       );
-      await p.click('#b-set');
+      await page.click('#settings-button');
       for (let i = 0; i < 2; i++) {
         const s = await saved();
-        await p.click('[data-a=undo]');
+        await page.click('[data-action=undo]');
         await until(async () => (await saved()).seq > s.seq, '戻らない');
       }
-      await p.reload({waitUntil: 'domcontentloaded'});
-      await p.click('[data-tab=map]');
-      await p.waitForSelector('.n');
+      await page.reload({waitUntil: 'domcontentloaded'});
+      await page.click('[data-tab=map]');
+      await page.waitForSelector('.node');
     },
   );
   await check(
     '30日と締切までの1枚が開き、名前を1度押すと担当が揃い、ほかの人の番は分かれる',
     async () => {
-      const d = (n) => core.addDays(core.getToday(), n);
+      const dayAfter = (n) => core.addDays(core.getToday(), n);
       await muse([
         {what: 'make', item: 'q1', title: '遠い締切', owner: 'Taro'},
-        {what: 'by', item: 'q1', day: d(65)},
+        {what: 'by', item: 'q1', day: dayAfter(65)},
         {what: 'make', item: 'q2', title: '動画', owner: '甲さん'},
-        {what: 'by', item: 'q2', day: d(2)},
+        {what: 'by', item: 'q2', day: dayAfter(2)},
         {what: 'make', item: 'q3', title: '閉まる', kind: 'block'},
-        {what: 'on', item: 'q3', days: [`${d(5)}..${d(12)}`]},
+        {what: 'on', item: 'q3', days: [`${dayAfter(5)}..${dayAfter(12)}`]},
       ]);
       await until(async () => {
-        await p.evaluate(() =>
+        await page.evaluate(() =>
           document.dispatchEvent(new Event('visibilitychange')),
         );
-        return /遠い締切/.test(await p.textContent('#world'));
+        return /遠い締切/.test(await page.textContent('#world'));
       }, '届かない');
-      await p.click('[data-tab=todo]');
-      await p.click('[data-a="me:Taro"]');
+      await page.click('[data-tab=todo]');
+      await page.click('[data-action="me:Taro"]');
       await until(
         async () =>
           (await saved()).nodes.find((n) => n.title === '遠い締切').owner ===
           '本人',
         '揃わない',
       );
-      assert.match(await p.textContent('#page'), /ほかの人の番.*動画/s);
-      await p.click('[data-tab=plan]');
-      await p.click('[data-a="span:30"]');
-      assert.ok(!/遠い締切2\//.test(await p.textContent('.axis')));
-      await snap(p, 'month');
-      await p.click('[data-a="shift:1"]');
-      assert.match(await p.textContent('#page'), /今日へ/);
-      await p.click('[data-a="span:0"]');
+      assert.match(await page.textContent('#page'), /ほかの人の番.*動画/s);
+      await page.click('[data-tab=plan]');
+      await page.click('[data-action="span:30"]');
+      assert.ok(!/遠い締切2\//.test(await page.textContent('.timeline')));
+      await snap(page, 'month');
+      await page.click('[data-action="shift:1"]');
+      assert.match(await page.textContent('#page'), /今日へ/);
+      await page.click('[data-action="span:0"]');
       assert.match(
-        await p.textContent('.axis'),
+        await page.textContent('.timeline'),
         /遠い締切.*あと65日、使える日58日/,
       );
-      await snap(p, 'until');
+      await snap(page, 'until');
       assert.ok(
-        await p.evaluate(
+        await page.evaluate(
           () =>
             document.querySelector('#page').scrollWidth <=
             document.querySelector('#page').clientWidth,
         ),
       );
-      const s = await saved();
-      await p.click('#b-set');
-      await p.click('[data-a=undo]');
-      await until(async () => (await saved()).seq > s.seq, '戻らない');
-      await p.click('#close');
-      await p.click('[data-tab=map]');
+      const state = await saved();
+      await page.click('#settings-button');
+      await page.click('[data-action=undo]');
+      await until(async () => (await saved()).seq > state.seq, '戻らない');
+      await page.click('#panel-close');
+      await page.click('[data-tab=map]');
     },
   );
   await check(
     '項目を開いた時、何に効くか分からない「別の日に起きたなら」の日付欄が出ない。終わったは今日で積まれる',
     async () => {
       const id = (await saved()).nodes.find((n) => n.title === '動画').id;
-      await p.evaluate(
+      await page.evaluate(
         (i) =>
           document
-            .querySelector(`.n[data-id="${i}"]`)
+            .querySelector(`.node[data-node-id="${i}"]`)
             .dispatchEvent(
               new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}),
             ),
         id,
       );
-      await p.waitForSelector('[data-a=done]');
-      assert.ok(!/別の日に起きた/.test(await p.textContent('#body')));
-      await p.click('[data-a=done]');
+      await page.waitForSelector('[data-action=done]');
+      assert.ok(!/別の日に起きた/.test(await page.textContent('#panel-body')));
+      await page.click('[data-action=done]');
       await until(
         async () => core.findItem(await saved(), id).doneAt === core.getToday(),
         '今日で積まれない',
       );
-      await p.click('#toast button');
+      await page.click('#toast button');
       await until(
         async () => !core.findItem(await saved(), id).done,
         '戻らない',
@@ -372,39 +389,39 @@ try {
     async () => {
       const id = (await saved()).nodes.find((n) => n.title === '動画').id;
       const show = async () => {
-        await p.evaluate(
+        await page.evaluate(
           (i) =>
             document
-              .querySelector(`.n[data-id="${i}"]`)
+              .querySelector(`.node[data-node-id="${i}"]`)
               .dispatchEvent(
                 new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}),
               ),
           id,
         );
-        await p.waitForSelector('#f-note');
+        await page.waitForSelector('#item-note');
       };
       await show();
-      await p.fill('#f-note', '音が小さい\n先に3本だけ見る');
-      await snap(p, 'note');
-      await p.click('#close');
+      await page.fill('#item-note', '音が小さい\n先に3本だけ見る');
+      await snap(page, 'note');
+      await page.click('#panel-close');
       await until(
         async () =>
           core.findItem(await saved(), id).note ===
           '音が小さい\n先に3本だけ見る',
         '残らない',
       );
-      await p.reload({waitUntil: 'domcontentloaded'});
-      await p.click('[data-tab=map]');
-      await p.waitForSelector('.n');
+      await page.reload({waitUntil: 'domcontentloaded'});
+      await page.click('[data-tab=map]');
+      await page.waitForSelector('.node');
       await show();
       assert.equal(
-        await p.inputValue('#f-note'),
+        await page.inputValue('#item-note'),
         '音が小さい\n先に3本だけ見る',
       );
-      await p.click('#close');
-      await p.click('#b-set');
-      await p.click('[data-a=undo]');
-      await p.click('#close');
+      await page.click('#panel-close');
+      await page.click('#settings-button');
+      await page.click('[data-action=undo]');
+      await page.click('#panel-close');
       await until(
         async () => !core.findItem(await saved(), id).note,
         '戻らない',
@@ -414,71 +431,76 @@ try {
   await check(
     '設定から書き出せて、直前の操作を戻せる。この端末から消す時は、もう一度確かめる',
     async () => {
-      await p.click('#b-set');
-      await p.click('[data-f=files] summary');
-      const [f] = await Promise.all([
-        p.waitForEvent('download'),
-        p.click('[data-a=o-json]'),
+      await page.click('#settings-button');
+      await page.click('[data-fold=files] summary');
+      const [download] = await Promise.all([
+        page.waitForEvent('download'),
+        page.click('[data-action=export-json]'),
       ]);
-      assert.match(f.suggestedFilename(), /\.json$/);
-      await p.click('[data-a=undo]');
+      assert.match(download.suggestedFilename(), /\.json$/);
+      await page.click('[data-action=undo]');
       await until(
         async () =>
           !(await saved()).nodes.some((n) => n.title === '圏外で置いた'),
         '戻らない',
       );
-      await p.click('[data-f=bye] summary');
-      await p.click('[data-a=forget]');
-      assert.match(await p.textContent('#toast'), /消しますか/);
+      await page.click('[data-fold=bye] summary');
+      await page.click('[data-action=forget]');
+      assert.match(await page.textContent('#toast'), /消しますか/);
       assert.ok(
-        await p.evaluate(
-          () => localStorage.length > 0 && !document.querySelector('#f-key'),
+        await page.evaluate(
+          () =>
+            localStorage.length > 0 && !document.querySelector('#key-input'),
         ),
       );
-      await snap(p, 'set');
-      await p.click('#close');
+      await snap(page, 'set');
+      await page.click('#panel-close');
     },
   );
   await check(
     'リンクで開くだけで使え、鍵は住所には残らない。パソコンの幅でも開く',
     async () => {
-      const q = await open({
+      const desktop = await open({
         viewport: {width: 1280, height: 800},
         colorScheme: 'dark',
       });
-      await q.goto(`${baseUrl}/#key=${KEY}`, {waitUntil: 'domcontentloaded'});
-      await q.waitForSelector('#page .pick');
-      assert.equal(q.url(), `${baseUrl}/`);
-      await snap(q, 'wide');
-      await q.click('[data-tab=plan]');
-      await snap(q, 'wide-plan');
-      await q.click('[data-tab=map]');
-      await q.waitForSelector('.n');
+      await desktop.goto(`${baseUrl}/#key=${KEY}`, {
+        waitUntil: 'domcontentloaded',
+      });
+      await desktop.waitForSelector('#page .item-row');
+      assert.equal(desktop.url(), `${baseUrl}/`);
+      await snap(desktop, 'wide');
+      await desktop.click('[data-tab=plan]');
+      await snap(desktop, 'wide-plan');
+      await desktop.click('[data-tab=map]');
+      await desktop.waitForSelector('.node');
       const cam = () =>
-        q.evaluate(() => document.querySelector('#world').style.transform);
+        desktop.evaluate(
+          () => document.querySelector('#world').style.transform,
+        );
       const nums = (t) => t.match(/-?[\d.]+/g).map(Number);
-      const a = nums(await cam());
-      await q.mouse.move(500, 400);
-      await q.mouse.wheel(30, 60);
+      const first = nums(await cam());
+      await desktop.mouse.move(500, 400);
+      await desktop.mouse.wheel(30, 60);
       await until(
-        async () => nums(await cam())[1] === a[1] - 60,
+        async () => nums(await cam())[1] === first[1] - 60,
         '2本指で動かない',
       );
-      const b = nums(await cam());
-      assert.deepEqual([b[0], b[2]], [a[0] - 30, a[2]]);
-      await q.keyboard.down('Control');
-      await q.mouse.wheel(0, -40);
-      await q.keyboard.up('Control');
+      const second = nums(await cam());
+      assert.deepEqual([second[0], second[2]], [first[0] - 30, first[2]]);
+      await desktop.keyboard.down('Control');
+      await desktop.mouse.wheel(0, -40);
+      await desktop.keyboard.up('Control');
       await until(
-        async () => nums(await cam())[2] > a[2],
+        async () => nums(await cam())[2] > first[2],
         'つまんでも大きくならない',
       );
-      await snap(q, 'wide-map');
+      await snap(desktop, 'wide-map');
     },
   );
   // docs/04-acceptance.md の基準。項目60件、80文字の名前、悪意のある名前でも崩れないことを見る
   const inView = (sel) =>
-    p.evaluate((x) => {
+    page.evaluate((x) => {
       const v = document.querySelector('#page').getBoundingClientRect();
       return [...document.querySelectorAll(x)]
         .map((e) => e.getBoundingClientRect())
@@ -487,32 +509,32 @@ try {
   await check(
     '集中が続かない時: 開いてすぐ、60件あっても、今日やること・待っていること・決めることが1画面に入る',
     async () => {
-      const d = (n) => core.addDays(core.getToday(), n);
+      const dayAfter = (n) => core.addDays(core.getToday(), n);
       const long = '<img src=x onerror=alert(1)>とても長い名前'.padEnd(
         80,
         'あ',
       );
-      const ev = [
+      const events = [
         {what: 'make', item: 'w0', title: '学会の発表', owner: '本人'},
         {what: 'make', item: 'w1', title: '予稿', in: 'w0'},
       ];
-      for (let i = 0; i < 40; i++) {
-        ev.push(
+      for (let index = 0; index < 40; index++) {
+        events.push(
           {
             what: 'make',
-            item: `t${i}`,
-            title: i ? `資料${i}を直す` : long,
-            in: i % 3 ? 'w1' : 'w0',
+            item: `t${index}`,
+            title: index ? `資料${index}を直す` : long,
+            in: index % 3 ? 'w1' : 'w0',
           },
-          ...(i < 6
-            ? [{what: 'by', item: `t${i}`, day: d(0)}]
-            : i < 12
-              ? [{what: 'by', item: `t${i}`, day: d(i)}]
+          ...(index < 6
+            ? [{what: 'by', item: `t${index}`, day: dayAfter(0)}]
+            : index < 12
+              ? [{what: 'by', item: `t${index}`, day: dayAfter(index)}]
               : []),
         );
       }
       for (let i = 0; i < 9; i++) {
-        ev.push({
+        events.push({
           what: 'make',
           item: `u${i}`,
           title: `返事待ち${i}`,
@@ -521,93 +543,97 @@ try {
           in: 'w0',
         });
       }
-      await muse(ev);
+      await muse(events);
       await muse(
         Array.from({length: 5}, (_, i) => ({what: 'make', title: `推測${i}`})),
         {certainty: 'guess'},
       );
-      await p.reload({waitUntil: 'domcontentloaded'});
-      await p.waitForSelector('#page .pick >> text=返事待ち0');
+      await page.reload({waitUntil: 'domcontentloaded'});
+      await page.waitForSelector('#page .item-row >> text=返事待ち0');
       await wait(300);
-      await snap(p, 'todo');
-      assert.deepEqual(await p.locator('.three h3').allTextContents(), [
-        '今日やること',
-        '待っていること',
-        '決めること',
-      ]);
+      await snap(page, 'todo');
+      assert.deepEqual(
+        await page.locator('.three-columns h3').allTextContents(),
+        ['今日やること', '待っていること', '決めること'],
+      );
       assert.ok(
         await inView(
-          '.three h3, .three section > .pick, .three section > .last',
+          '.three-columns h3, .three-columns section > .item-row, .three-columns section > .highlight',
         ),
         'はみ出す',
       );
       assert.equal(
-        await p
-          .locator('.three section')
+        await page
+          .locator('.three-columns section')
           .first()
-          .locator(':scope > .pick')
+          .locator(':scope > .item-row')
           .count(),
         3,
       );
-      assert.equal(await p.locator('#page img').count(), 0);
+      assert.equal(await page.locator('#page img').count(), 0);
     },
   );
   await check(
     '追加できない時: どの画面からも、押す、書く、決定の3手で入る。中断される時: 書きかけが残る',
     async () => {
       for (const t of ['todo', 'project', 'plan', 'map']) {
-        await p.click(`[data-tab=${t}]`);
-        assert.ok(await p.isVisible('#b-add'));
+        await page.click(`[data-tab=${t}]`);
+        assert.ok(await page.isVisible('#add-button'));
       }
-      await p.click('[data-tab=todo]');
-      await p.click('#b-add');
-      assert.equal(await p.evaluate(() => document.activeElement.id), 'a-name');
-      await p.keyboard.type('書きかけ');
-      await snap(p, 'add');
-      await p.reload({waitUntil: 'domcontentloaded'});
-      await p.waitForSelector('#page .pick');
-      await p.click('#b-add');
-      assert.equal(await p.inputValue('#a-name'), '書きかけ');
-      await p.keyboard.press('Enter');
+      await page.click('[data-tab=todo]');
+      await page.click('#add-button');
+      assert.equal(
+        await page.evaluate(() => document.activeElement.id),
+        'add-name',
+      );
+      await page.keyboard.type('書きかけ');
+      await snap(page, 'add');
+      await page.reload({waitUntil: 'domcontentloaded'});
+      await page.waitForSelector('#page .item-row');
+      await page.click('#add-button');
+      assert.equal(await page.inputValue('#add-name'), '書きかけ');
+      await page.keyboard.press('Enter');
       await until(
         async () => (await saved()).nodes.some((n) => n.title === '書きかけ'),
         '入らない',
       );
-      assert.match(await p.textContent('#toast'), /追加しました。戻す/);
-      await p.click('#toast button');
+      assert.match(await page.textContent('#toast'), /追加しました。戻す/);
+      await page.click('#toast button');
       await until(
         async () => !(await saved()).nodes.some((n) => n.title === '書きかけ'),
         '戻らない',
       );
-      await p.click('#b-add');
-      assert.equal(await p.inputValue('#a-name'), '');
-      await p.click('#close');
-      await p.click('#page .pick >> text=資料1を直す');
-      await p.fill('#f-note', '途中のメモ');
-      await p.reload({waitUntil: 'domcontentloaded'});
-      await p.click('#page .pick >> text=資料1を直す');
-      assert.equal(await p.inputValue('#f-note'), '途中のメモ');
-      await snap(p, 'item');
-      await p.click('#close');
+      await page.click('#add-button');
+      assert.equal(await page.inputValue('#add-name'), '');
+      await page.click('#panel-close');
+      await page.click('#page .item-row >> text=資料1を直す');
+      await page.fill('#item-note', '途中のメモ');
+      await page.reload({waitUntil: 'domcontentloaded'});
+      await page.click('#page .item-row >> text=資料1を直す');
+      assert.equal(await page.inputValue('#item-note'), '途中のメモ');
+      await snap(page, 'item');
+      await page.click('#panel-close');
     },
   );
   await check(
     'プロジェクトは、どの段でも同じ3つの欄で見え、中へ1段ずつ入って戻れる',
     async () => {
-      await p.click('[data-tab=project]');
-      await snap(p, 'project');
-      await p.click('.card >> text=学会の発表');
-      assert.deepEqual(await p.locator('.three h3').allTextContents(), [
-        '今日やること',
-        '待っていること',
-        '決めること',
-      ]);
-      await snap(p, 'project1');
-      await p.click('.card >> text=予稿');
-      assert.equal(await p.locator('.three h3').count(), 3);
-      assert.match(await p.textContent('.way'), /プロジェクト›学会の発表/);
-      await p.click('.way >> text=学会の発表');
-      assert.match(await p.textContent('#page h2'), /学会の発表/);
+      await page.click('[data-tab=project]');
+      await snap(page, 'project');
+      await page.click('.card >> text=学会の発表');
+      assert.deepEqual(
+        await page.locator('.three-columns h3').allTextContents(),
+        ['今日やること', '待っていること', '決めること'],
+      );
+      await snap(page, 'project1');
+      await page.click('.card >> text=予稿');
+      assert.equal(await page.locator('.three-columns h3').count(), 3);
+      assert.match(
+        await page.textContent('.breadcrumbs'),
+        /プロジェクト›学会の発表/,
+      );
+      await page.click('.breadcrumbs >> text=学会の発表');
+      assert.match(await page.textContent('#page h2'), /学会の発表/);
     },
   );
   await check(
@@ -615,15 +641,15 @@ try {
     async () => {
       const words = async () =>
         (
-          await p
-            .locator('nav button, header button, #tools button')
+          await page
+            .locator('nav button, header button, #map-tools button')
             .allTextContents()
         ).map((t) => t.trim());
-      for (const t of ['todo', 'project', 'plan']) {
-        await p.click(`[data-tab=${t}]`);
-        assert.ok(!/枠|見る前に/.test(await p.textContent('#page')), t);
+      for (const text of ['todo', 'project', 'plan']) {
+        await page.click(`[data-tab=${text}]`);
+        assert.ok(!/枠|見る前に/.test(await page.textContent('#page')), text);
         assert.deepEqual(
-          await p.evaluate(() =>
+          await page.evaluate(() =>
             [...document.querySelectorAll('button, summary, input, select')]
               .filter(
                 (e) =>
@@ -632,10 +658,10 @@ try {
               .map((e) => e.textContent),
           ),
           [],
-          t,
+          text,
         );
       }
-      await p.click('[data-tab=map]');
+      await page.click('[data-tab=map]');
       assert.deepEqual(
         (await words()).sort(),
         [
@@ -650,8 +676,10 @@ try {
         ].sort(),
       );
       assert.deepEqual(
-        await p.evaluate(() => {
-          const b = document.querySelector('#board').getBoundingClientRect();
+        await page.evaluate(() => {
+          const second = document
+            .querySelector('#board')
+            .getBoundingClientRect();
           const over = [...document.querySelectorAll('nav button')].filter(
             (e) => {
               const r = document.createRange();
@@ -660,20 +688,21 @@ try {
             },
           );
           return [
-            document.querySelector('#tools').getBoundingClientRect().bottom <=
-              b.top + 1,
+            document.querySelector('#map-tools').getBoundingClientRect()
+              .bottom <=
+              second.top + 1,
             over.map((e) => e.textContent),
           ];
         }),
         [true, []],
         '字か、ボタンが重なる',
       );
-      await p.click('#fit');
+      await page.click('#fit-button');
       await wait(100);
-      await snap(p, 'far');
+      await snap(page, 'far');
       assert.ok(
-        await p.evaluate(() =>
-          [...document.querySelectorAll('.n b, .box b')].every(
+        await page.evaluate(() =>
+          [...document.querySelectorAll('.node b, .box b')].every(
             (e) =>
               parseFloat(getComputedStyle(e).fontSize) *
                 new DOMMatrix(
@@ -684,27 +713,30 @@ try {
         ),
         '読めない',
       );
-      await p.click('#legend');
-      assert.match(await p.textContent('#body'), /点線: ほかの人の番.*矢印/s);
-      await snap(p, 'help');
-      await p.click('#close');
+      await page.click('#legend-button');
+      assert.match(
+        await page.textContent('#panel-body'),
+        /点線: ほかの人の番.*矢印/s,
+      );
+      await snap(page, 'help');
+      await page.click('#panel-close');
     },
   );
   await check('幅360でも横にはみ出さず、画面に誤りは出ていない', async () => {
-    await p.setViewportSize({width: 360, height: 700});
-    for (const b of [
+    await page.setViewportSize({width: 360, height: 700});
+    for (const second of [
       '[data-tab=todo]',
       '[data-tab=project]',
       '[data-tab=plan]',
-      '#b-add',
-      '#b-set',
+      '#add-button',
+      '#settings-button',
     ]) {
-      await p.click(b);
+      await page.click(second);
       assert.ok(
-        await p.evaluate(
+        await page.evaluate(
           () =>
             document.documentElement.scrollWidth <= innerWidth &&
-            ['#body', '#page'].every(
+            ['#panel-body', '#page'].every(
               (x) =>
                 document.querySelector(x).scrollWidth <=
                 document.querySelector(x).clientWidth,

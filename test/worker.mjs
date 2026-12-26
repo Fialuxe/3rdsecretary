@@ -41,22 +41,22 @@ const call = async (c, name, args = {}) => {
   return {error: !!r.isError, text: r.content[0].text};
 };
 const seen = (t) => +/seen (\d+)/.exec(t)[1];
-const note = (c, events, o = {}) =>
-  call(c, 'look').then((l) =>
-    call(c, 'change', {
+const note = (client, events, options = {}) =>
+  call(client, 'look').then((l) =>
+    call(client, 'change', {
       events,
       source: {type: 'mail', ref: '試験のメール'},
       certainty: 'record',
       happened: TODAY,
       seen: seen(l.text),
-      ...o,
+      ...options,
     }),
   );
 let batchCount = 0;
 const tap = (ops, batch = `test-${++batchCount}`) =>
   api('/add', {batch, ops, happened: core.getTimestamp()});
 try {
-  let c;
+  let client;
   await check('鍵が無い・違うと、読めも書けもしない', async () => {
     assert.equal((await api('/state', null, {})).status, 401);
     assert.equal(
@@ -70,16 +70,16 @@ try {
     await assert.rejects(
       connect({requestInit: {headers: {authorization: 'Bearer wrong'}}}),
     );
-    const r = await fetch(baseUrl);
-    assert.equal(r.status, 200);
-    assert.ok(!(await r.text()).includes(KEY));
+    const result = await fetch(baseUrl);
+    assert.equal(result.status, 200);
+    assert.ok(!(await result.text()).includes(KEY));
     assert.match(
-      r.headers.get('content-security-policy'),
+      result.headers.get('content-security-policy'),
       /connect-src 'self'/,
     );
   });
   await check('移行: 1度だけ入り、返信済みは待ちに残らない', async () => {
-    const m = convertMap({
+    const mapItems = convertMap({
       nodes: [
         {
           id: 'w',
@@ -100,36 +100,36 @@ try {
       ],
       links: [],
     });
-    const r = toEvents(m, convertAiro(null), [], {
+    const result = toEvents(mapItems, convertAiro(null), [], {
       'g-w': {day: TODAY, ref: 'Mainチャット'},
     });
-    const body = {events: r.events, layout: {'g-v': {x: 10, y: 20}}};
+    const body = {events: result.events, layout: {'g-v': {x: 10, y: 20}}};
     assert.equal((await api('/import', {...body, dry: true})).ok, true);
     assert.equal((await api('/state')).seq, 0);
     assert.equal((await api('/import', body)).ok, true);
     assert.equal((await api('/import', body)).ok, false);
-    const s = await api('/state');
-    assert.equal(s.events.length, r.events.length);
-    assert.deepEqual(s.layout, [{item: 'g-v', x: 10, y: 20}]);
+    const snapshot = await api('/state');
+    assert.equal(snapshot.events.length, result.events.length);
+    assert.deepEqual(snapshot.layout, [{item: 'g-v', x: 10, y: 20}]);
   });
   await check('鍵をそのまま使ってつながり、道具は4つ', async () => {
-    c = await connect({
+    client = await connect({
       requestInit: {headers: {authorization: `Bearer ${KEY}`}},
     });
-    assert.match(c.getInstructions(), /決めるのは本人/);
+    assert.match(client.getInstructions(), /決めるのは本人/);
     assert.deepEqual(
-      (await c.listTools()).tools.map((t) => t.name),
+      (await client.listTools()).tools.map((t) => t.name),
       ['look', 'change', 'undo', 'request'],
     );
-    const t = (await call(c, 'look')).text;
-    assert.match(t, /乙さん 8日 待つもの/);
-    assert.ok(!/甲さん \d+日 返事/.test(t));
-    const r = await fetch(`${baseUrl}/mcp`, {
+    const text = (await call(client, 'look')).text;
+    assert.match(text, /乙さん 8日 待つもの/);
+    assert.ok(!/甲さん \d+日 返事/.test(text));
+    const result = await fetch(`${baseUrl}/mcp`, {
       method: 'POST',
       headers: {...bearer, accept: 'application/json'},
       body: JSON.stringify({jsonrpc: '2.0', id: 1, method: 'tools/list'}),
     });
-    assert.equal((await r.json()).result.tools.length, 4);
+    assert.equal((await result.json()).result.tools.length, 4);
   });
   await check('Museが積み、試し、戻す', async () => {
     const events = [
@@ -138,28 +138,31 @@ try {
       {what: 'link', item: 'a', to: 'b'},
       {what: 'maybe', item: 'b', spans: ['2027-12-28..']},
     ];
-    assert.match((await note(c, events, {try: true})).text, /保存していません/);
-    assert.ok(!(await call(c, 'look')).text.includes('決める'));
-    const r = await note(c, events);
-    assert.equal(r.error, false, r.text);
     assert.match(
-      (await call(c, 'look')).text,
+      (await note(client, events, {try: true})).text,
+      /保存していません/,
+    );
+    assert.ok(!(await call(client, 'look')).text.includes('決める'));
+    const result = await note(client, events);
+    assert.equal(result.error, false, result.text);
+    assert.match(
+      (await call(client, 'look')).text,
       /決める［[\w-]+］ 日付も印もない/,
     );
     assert.equal(
       (
-        await note(c, [{what: 'done', item: '決める'}], {
+        await note(client, [{what: 'done', item: '決める'}], {
           source: {type: 'mail', ref: ''},
         })
       ).error,
       true,
     );
-    const d = await note(c, [{what: 'done', item: '決める'}]);
-    const batch = /"(b[\w]+)"/.exec(d.text)[1];
-    assert.equal((await call(c, 'undo', {batch})).error, false);
-    assert.match((await call(c, 'undo', {batch})).text, /もう取り消して/);
+    const done = await note(client, [{what: 'done', item: '決める'}]);
+    const batch = /"(b[\w]+)"/.exec(done.text)[1];
+    assert.equal((await call(client, 'undo', {batch})).error, false);
+    assert.match((await call(client, 'undo', {batch})).text, /もう取り消して/);
     assert.match(
-      (await call(c, 'look', {item: '決める'})).text,
+      (await call(client, 'look', {item: '決める'})).text,
       /終わった.*※打ち消した/,
     );
   });
@@ -171,14 +174,14 @@ try {
         data: {title: '画面で作った', in: null, kind: 'task'},
       },
     ]);
-    const l = seen((await call(c, 'look')).text);
+    const lastSeen = seen((await call(client, 'look')).text);
     const muse = (events, o = {}) =>
-      call(c, 'change', {
+      call(client, 'change', {
         events,
         source: {type: 'chat', ref: 'x'},
         certainty: 'said',
         happened: TODAY,
-        seen: l,
+        seen: lastSeen,
         ...o,
       });
     const all = await Promise.all(
@@ -194,37 +197,41 @@ try {
       ]),
     );
     assert.ok(all.every((r) => r.ok || r.error === false));
-    const s = core.buildState((await api('/state')).events);
+    const state = core.buildState((await api('/state')).events);
     for (let i = 0; i < 10; i++) {
       for (const t of [`画面${i}`, `ミューズ${i}`]) {
         assert.ok(
-          s.nodes.some((n) => n.title === t),
+          state.nodes.some((n) => n.title === t),
           t,
         );
       }
     }
     await tap([{kind: 'by', item: 'k1', data: {day: '2027-12-01'}}]);
-    const no = await muse([{what: 'by', item: 'k1', day: '2027-12-09'}]);
-    assert.equal(no.error, true);
-    assert.match(no.text, /締切を12\/1にした/);
+    const refused = await muse([{what: 'by', item: 'k1', day: '2027-12-09'}]);
+    assert.equal(refused.error, true);
+    assert.match(refused.text, /締切を12\/1にした/);
     assert.equal(
       (await muse([{what: 'owner', item: 'k1', who: '乙さん'}])).error,
       false,
     );
     await tap([{kind: 'top', item: 'k1', data: {yes: true}}]);
-    assert.match((await call(c, 'undo')).text, /戻していません.*最優先/);
+    assert.match((await call(client, 'undo')).text, /戻していません.*最優先/);
   });
   await check(
     '同じ変更が2度届いても1度だけ。画面はMuseや相手を名乗れない',
     async () => {
-      const op = [
+      const operation = [
         {kind: 'did', item: 'k1', data: {}, by: '甲さん', certainty: 'guess'},
       ];
-      const a = await tap(op, 'same-batch');
-      const b = await tap(op, 'same-batch');
-      assert.deepEqual(a.events, b.events);
+      const first = await tap(operation, 'same-batch');
+      const second = await tap(operation, 'same-batch');
+      assert.deepEqual(first.events, second.events);
       assert.deepEqual(
-        [a.events[0].by, a.events[0].certainty, a.events[0].source.type],
+        [
+          first.events[0].by,
+          first.events[0].certainty,
+          first.events[0].source.type,
+        ],
         ['本人', 'said', 'screen'],
       );
       assert.equal((await tap([{kind: 'done', item: 'nai'}])).ok, false);
@@ -235,40 +242,46 @@ try {
   await check(
     '返事が切れたつもりで、同じ変更を同時に5回送っても1度だけ積む',
     async () => {
-      const l = seen((await call(c, 'look')).text);
+      const lastSeen = seen((await call(client, 'look')).text);
       const args = {
         events: [{what: 'make', title: '送り直し'}],
         source: {type: 'chat', ref: 'x'},
         certainty: 'said',
         happened: TODAY,
-        seen: l,
+        seen: lastSeen,
       };
       const all = await Promise.all(
-        [...Array(5)].map(() => call(c, 'change', args)),
+        [...Array(5)].map(() => call(client, 'change', args)),
       );
       assert.ok(all.every((r) => !r.error));
-      assert.equal((await api('/state')).seq, l + 1);
-      const k = {
+      assert.equal((await api('/state')).seq, lastSeen + 1);
+      const keyedRequest = {
         ...args,
         events: [{what: 'make', title: '番号付き'}],
         batch: 'muse-1',
       };
-      await call(c, 'change', k);
+      await call(client, 'change', keyedRequest);
       assert.match(
-        (await call(c, 'change', {...k, seen: l + 2})).text,
+        (await call(client, 'change', {...keyedRequest, seen: lastSeen + 2}))
+          .text,
         /もう積んであります/,
       );
-      assert.equal((await api('/state')).seq, l + 2);
-      assert.match((await call(c, 'look', {part: 'week'})).text, /枠の外/);
+      assert.equal((await api('/state')).seq, lastSeen + 2);
+      assert.match((await call(client, 'look', {part: 'week'})).text, /枠の外/);
     },
   );
   await check('続きだけを読める。配置は出来事にならない', async () => {
-    const s = await api('/state');
+    const snapshot = await api('/state');
     await api('/layout', {
       items: {k1: {x: 5, y: 6}, 'bad id': {x: 1, y: 1}, k2: {x: 'a', y: 1}},
     });
-    const t = await api(`/state?after=${s.seq}&moved=${s.moved}`);
-    assert.deepEqual([t.events, t.layout], [[], [{item: 'k1', x: 5, y: 6}]]);
+    const text = await api(
+      `/state?after=${snapshot.seq}&moved=${snapshot.moved}`,
+    );
+    assert.deepEqual(
+      [text.events, text.layout],
+      [[], [{item: 'k1', x: 5, y: 6}]],
+    );
     assert.equal((await api('/state?after=99999')).reset, true);
     await api('/recall', {id: 'recall-1', ms: 5});
     assert.equal((await api('/recall')).list.length, 1);
@@ -277,15 +290,21 @@ try {
     'Museが要望を出すと、作る側が読め、返事がMuseに届く。同じ要望は増えず、項目にも入らない',
     async () => {
       const seq = (await api('/state')).seq;
-      const r = {
+      const result = {
         title: '月で見たい',
         text: '今日と7日しかない。\n「時間規模で見れない」',
       };
-      const a = await call(c, 'request', r);
-      const id = /［([\w-]+)］/.exec(a.text)[1];
-      assert.equal(a.error, false);
-      assert.match((await call(c, 'request', r)).text, /もう届いています/);
-      assert.equal((await call(c, 'request', {title: 'だけ'})).error, true);
+      const first = await call(client, 'request', result);
+      const id = /［([\w-]+)］/.exec(first.text)[1];
+      assert.equal(first.error, false);
+      assert.match(
+        (await call(client, 'request', result)).text,
+        /もう届いています/,
+      );
+      assert.equal(
+        (await call(client, 'request', {title: 'だけ'})).error,
+        true,
+      );
       assert.equal((await api('/state')).seq, seq);
       const run = (...x) => {
         const p = spawnSync('node', ['scripts/requests.mjs', ...x], {
@@ -304,7 +323,7 @@ try {
         /返事を書きました/,
       );
       assert.match(
-        (await call(c, 'request')).text,
+        (await call(client, 'request')).text,
         /月で見たい.*直さない.*今ある30日の枠/,
       );
       assert.match(run(), /ありません/);

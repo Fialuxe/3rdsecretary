@@ -8,13 +8,21 @@ const storageOptions = process.env.REQUESTS_LOCAL
   : ['--remote'];
 /**
  * wrangler の kv key を動かす。
- * @param {...string} a
+ * @param {...string} commandArguments
  * @return {string}
  */
-const runKv = (...a) => {
-  const r = spawnSync(
+const runKv = (...commandArguments) => {
+  const result = spawnSync(
     'npx',
-    ['wrangler', 'kv', 'key', ...a, '--binding', 'REQUESTS', ...storageOptions],
+    [
+      'wrangler',
+      'kv',
+      'key',
+      ...commandArguments,
+      '--binding',
+      'REQUESTS',
+      ...storageOptions,
+    ],
     {
       encoding: 'utf8',
       env: {
@@ -25,11 +33,11 @@ const runKv = (...a) => {
       maxBuffer: 1e8,
     },
   );
-  if (r.status !== 0) {
-    console.error(r.stdout + r.stderr);
+  if (result.status !== 0) {
+    console.error(result.stdout + result.stderr);
     process.exit(1);
   }
-  return r.stdout;
+  return result.stdout;
 };
 /**
  * 置いてあるものの番号を全部返す。

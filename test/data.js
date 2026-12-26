@@ -17,18 +17,30 @@ export const TEST_SOURCE = {
   happened: TEST_DAY,
   source: {type: 'mail', ref: '試験のメール'},
 };
-/** [[番号, 名前以外の中身], …] と [[前, 次, 条件], …] からAcasicを作る */
+/**
+ * [[番号, 名前以外の中身], …] と [[前, 次, 条件], …] からAcasicを作る
+ * @param items
+ * @param links
+ * @param now
+ */
 export function createBook(items, links = [], now = TEST_NOW) {
-  let ev = [];
+  let events = [];
   const put = (ops, src = {}) => {
-    const r = core.addEvents(ev, ops, {...TEST_SOURCE, ...src}, {now});
+    const r = core.addEvents(events, ops, {...TEST_SOURCE, ...src}, {now});
     if (!r.ok) {
       throw new Error(r.message);
     }
-    ev = [...ev, ...r.events];
+    events = [...events, ...r.events];
   };
-  for (const [id, o = {}] of items) {
-    const {in: into, kind, who, at = TEST_DAY, own = '本人', ...rest} = o;
+  for (const [id, options = {}] of items) {
+    const {
+      in: into,
+      kind,
+      who,
+      at: createdAt = TEST_DAY,
+      own = '本人',
+      ...rest
+    } = options;
     put(
       [
         {
@@ -37,10 +49,12 @@ export function createBook(items, links = [], now = TEST_NOW) {
           data: {title: id, in: into ?? null, kind, who, owner: own},
         },
       ],
-      {happened: at},
+      {happened: createdAt},
     );
     for (const [k, v] of Object.entries(rest)) {
-      put([{kind: k, item: id, data: v === true ? {} : v}], {happened: at});
+      put([{kind: k, item: id, data: v === true ? {} : v}], {
+        happened: createdAt,
+      });
     }
   }
   for (const [a, b, when] of links) {
@@ -48,26 +62,26 @@ export function createBook(items, links = [], now = TEST_NOW) {
   }
   return {
     get ev() {
-      return ev;
+      return events;
     },
     get s() {
-      return core.buildState(ev);
+      return core.buildState(events);
     },
     put,
     st: (id) => {
-      const s = core.buildState(ev);
+      const s = core.buildState(events);
       return core.getStatus(s, core.findItem(s, id), core.getToday(now));
     },
   };
 }
 /**
  * 項目の多い記録を作る。毎回同じ中身になる。
- * @param {number=} n 項目の数。
+ * @param {number=} count 項目の数。
  * @return {!Array<*>}
  */
-export function createLargeBook(n = 200) {
-  let r = 7;
-  const rnd = (k) => (r = (r * 48271) % 2147483647) % k;
+export function createLargeBook(count = 200) {
+  let seed = 7;
+  const rnd = (k) => (seed = (seed * 48271) % 2147483647) % k;
   const areas = [
     '論文',
     '授業',
@@ -101,12 +115,12 @@ export function createLargeBook(n = 200) {
   ];
   const who = ['甲さん', '乙さん', '丙さん', '丁さん'];
   const out = [];
-  const ev = (d, kind, item, data = {}) =>
+  const addEvent = (daysBefore, kind, item, data = {}) =>
     out.push({
       id: `b-${out.length}`,
       batch: `b${out.length}`,
-      happened: daysAgo(d),
-      recorded: `${daysAgo(d)}T09:00`,
+      happened: daysAgo(daysBefore),
+      recorded: `${daysAgo(daysBefore)}T09:00`,
       kind,
       item,
       data,
@@ -115,47 +129,49 @@ export function createLargeBook(n = 200) {
       certainty: 'record',
     });
   areas.forEach((a, i) =>
-    ev(40, 'make', `a${i}`, {title: a, in: null, owner: '本人'}),
+    addEvent(40, 'make', `a${i}`, {title: a, in: null, owner: '本人'}),
   );
-  for (let i = 0; i < n - 8; i++) {
-    const id = `n${i}`;
-    const d = 1 + rnd(30);
+  for (let itemIndex = 0; itemIndex < count - 8; itemIndex++) {
+    const id = `n${itemIndex}`;
+    const daysBefore = 1 + rnd(30);
     const kind =
-      i % 11 === 3
+      itemIndex % 11 === 3
         ? 'wait'
-        : i % 29 === 5
+        : itemIndex % 29 === 5
           ? 'habit'
-          : i % 23 === 7
+          : itemIndex % 23 === 7
             ? 'wish'
             : 'task';
-    ev(d, 'make', id, {
-      title: `${things[rnd(10)]}${verbs[rnd(7)]} ${i + 1}`,
-      in: `a${i % 8}`,
+    addEvent(daysBefore, 'make', id, {
+      title: `${things[rnd(10)]}${verbs[rnd(7)]} ${itemIndex + 1}`,
+      in: `a${itemIndex % 8}`,
       kind,
     });
     if (kind === 'wait') {
-      ev(Math.max(0, d - 1), 'ask', id, {who: who[rnd(4)]});
+      addEvent(Math.max(0, daysBefore - 1), 'ask', id, {who: who[rnd(4)]});
     }
     if (kind !== 'task') {
       continue;
     }
-    if (i % 9 === 1) {
-      ev(1, 'by', id, {day: core.addDays(TEST_DAY, 1 + rnd(40))});
+    if (itemIndex % 9 === 1) {
+      addEvent(1, 'by', id, {day: core.addDays(TEST_DAY, 1 + rnd(40))});
     }
-    if (i % 16 === 2) {
-      ev(1, 'on', id, {days: [core.addDays(TEST_DAY, 1 + rnd(9))]});
+    if (itemIndex % 16 === 2) {
+      addEvent(1, 'on', id, {days: [core.addDays(TEST_DAY, 1 + rnd(9))]});
     }
-    if (i % 37 === 4) {
-      ev(1, 'maybe', id, {spans: [[core.addDays(TEST_DAY, 3 + rnd(9)), '']]});
+    if (itemIndex % 37 === 4) {
+      addEvent(1, 'maybe', id, {
+        spans: [[core.addDays(TEST_DAY, 3 + rnd(9)), '']],
+      });
     }
-    if (i > 24 && i % 3 === 0) {
-      ev(1, 'link', `n${i - 24}`, {to: id});
+    if (itemIndex > 24 && itemIndex % 3 === 0) {
+      addEvent(1, 'link', `n${itemIndex - 24}`, {to: id});
     }
-    if (i % 7 === 0) {
-      ev(0, 'done', id);
+    if (itemIndex % 7 === 0) {
+      addEvent(0, 'done', id);
     }
   }
-  ev(3, 'top', 'a0', {yes: true});
+  addEvent(3, 'top', 'a0', {yes: true});
   return out
     .sort((a, b) =>
       a.happened < b.happened ? -1 : a.happened > b.happened ? 1 : 0,

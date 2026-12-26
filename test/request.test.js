@@ -30,30 +30,30 @@ function lazy() {
   };
 }
 const shelf = () => {
-  const m = new Map();
+  const entries = new Map();
   return {
-    m,
+    m: entries,
     keep: async (r) => {
-      if (!m.has(r.id)) {
-        m.set(r.id, r);
+      if (!entries.has(r.id)) {
+        entries.set(r.id, r);
       }
     },
-    all: async () => [...m.values()],
+    all: async () => [...entries.values()],
   };
 };
 const one = {title: 'Cronで直す', text: '却下できる構造で'};
 const idOf = (t) => /［([\w-]+)］/.exec(t)[1];
 
 test('実例: 要望を出した直後に読み戻すと、返事がなくても出る', async () => {
-  const kv = lazy();
-  const db = shelf();
-  const sent = await ask(kv, db, one);
-  const back = await ask(kv, db, {});
+  const lazyStore = lazy();
+  const bookStore = shelf();
+  const sent = await ask(lazyStore, bookStore, one);
+  const back = await ask(lazyStore, bookStore, {});
   assert.match(back.text, /要望 1件/);
   assert.match(back.text, /Cronで直す.*まだ返事はない/);
-  assert.ok(kv.now.has(`r:${idOf(sent.text)}`));
-  assert.match((await ask(kv, db, one)).text, /もう届いています/);
-  assert.equal(db.m.size, 1);
+  assert.ok(lazyStore.now.has(`r:${idOf(sent.text)}`));
+  assert.match((await ask(lazyStore, bookStore, one)).text, /もう届いています/);
+  assert.equal(bookStore.m.size, 1);
 });
 test('前の版で出した要望（KVにだけある）も読め、同じ中身は増えない', async () => {
   const first = lazy();
@@ -64,13 +64,16 @@ test('前の版で出した要望（KVにだけある）も読め、同じ中身
   assert.equal(idOf((await ask(first, db, one)).text), id);
 });
 test('却下の理由、承認待ち、何をどう確かめたかが、Museから読める', async () => {
-  const kv = lazy();
-  const db = shelf();
-  const id = idOf((await ask(kv, db, one)).text);
+  const lazyStore = lazy();
+  const bookStore = shelf();
+  const id = idOf((await ask(lazyStore, bookStore, one)).text);
   const see = async (a) => {
-    await kv.put(`a:${id}`, JSON.stringify({at: '2026-12-26T00:00:00Z', ...a}));
-    kv.settle();
-    return (await ask(kv, db, {})).text;
+    await lazyStore.put(
+      `a:${id}`,
+      JSON.stringify({at: '2026-12-26T00:00:00Z', ...a}),
+    );
+    lazyStore.settle();
+    return (await ask(lazyStore, bookStore, {})).text;
   };
   assert.match(
     await see({state: 'wont', text: '今の7日の枠で足りる'}),

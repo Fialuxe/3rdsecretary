@@ -130,9 +130,9 @@ const AIRO_GRAPH = {
 };
 
 test('地図とAiroを1つのAcasicへ。返信済みは待ちに残らず、候補は締切にならない', () => {
-  const m = convertMap(MAP_STATE, TEST_NOW);
-  const a = convertAiro(AIRO_GRAPH, TEST_NOW);
-  const {sure, ask} = findSameItems(m, a);
+  const map = convertMap(MAP_STATE, TEST_NOW);
+  const airo = convertAiro(AIRO_GRAPH, TEST_NOW);
+  const {sure, ask} = findSameItems(map, airo);
   assert.deepEqual(
     sure.map(([x, y]) => [x.id, y.id]),
     [['g-r', 'a-a']],
@@ -141,42 +141,54 @@ test('地図とAiroを1つのAcasicへ。返信済みは待ちに残らず、候
     ask.map(([x, y]) => [x.title, y.title]),
     [['散歩', '散歩する']],
   ); // 似ているだけのものは、くっつけずに聞く
-  const r = toEvents(
-    m,
-    a,
+  const result = toEvents(
+    map,
+    airo,
     sure,
     {'g-w': {day: TEST_DAY, ref: 'Mainチャット'}},
     TEST_NOW,
   );
-  const s = state(r);
-  const n = (t) => s.nodes.find((n) => n.title === t);
-  assert.equal(core.validateImport(r.events, TEST_NOW), '');
-  assert.equal(core.buildView(s, TEST_DAY).waits.length, 0);
+  const targetState = state(result);
+  const byTitle = (t) => targetState.nodes.find((n) => n.title === t);
+  assert.equal(core.validateImport(result.events, TEST_NOW), '');
+  assert.equal(core.buildView(targetState, TEST_DAY).waits.length, 0);
   assert.deepEqual(
     [
-      n('甲さんの返事').last.kind,
-      n('甲さんの返事').last.by,
-      n('甲さんの返事').last.source.ref,
+      byTitle('甲さんの返事').last.kind,
+      byTitle('甲さんの返事').last.by,
+      byTitle('甲さんの返事').last.source.ref,
     ],
     ['reply', '甲さん', 'Mainチャット'],
   );
-  assert.equal(core.findNearestDue(s, n('日程を決める'), TEST_DAY), null);
-  assert.equal(n('訪問する').maybe.length, 2);
-  assert.equal(n('散歩').did, TEST_DAY);
+  assert.equal(
+    core.findNearestDue(targetState, byTitle('日程を決める'), TEST_DAY),
+    null,
+  );
+  assert.equal(byTitle('訪問する').maybe.length, 2);
+  assert.equal(byTitle('散歩').did, TEST_DAY);
   assert.deepEqual(
-    [n('原稿を出す').by, n('原稿を出す').owner, n('原稿を出す').size],
+    [
+      byTitle('原稿を出す').by,
+      byTitle('原稿を出す').owner,
+      byTitle('原稿を出す').size,
+    ],
     ['2027-01-07', '乙さん', [2, 5]],
   );
   assert.ok(
-    s.all.some((e) => e.kind === 'conflict' && /1\/7.*1\/5/.test(e.data.text)),
+    targetState.all.some(
+      (e) => e.kind === 'conflict' && /1\/7.*1\/5/.test(e.data.text),
+    ),
   ); // 新しい方を採り、食い違いを残す
-  assert.equal(n('図を作る').by, '');
-  assert.equal(s.guesses.length, 2);
-  assert.deepEqual(core.getDecisionOptions(s, n('出すか決める')), ['出す']);
-  assert.equal(core.countIdleDays(n('日程を決める'), TEST_DAY), 2); // 取り込んでも、古さは元のまま
+  assert.equal(byTitle('図を作る').by, '');
+  assert.equal(targetState.guesses.length, 2);
+  assert.deepEqual(
+    core.getDecisionOptions(targetState, byTitle('出すか決める')),
+    ['出す'],
+  );
+  assert.equal(core.countIdleDays(byTitle('日程を決める'), TEST_DAY), 2); // 取り込んでも、古さは元のまま
 });
 test('片方だけでも、壊れた入れ子や輪でも取り込め、直した所を知らせる', () => {
-  const r = toEvents(
+  const result = toEvents(
     convertMap(
       {
         nodes: [
@@ -197,9 +209,9 @@ test('片方だけでも、壊れた入れ子や輪でも取り込め、直し�
     {},
     TEST_NOW,
   );
-  assert.equal(core.validateImport(r.events, TEST_NOW), '');
-  assert.equal(state(r).nodes.length, 3);
-  assert.equal(r.notes.length, 3);
+  assert.equal(core.validateImport(result.events, TEST_NOW), '');
+  assert.equal(state(result).nodes.length, 3);
+  assert.equal(result.notes.length, 3);
   assert.equal(
     toEvents(
       convertMap(null),
@@ -212,7 +224,7 @@ test('片方だけでも、壊れた入れ子や輪でも取り込め、直し�
   );
 });
 test('取り込みの形が違えば断る', () => {
-  const [e] = toEvents(
+  const [firstEvent] = toEvents(
     convertMap(MAP_STATE, TEST_NOW),
     convertAiro(null),
     [],
@@ -220,11 +232,11 @@ test('取り込みの形が違えば断る', () => {
     TEST_NOW,
   ).events;
   for (const x of [
-    {...e, happened: '2099-01-01'},
-    {...e, source: {type: 'screen', ref: 'x'}},
-    {...e, certainty: 'x'},
-    {...e, kind: 'void'},
-    {...e, data: {title: ''}},
+    {...firstEvent, happened: '2099-01-01'},
+    {...firstEvent, source: {type: 'screen', ref: 'x'}},
+    {...firstEvent, certainty: 'x'},
+    {...firstEvent, kind: 'void'},
+    {...firstEvent, data: {title: ''}},
     null,
   ]) {
     assert.ok(core.validateImport([x], TEST_NOW));

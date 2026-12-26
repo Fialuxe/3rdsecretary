@@ -14,14 +14,14 @@ const done = new Set(
   keys.filter((k) => k.startsWith('a:')).map((k) => k.slice(2)),
 );
 if (verb === 'answer') {
-  const r = keys.includes(`r:${id}`)
+  const entry = keys.includes(`r:${id}`)
     ? validateReply(state, words.join(' '))
     : {bad: 'その番号の要望はありません。'};
-  if (r.bad) {
-    console.error(r.bad);
+  if (entry.bad) {
+    console.error(entry.bad);
     process.exit(1);
   }
-  writeAnswer(id, r);
+  writeAnswer(id, entry);
   console.log(`${id} に返事を書きました。`);
 } else {
   const all = keys
@@ -35,12 +35,12 @@ if (verb === 'answer') {
   const list = all
     .map((k) => ({k, ...readEntry(`r:${k}`)}))
     .sort((a, b) => (a.at < b.at ? -1 : 1));
-  for (const r of verb === 'next' ? list.slice(0, 1) : list) {
+  for (const entry of verb === 'next' ? list.slice(0, 1) : list) {
     console.log(
-      `\n===== ${r.k}　${r.at}　${r.kind}\n題: ${r.title}\n${r.text}`,
+      `\n===== ${entry.k}　${entry.at}　${entry.kind}\n題: ${entry.title}\n${entry.text}`,
     );
-    if (done.has(r.k)) {
-      const a = readEntry(`a:${r.k}`);
+    if (done.has(entry.k)) {
+      const a = readEntry(`a:${entry.k}`);
       console.log(
         `--- 返事（${a.state}）: ${a.text}${a.checked ? `\n確かめたこと: ${a.checked}` : ''}`,
       );

@@ -72,7 +72,7 @@ const getCurrentDay = () => core.getToday();
 function record(ops) {
   const batch = core.createId('p');
   const happened = core.getTimestamp();
-  const r = core.addEvents(
+  const rect = core.addEvents(
     store.events,
     ops,
     {
@@ -83,22 +83,22 @@ function record(ops) {
     },
     {batch, start: state},
   );
-  if (!r.ok) {
-    showToast(r.message);
+  if (!rect.ok) {
+    showToast(rect.message);
     return false;
   }
   hasFitted = true;
-  store.events = [...store.events, ...r.events];
-  server.add({batch, ops, happened, events: r.events});
+  store.events = [...store.events, ...rect.events];
+  server.add({batch, ops, happened, events: rect.events});
   refresh();
   // 何をしたかを毎回言い、その場で戻せるようにする
-  const e = r.events.at(-1);
-  const n = core.findItem(state, e.item);
+  const event = rect.events.at(-1);
+  const node = core.findItem(state, event.item);
   if (ops[0].kind !== 'void') {
-    showToast(`${n ? `「${n.title}」 ` : ''}${core.describeEvent(state, e)}`, [
-      '戻す',
-      undoLast,
-    ]);
+    showToast(
+      `${node ? `「${node.title}」 ` : ''}${core.describeEvent(state, event)}`,
+      ['戻す', undoLast],
+    );
   }
   return true;
 }
@@ -140,26 +140,26 @@ function undoLast() {
  * @return {!Map<string, *>} 項目の番号から、位置と大きさ。
  */
 function computeLayout() {
-  const at = new Map();
+  const placed = new Map();
   const cols = Math.max(1, Math.floor(getElement('board').clientWidth / 410));
   const leaf = (n) => !core.getChildren(state, n.id).length || store.shut[n.id];
-  function size(n) {
-    if (leaf(n)) {
+  function size(node) {
+    if (leaf(node)) {
       return {w: CARD_WIDTH, h: CARD_HEIGHT};
     }
-    const kids = core.getChildren(state, n.id);
-    const r = flow(kids, n.id);
+    const kids = core.getChildren(state, node.id);
+    const rect = flow(kids, node.id);
     return {
-      w: Math.max(CARD_WIDTH * 2 + 16 + PADDING * 2, r.w + PADDING),
-      h: r.h + PADDING,
+      w: Math.max(CARD_WIDTH * 2 + 16 + PADDING * 2, rect.w + PADDING),
+      h: rect.h + PADDING,
     };
   }
   function flow(kids, parent) {
-    const sz = new Map(kids.map((k) => [k.id, size(k)]));
-    const xy = new Map();
+    const sizes = new Map(kids.map((k) => [k.id, size(k)]));
+    const spots = new Map();
     const root = !parent;
-    const x0 = root ? 0 : PADDING;
-    const y0 = root ? 0 : BOX_HEADER_HEIGHT + 6;
+    const left = root ? 0 : PADDING;
+    const top = root ? 0 : BOX_HEADER_HEIGHT + 6;
     const fixed = kids.filter(
       (k) =>
         store.places[k.id] ||
@@ -168,73 +168,86 @@ function computeLayout() {
     const rest = kids.filter((k) => !fixed.includes(k));
     for (const k of fixed) {
       const p = store.places[k.id] ?? store.auto[k.id];
-      xy.set(
+      spots.set(
         k.id,
         root
           ? {x: p.x, y: p.y}
-          : {x: Math.max(PADDING, p.x), y: Math.max(y0, p.y)},
+          : {x: Math.max(PADDING, p.x), y: Math.max(top, p.y)},
       );
     }
     const bottom = fixed.length
-      ? Math.max(...fixed.map((k) => xy.get(k.id).y + sz.get(k.id).h)) + GAP
-      : y0;
+      ? Math.max(...fixed.map((k) => spots.get(k.id).y + sizes.get(k.id).h)) +
+        GAP
+      : top;
     if (root) {
       const col = Array(cols).fill(rest.length && fixed.length ? bottom : 0);
       const wide = 2 * CARD_WIDTH + 16 + 2 * PADDING + 22;
       for (const k of [...rest].sort((a, b) => leaf(a) - leaf(b))) {
         const i = col.indexOf(Math.min(...col));
-        xy.set(k.id, {x: i * wide, y: col[i]});
-        col[i] += sz.get(k.id).h + 22;
+        spots.set(k.id, {x: i * wide, y: col[i]});
+        col[i] += sizes.get(k.id).h + 22;
       }
     } else {
-      const lv = new Map();
-      const rank = (k, trail = []) => {
-        if (lv.has(k.id)) {
-          return lv.get(k.id);
+      const levels = new Map();
+      const rank = (child, trail = []) => {
+        if (levels.has(child.id)) {
+          return levels.get(child.id);
         }
-        if (trail.includes(k.id)) {
+        if (trail.includes(child.id)) {
           return 0;
         }
-        const v =
+        const rankValue =
           Math.max(
             -1,
             ...state.links
-              .filter((l) => l.to === k.id && kids.some((m) => m.id === l.from))
-              .map((l) => rank(core.findItem(state, l.from), [...trail, k.id])),
+              .filter(
+                (l) => l.to === child.id && kids.some((m) => m.id === l.from),
+              )
+              .map((l) =>
+                rank(core.findItem(state, l.from), [...trail, child.id]),
+              ),
           ) + 1;
-        lv.set(k.id, v);
-        return v;
+        levels.set(child.id, rankValue);
+        return rankValue;
       };
       rest.forEach((k) => rank(k));
       let y = bottom;
-      for (const v of [...new Set(rest.map((k) => lv.get(k.id)))].sort(
+      for (const value of [...new Set(rest.map((k) => levels.get(k.id)))].sort(
         (a, b) => a - b,
       )) {
-        let x = x0;
+        let x = left;
         let tall = 0;
-        for (const k of rest.filter((k) => lv.get(k.id) === v)) {
-          const z = sz.get(k.id);
-          if (x > x0 && x + z.w > x0 + 2 * CARD_WIDTH + 16) {
-            x = x0;
+        for (const child of rest.filter((k) => levels.get(k.id) === value)) {
+          const size = sizes.get(child.id);
+          if (x > left && x + size.w > left + 2 * CARD_WIDTH + 16) {
+            x = left;
             y += tall + GAP;
             tall = 0;
           }
-          xy.set(k.id, {x, y});
-          if (leaf(k)) {
-            store.auto[k.id] = {in: parent, x, y};
+          spots.set(child.id, {x, y});
+          if (leaf(child)) {
+            store.auto[child.id] = {in: parent, x, y};
           }
-          x += z.w + 16;
-          tall = Math.max(tall, z.h);
+          x += size.w + 16;
+          tall = Math.max(tall, size.h);
         }
         y += tall + GAP;
       }
     }
     for (const k of kids) {
-      at.set(k.id, {...xy.get(k.id), ...sz.get(k.id), leaf: leaf(k), parent});
+      placed.set(k.id, {
+        ...spots.get(k.id),
+        ...sizes.get(k.id),
+        leaf: leaf(k),
+        parent,
+      });
     }
     return {
-      w: Math.max(0, ...kids.map((k) => xy.get(k.id).x + sz.get(k.id).w)),
-      h: Math.max(y0, ...kids.map((k) => xy.get(k.id).y + sz.get(k.id).h)),
+      w: Math.max(0, ...kids.map((k) => spots.get(k.id).x + sizes.get(k.id).w)),
+      h: Math.max(
+        top,
+        ...kids.map((k) => spots.get(k.id).y + sizes.get(k.id).h),
+      ),
     };
   }
   flow(
@@ -242,15 +255,15 @@ function computeLayout() {
     null,
   );
   const abs = new Map();
-  const go = (n, x, y, d) => {
-    const p = at.get(n.id);
+  const putAt = (n, x, y, d) => {
+    const p = placed.get(n.id);
     const q = {...p, x: x + p.x, y: y + p.y, d};
     abs.set(n.id, q);
     if (!p.leaf) {
-      core.getChildren(state, n.id).forEach((k) => go(k, q.x, q.y, d + 1));
+      core.getChildren(state, n.id).forEach((k) => putAt(k, q.x, q.y, d + 1));
     }
   };
-  state.nodes.filter((n) => !n.in).forEach((n) => go(n, 0, 0, 0));
+  state.nodes.filter((n) => !n.in).forEach((n) => putAt(n, 0, 0, 0));
   return abs;
 }
 /**
@@ -279,48 +292,48 @@ const getAppearance = (n) => {
 };
 /**
  * 項目に添える短い説明を作る。
- * @param {!core.Node} n
+ * @param {!core.Node} node
  * @return {string}
  */
-function describeItem(n) {
-  const {status: st, old} = getAppearance(n);
-  const kids = core.getChildren(state, n.id);
+function describeItem(node) {
+  const {status: status, old} = getAppearance(node);
+  const kids = core.getChildren(state, node.id);
   const out = [];
   if (kids.length) {
-    const all = core.getDescendants(state, n.id);
+    const all = core.getDescendants(state, node.id);
     return `中に${all.length}件、今できる${all.filter((k) => view.statuses.get(k.id) === 'ready').length}件`;
   }
   out.push(
-    st === 'wait'
-      ? `${n.who || '相手'} ${core.countWaitingDays(state, n, view.day)}日`
-      : st === 'habit'
-        ? n.did === view.day
+    status === 'wait'
+      ? `${node.who || '相手'} ${core.countWaitingDays(state, node, view.day)}日`
+      : status === 'habit'
+        ? node.did === view.day
           ? '今日やった'
           : '習慣'
-        : st === 'block'
+        : status === 'block'
           ? [
-              n.on.length && core.formatDates(n.on),
-              n.weekly && core.formatWeekly(n.weekly),
+              node.on.length && core.formatDates(node.on),
+              node.weekly && core.formatWeekly(node.weekly),
             ]
               .filter(Boolean)
               .join('、') || core.STATUS_LABELS.block
-          : st === 'done' && n.result
-            ? `${n.result}に決まった`
-            : st === 'theirs'
-              ? `${core.getAssignee(state, n).text}の番`
-              : st === 'unset'
+          : status === 'done' && node.result
+            ? `${node.result}に決まった`
+            : status === 'theirs'
+              ? `${core.getAssignee(state, node).text}の番`
+              : status === 'unset'
                 ? '担当未定'
-                : core.STATUS_LABELS[st],
+                : core.STATUS_LABELS[status],
   );
-  if (n.on.length && st !== 'done' && st !== 'block') {
-    out.push(core.formatDates(n.on));
-  } else if (n.by && st !== 'done') {
-    out.push(`${core.formatDateTime(n.by)}まで`);
-  } else if (n.maybe.length && st !== 'done') {
+  if (node.on.length && status !== 'done' && status !== 'block') {
+    out.push(core.formatDates(node.on));
+  } else if (node.by && status !== 'done') {
+    out.push(`${core.formatDateTime(node.by)}まで`);
+  } else if (node.maybe.length && status !== 'done') {
     out.push('候補あり');
   }
   if (old) {
-    out.push(`${core.countIdleDays(n, view.day)}日前`);
+    out.push(`${core.countIdleDays(node, view.day)}日前`);
   }
   return out.join('・');
 }
@@ -333,47 +346,52 @@ function drawMap() {
   }
   positions = computeLayout();
   let boxes = '';
-  let ns = '';
-  let ps = '';
+  let cardsHtml = '';
+  let pathsHtml = '';
   let tags = '';
   let dots = '';
-  for (const [id, p] of positions) {
-    const n = core.findItem(state, id);
-    const {status: st, old} = getAppearance(n);
-    const css = `left:${p.x}px;top:${p.y}px`;
-    if (p.leaf) {
-      ns += `<div class="n ${st} ${old ? 'old' : ''} ${n.top ? 'top' : ''} ${selectedId === id ? 'sel' : ''}" data-id="${escapeHtml(id)}" tabindex="0" role="button" style="${css}"><b>${escapeHtml(n.title)}</b><small>${escapeHtml(describeItem(n))}</small></div>`;
-      dots += `<div class="dot" data-dot="${escapeHtml(id)}" style="left:${p.x + CARD_WIDTH / 2 - 22}px;top:${p.y + CARD_HEIGHT - 16}px"></div>`;
+  for (const [id, box] of positions) {
+    const node = core.findItem(state, id);
+    const {status: status, old} = getAppearance(node);
+    const css = `left:${box.x}px;top:${box.y}px`;
+    if (box.leaf) {
+      cardsHtml += `<div class="node ${status} ${old ? 'is-stale' : ''} ${node.top ? 'is-top' : ''} ${selectedId === id ? 'is-selected' : ''}" data-node-id="${escapeHtml(id)}" tabindex="0" role="button" style="${css}"><b>${escapeHtml(node.title)}</b><small>${escapeHtml(describeItem(node))}</small></div>`;
+      dots += `<div class="link-handle" data-link-from="${escapeHtml(id)}" style="left:${box.x + CARD_WIDTH / 2 - 22}px;top:${box.y + CARD_HEIGHT - 16}px"></div>`;
     } else {
-      boxes += `<div class="box ${p.d % 2 ? 'deep' : ''} ${selectedId === id ? 'sel' : ''}" data-box="${escapeHtml(id)}" style="${css};width:${p.w}px;height:${p.h}px"><div data-id="${escapeHtml(id)}"><b>${escapeHtml(n.title)}</b><small>${n.top ? '最優先' : ''}</small><button data-shut="${escapeHtml(id)}">たたむ</button></div></div>`;
+      boxes += `<div class="box ${box.d % 2 ? 'deep' : ''} ${selectedId === id ? 'is-selected' : ''}" data-box-id="${escapeHtml(id)}" style="${css};width:${box.w}px;height:${box.h}px"><div data-node-id="${escapeHtml(id)}"><b>${escapeHtml(node.title)}</b><small>${node.top ? '最優先' : ''}</small><button data-collapse="${escapeHtml(id)}">たたむ</button></div></div>`;
     }
   }
   const done = new Set();
-  for (const l of state.links) {
-    const a = findVisibleId(l.from);
-    const b = findVisibleId(l.to);
-    if (!a || !b || a === b || done.has(a + b + l.when)) {
+  for (const link of state.links) {
+    const fromId = findVisibleId(link.from);
+    const toId = findVisibleId(link.to);
+    if (
+      !fromId ||
+      !toId ||
+      fromId === toId ||
+      done.has(fromId + toId + link.when)
+    ) {
       continue;
     }
-    done.add(a + b + l.when);
-    const p = positions.get(a);
-    const q = positions.get(b);
-    const x1 = p.x + p.w / 2;
-    const y1 = p.y + p.h;
-    const x2 = q.x + q.w / 2;
-    const y2 = q.y - 3;
-    const k = Math.max(20, Math.abs(y2 - y1) / 2);
-    const d = `M${x1} ${y1}C${x1} ${y1 + k} ${x2} ${y2 - k} ${x2} ${y2}`;
-    const off = core.isSkipped(state, core.findItem(state, l.to));
-    ps += `<path class="l ${off ? 'off' : ''}" d="${d}" marker-end="url(#ar)"/><path class="hit" data-link="${escapeHtml(l.from)}|${escapeHtml(l.to)}" d="${d}"/>`;
-    if (l.when) {
-      tags += `<div class="tag" style="left:${(x1 + x2) / 2}px;top:${(y1 + y2) / 2}px">${escapeHtml(l.when)}</div>`;
+    done.add(fromId + toId + link.when);
+    const box = positions.get(fromId);
+    const target = positions.get(toId);
+    const startX = box.x + box.w / 2;
+    const startY = box.y + box.h;
+    const endX = target.x + target.w / 2;
+    const endY = target.y - 3;
+    const bend = Math.max(20, Math.abs(endY - startY) / 2);
+    const curve = `M${startX} ${startY}C${startX} ${startY + bend} ${endX} ${endY - bend} ${endX} ${endY}`;
+    const off = core.isSkipped(state, core.findItem(state, link.to));
+    pathsHtml += `<path class="link-line ${off ? 'off' : ''}" d="${curve}" marker-end="url(#arrowhead)"/><path class="link-hit-area" data-link="${escapeHtml(link.from)}|${escapeHtml(link.to)}" d="${curve}"/>`;
+    if (link.when) {
+      tags += `<div class="link-label" style="left:${(startX + endX) / 2}px;top:${(startY + endY) / 2}px">${escapeHtml(link.when)}</div>`;
     }
   }
   getElement('world').innerHTML =
-    `${boxes}<svg width="1" height="1"><defs><marker id="ar" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L8 4L0 8Z" fill="var(--line)"/></marker></defs>${ps}<path id="pull" class="l"/></svg>${ns}${dots}${tags}`;
-  getElement('hint').hidden = state.nodes.length > 0;
-  getElement('hint').innerHTML =
+    `${boxes}<svg width="1" height="1"><defs><marker id="arrowhead" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L8 4L0 8Z" fill="var(--line)"/></marker></defs>${pathsHtml}<path id="pull" class="link-line"/></svg>${cardsHtml}${dots}${tags}`;
+  getElement('map-hint').hidden = state.nodes.length > 0;
+  getElement('map-hint').innerHTML =
     `まだ何もありません<small>下の「＋ 追加」で入れるか、空いている所を2回続けて押します。</small>`;
   applyCamera();
 }
@@ -384,7 +402,7 @@ function drawMap() {
 const applyCamera = () => {
   const k = Math.min(1.9, Math.max(1, 0.8 / camera.z));
   getElement('world').style.setProperty('--k', k);
-  getElement('world').classList.toggle('far', k > 1.25);
+  getElement('world').classList.toggle('is-zoomed-out', k > 1.25);
   getElement('world').style.transform =
     `translate(${camera.x}px,${camera.y}px) scale(${camera.z})`;
 };
@@ -393,28 +411,28 @@ const applyCamera = () => {
  * @param {boolean=} whole 縦にも全部を収めるかどうか。
  */
 function fitMap(whole = false) {
-  const b = getElement('board');
-  const v = [...positions.values()];
-  if (!v.length) {
+  const board = getElement('board');
+  const boxes = [...positions.values()];
+  if (!boxes.length) {
     camera = {x: 0, y: 0, z: 1};
     return applyCamera();
   }
-  const x0 = Math.min(...v.map((p) => p.x));
-  const y0 = Math.min(...v.map((p) => p.y));
-  const w = Math.max(...v.map((p) => p.x + p.w)) - x0;
-  const h = Math.max(...v.map((p) => p.y + p.h)) - y0;
-  const z = Math.max(
+  const left = Math.min(...boxes.map((p) => p.x));
+  const top = Math.min(...boxes.map((p) => p.y));
+  const width = Math.max(...boxes.map((p) => p.x + p.w)) - left;
+  const height = Math.max(...boxes.map((p) => p.y + p.h)) - top;
+  const scale = Math.max(
     0.35,
     Math.min(
       1.1,
-      (b.clientWidth - 20) / w,
-      whole ? (b.clientHeight - 24) / h : 9,
+      (board.clientWidth - 20) / width,
+      whole ? (board.clientHeight - 24) / height : 9,
     ),
   );
   camera = {
-    z,
-    x: Math.max(10, (b.clientWidth - w * z) / 2) - x0 * z,
-    y: 12 - y0 * z,
+    z: scale,
+    x: Math.max(10, (board.clientWidth - width * scale) / 2) - left * scale,
+    y: 12 - top * scale,
   };
   applyCamera();
 }
@@ -436,15 +454,16 @@ function centerOn(id) {
   if (currentTab !== 'map') {
     return;
   }
-  const p = positions.get(id);
-  const b = getElement('board');
+  const box = positions.get(id);
+  const board = getElement('board');
   const low = innerWidth < 860 && panel ? 0.16 : 0.45;
-  if (!p) {
+  if (!box) {
     return;
   }
   camera.z = Math.max(camera.z, 0.8);
-  camera.x = b.clientWidth / 2 - (p.x + Math.min(p.w, 340) / 2) * camera.z;
-  camera.y = b.clientHeight * low - (p.y + 38) * camera.z;
+  camera.x =
+    board.clientWidth / 2 - (box.x + Math.min(box.w, 340) / 2) * camera.z;
+  camera.y = board.clientHeight * low - (box.y + 38) * camera.z;
   applyCamera();
 }
 /**
@@ -473,7 +492,7 @@ function refresh() {
   }
   if (panel) {
     if (
-      getElement('side').contains(document.activeElement) &&
+      getElement('panel').contains(document.activeElement) &&
       /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)
     ) {
       isPanelStale = true;
@@ -509,19 +528,19 @@ const toMapPoint = (x, y) => {
  * @return {?string}
  */
 function findItemAt(x, y, skip) {
-  const w = toMapPoint(x, y);
+  const point = toMapPoint(x, y);
   let hit = null;
-  const no = skip
+  const skipped = skip
     ? new Set([skip, ...core.getDescendants(state, skip).map((n) => n.id)])
     : new Set();
-  for (const [id, p] of positions) {
+  for (const [id, box] of positions) {
     if (
-      !no.has(id) &&
-      w.x >= p.x &&
-      w.x <= p.x + p.w &&
-      w.y >= p.y &&
-      w.y <= p.y + p.h &&
-      (!hit || p.d >= positions.get(hit).d)
+      !skipped.has(id) &&
+      point.x >= box.x &&
+      point.x <= box.x + box.w &&
+      point.y >= box.y &&
+      point.y <= box.y + box.h &&
+      (!hit || box.d >= positions.get(hit).d)
     ) {
       hit = id;
     }
@@ -533,59 +552,64 @@ function findItemAt(x, y, skip) {
  * @param {?string} id なければ印を消す。
  */
 const highlightTarget = (id) => {
-  document.querySelectorAll('.over').forEach((e) => e.classList.remove('over'));
+  document
+    .querySelectorAll('.is-drop-target')
+    .forEach((e) => e.classList.remove('is-drop-target'));
   if (id) {
     document
       .querySelector(
-        `.n[data-id="${CSS.escape(id)}"],.box[data-box="${CSS.escape(id)}"]`,
+        `.node[data-node-id="${CSS.escape(id)}"],.box[data-box-id="${CSS.escape(id)}"]`,
       )
-      ?.classList.add('over');
+      ?.classList.add('is-drop-target');
   }
 };
-getElement('board').addEventListener('pointerdown', (e) => {
-  if (e.button || e.target.closest('#tools,#naming,[data-shut]')) {
+getElement('board').addEventListener('pointerdown', (event) => {
+  if (
+    event.button ||
+    event.target.closest('#map-tools,#naming-form,[data-collapse]')
+  ) {
     return;
   }
   if (naming) {
     finishNaming(true);
   }
-  pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
+  pointers.set(event.pointerId, {x: event.clientX, y: event.clientY});
   try {
-    getElement('board').setPointerCapture(e.pointerId);
+    getElement('board').setPointerCapture(event.pointerId);
   } catch {
     /* 合図だけの試験 */
   }
   if (pointers.size === 2) {
     clearTimeout(gesture?.hold);
-    const [a, b] = [...pointers.values()];
+    const [first, second] = [...pointers.values()];
     resetDrag();
     gesture = {
       type: 'pinch',
-      d: Math.hypot(a.x - b.x, a.y - b.y),
+      d: Math.hypot(first.x - second.x, first.y - second.y),
       z: camera.z,
-      w: toMapPoint((a.x + b.x) / 2, (a.y + b.y) / 2),
+      w: toMapPoint((first.x + second.x) / 2, (first.y + second.y) / 2),
     };
     return;
   }
   if (pointers.size > 2) {
     return;
   }
-  const dot = e.target.closest('[data-dot]')?.dataset.dot;
-  const id = e.target.closest('[data-id]')?.dataset.id;
-  const link = e.target.closest('[data-link]')?.dataset.link;
+  const dot = event.target.closest('[data-link-from]')?.dataset.linkFrom;
+  const id = event.target.closest('[data-node-id]')?.dataset.nodeId;
+  const link = event.target.closest('[data-link]')?.dataset.link;
   gesture = {
     type: dot ? 'link' : 'press',
     id: dot ?? id,
     link,
-    x: e.clientX,
-    y: e.clientY,
+    x: event.clientX,
+    y: event.clientY,
     cx: camera.x,
     cy: camera.y,
     moved: false,
   };
   // 指では、長押しで持ち上げる。すぐ動かした時は地図を動かす
   if (!dot && id) {
-    if (e.pointerType === 'mouse') {
+    if (event.pointerType === 'mouse') {
       gesture.grab = true;
     } else {
       gesture.hold = setTimeout(() => {
@@ -604,47 +628,48 @@ function liftItem() {
   gesture.type = 'carry';
   gesture.el = [
     ...document.querySelectorAll(
-      `.n[data-id="${CSS.escape(gesture.id)}"],.box[data-box="${CSS.escape(gesture.id)}"]`,
+      `.node[data-node-id="${CSS.escape(gesture.id)}"],.box[data-box-id="${CSS.escape(gesture.id)}"]`,
     ),
   ];
-  gesture.el.forEach((x) => x.classList.add('held'));
+  gesture.el.forEach((x) => x.classList.add('is-dragging'));
 }
 /**
  * 持ち上げた項目と、引きかけの線を元に戻す。
  */
 function resetDrag() {
   gesture?.el?.forEach((x) => {
-    x.classList.remove('held');
+    x.classList.remove('is-dragging');
     x.style.transform = '';
   });
   highlightTarget(null);
   getElement('pull')?.setAttribute('d', '');
 }
-getElement('board').addEventListener('pointermove', (e) => {
-  if (!pointers.has(e.pointerId) || !gesture) {
+getElement('board').addEventListener('pointermove', (event) => {
+  if (!pointers.has(event.pointerId) || !gesture) {
     return;
   }
-  pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
+  pointers.set(event.pointerId, {x: event.clientX, y: event.clientY});
   if (gesture.type === 'pinch') {
-    const [a, b] = [...pointers.values()];
-    if (!b) {
+    const [first, second] = [...pointers.values()];
+    if (!second) {
       return;
     }
-    const r = getElement('board').getBoundingClientRect();
+    const rect = getElement('board').getBoundingClientRect();
     camera.z = Math.min(
       2.5,
       Math.max(
         0.25,
-        (gesture.z * Math.hypot(a.x - b.x, a.y - b.y)) / gesture.d,
+        (gesture.z * Math.hypot(first.x - second.x, first.y - second.y)) /
+          gesture.d,
       ),
     );
-    camera.x = (a.x + b.x) / 2 - r.left - gesture.w.x * camera.z;
-    camera.y = (a.y + b.y) / 2 - r.top - gesture.w.y * camera.z;
+    camera.x = (first.x + second.x) / 2 - rect.left - gesture.w.x * camera.z;
+    camera.y = (first.y + second.y) / 2 - rect.top - gesture.w.y * camera.z;
     return applyCamera();
   }
-  const dx = e.clientX - gesture.x;
-  const dy = e.clientY - gesture.y;
-  if (!gesture.moved && Math.hypot(dx, dy) < 9) {
+  const moveX = event.clientX - gesture.x;
+  const moveY = event.clientY - gesture.y;
+  if (!gesture.moved && Math.hypot(moveX, moveY) < 9) {
     return;
   }
   if (!gesture.moved) {
@@ -655,15 +680,15 @@ getElement('board').addEventListener('pointermove', (e) => {
     }
   }
   if (gesture.type === 'press') {
-    camera.x = gesture.cx + dx;
-    camera.y = gesture.cy + dy;
+    camera.x = gesture.cx + moveX;
+    camera.y = gesture.cy + moveY;
     applyCamera();
   }
   if (gesture.type === 'carry') {
     gesture.el.forEach((x) => {
-      x.style.transform = `translate(${dx / camera.z}px,${dy / camera.z}px)`;
+      x.style.transform = `translate(${moveX / camera.z}px,${moveY / camera.z}px)`;
     });
-    gesture.over = findItemAt(e.clientX, e.clientY, gesture.id);
+    gesture.over = findItemAt(event.clientX, event.clientY, gesture.id);
     highlightTarget(
       gesture.over !== core.findItem(state, gesture.id).in
         ? gesture.over
@@ -672,21 +697,21 @@ getElement('board').addEventListener('pointermove', (e) => {
   }
   if (gesture.type === 'link') {
     const p = positions.get(gesture.id);
-    const w = toMapPoint(e.clientX, e.clientY);
+    const w = toMapPoint(event.clientX, event.clientY);
     getElement('pull').setAttribute(
       'd',
       `M${p.x + p.w / 2} ${p.y + p.h}L${w.x} ${w.y}`,
     );
-    gesture.over = findItemAt(e.clientX, e.clientY, gesture.id);
+    gesture.over = findItemAt(event.clientX, event.clientY, gesture.id);
     highlightTarget(gesture.over);
   }
 });
 /**
  * 指を離した時に、移す、つなぐ、開く、追加のどれかを決める。
- * @param {!PointerEvent} e
+ * @param {!PointerEvent} event
  */
-function handlePointerUp(e) {
-  if (!pointers.delete(e.pointerId) || !gesture) {
+function handlePointerUp(event) {
+  if (!pointers.delete(event.pointerId) || !gesture) {
     return;
   }
   clearTimeout(gesture.hold);
@@ -697,29 +722,29 @@ function handlePointerUp(e) {
     lastTap = null;
     return;
   }
-  const a = gesture;
+  const ended = gesture;
   resetDrag();
   gesture = null;
-  if (e.type === 'pointercancel') {
+  if (event.type === 'pointercancel') {
     if (needsRedraw) {
       drawMap();
     }
     needsRedraw = false;
     return;
   }
-  if (a.type === 'carry' && a.moved) {
-    const n = core.findItem(state, a.id);
-    const p = positions.get(a.id);
-    const x = p.x + (e.clientX - a.x) / camera.z;
-    const y = p.y + (e.clientY - a.y) / camera.z;
-    const into = a.over ?? null;
-    const q = into && positions.get(into);
-    const same = into === n.in;
-    if (same || record([{kind: 'move', item: n.id, data: {in: into}}])) {
-      if (q?.leaf) {
-        place(n.id, PADDING, BOX_HEADER_HEIGHT + 6);
+  if (ended.type === 'carry' && ended.moved) {
+    const node = core.findItem(state, ended.id);
+    const box = positions.get(ended.id);
+    const x = box.x + (event.clientX - ended.x) / camera.z;
+    const y = box.y + (event.clientY - ended.y) / camera.z;
+    const into = ended.over ?? null;
+    const target = into && positions.get(into);
+    const same = into === node.in;
+    if (same || record([{kind: 'move', item: node.id, data: {in: into}}])) {
+      if (target?.leaf) {
+        place(node.id, PADDING, BOX_HEADER_HEIGHT + 6);
       } else {
-        place(n.id, x - (q?.x ?? 0), y - (q?.y ?? 0));
+        place(node.id, x - (target?.x ?? 0), y - (target?.y ?? 0));
       }
       if (!same) {
         showToast(
@@ -732,16 +757,16 @@ function handlePointerUp(e) {
     }
     return drawMap();
   }
-  if (a.type === 'link') {
-    if (a.moved && a.over) {
-      const key = `${a.id}|${a.over}`;
-      if (record([{kind: 'link', item: a.id, data: {to: a.over}}])) {
+  if (ended.type === 'link') {
+    if (ended.moved && ended.over) {
+      const key = `${ended.id}|${ended.over}`;
+      if (record([{kind: 'link', item: ended.id, data: {to: ended.over}}])) {
         showToast(
-          `「${core.findItem(state, a.id).title}」の次に「${core.findItem(state, a.over).title}」`,
+          `「${core.findItem(state, ended.id).title}」の次に「${core.findItem(state, ended.over).title}」`,
           ['条件を書く', () => openPanel('link', key)],
         );
       }
-    } else if (!a.moved) {
+    } else if (!ended.moved) {
       showToast('この丸から次の項目まで線を引くと、順番になります。');
     }
     return drawMap();
@@ -750,28 +775,28 @@ function handlePointerUp(e) {
     drawMap();
     needsRedraw = false;
   }
-  if (a.moved || a.type === 'carry') {
+  if (ended.moved || ended.type === 'carry') {
     lastTap = null;
     return;
   }
-  if (a.link) {
-    return openPanel('link', a.link);
+  if (ended.link) {
+    return openPanel('link', ended.link);
   }
-  if (a.id) {
+  if (ended.id) {
     lastTap = null;
-    return openPanel('item', a.id);
+    return openPanel('item', ended.id);
   }
   // 空いている所の2回目で、その場所に生やす。ここで焦点を当てないと、スマホのキーボードが開かない
   const now = performance.now();
   if (
     lastTap &&
     now - lastTap.t < 380 &&
-    Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 30
+    Math.hypot(event.clientX - lastTap.x, event.clientY - lastTap.y) < 30
   ) {
     lastTap = null;
-    startNaming(e.clientX, e.clientY);
+    startNaming(event.clientX, event.clientY);
   } else {
-    lastTap = {t: now, x: e.clientX, y: e.clientY};
+    lastTap = {t: now, x: event.clientX, y: event.clientY};
   }
 }
 for (const t of ['pointerup', 'pointercancel']) {
@@ -782,7 +807,8 @@ for (const t of ['pointerup', 'pointercancel']) {
  * @param {*} e
  * @return {boolean}
  */
-const isMapEvent = (e) => !e.target.closest('#tools,#naming,[data-shut]');
+const isMapEvent = (e) =>
+  !e.target.closest('#map-tools,#naming-form,[data-collapse]');
 getElement('board').addEventListener(
   'touchend',
   (e) => {
@@ -799,37 +825,40 @@ getElement('board').addEventListener('mousedown', (e) => {
 });
 getElement('board').addEventListener(
   'wheel',
-  (e) => {
-    e.preventDefault();
-    const r = getElement('board').getBoundingClientRect();
-    const u = e.deltaMode ? 30 : 1;
+  (event) => {
+    event.preventDefault();
+    const rect = getElement('board').getBoundingClientRect();
+    const unit = event.deltaMode ? 30 : 1;
     // 2本指の移動は地図の移動。つまむ動きと、Ctrl（⌘）を押しながらの回転は拡大
-    if (e.ctrlKey || e.metaKey) {
+    if (event.ctrlKey || event.metaKey) {
       zoomBy(
-        Math.exp(-e.deltaY * u * (Math.abs(e.deltaY) < 50 ? 0.01 : 0.0015)),
-        e.clientX - r.left,
-        e.clientY - r.top,
+        Math.exp(
+          -event.deltaY * unit * (Math.abs(event.deltaY) < 50 ? 0.01 : 0.0015),
+        ),
+        event.clientX - rect.left,
+        event.clientY - rect.top,
       );
     } else {
-      camera.x -= (e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX) * u;
-      camera.y -= e.shiftKey && !e.deltaX ? 0 : e.deltaY * u;
+      camera.x -=
+        (event.shiftKey && !event.deltaX ? event.deltaY : event.deltaX) * unit;
+      camera.y -= event.shiftKey && !event.deltaX ? 0 : event.deltaY * unit;
       applyCamera();
     }
   },
   {passive: false},
 );
 let gestureStartZoom = 1;
-for (const t of ['gesturestart', 'gesturechange']) {
-  getElement('board').addEventListener(t, (e) => {
-    e.preventDefault();
-    if (t === 'gesturestart') {
+for (const type of ['gesturestart', 'gesturechange']) {
+  getElement('board').addEventListener(type, (event) => {
+    event.preventDefault();
+    if (type === 'gesturestart') {
       gestureStartZoom = camera.z;
     } else {
       const r = getElement('board').getBoundingClientRect();
       zoomBy(
-        (gestureStartZoom * e.scale) / camera.z,
-        e.clientX - r.left,
-        e.clientY - r.top,
+        (gestureStartZoom * event.scale) / camera.z,
+        event.clientX - r.left,
+        event.clientY - r.top,
       );
     }
   });
@@ -837,23 +866,23 @@ for (const t of ['gesturestart', 'gesturechange']) {
 getElement('board').addEventListener('contextmenu', (e) => e.preventDefault());
 /**
  * 決めた点を動かさずに、地図の大きさを変える。
- * @param {number} k 倍率。
+ * @param {number} factor 倍率。
  * @param {number=} x
  * @param {number=} y
  */
 function zoomBy(
-  k,
+  factor,
   x = getElement('board').clientWidth / 2,
   y = getElement('board').clientHeight / 2,
 ) {
-  const z = Math.min(2.5, Math.max(0.25, camera.z * k));
-  camera.x = x - ((x - camera.x) * z) / camera.z;
-  camera.y = y - ((y - camera.y) * z) / camera.z;
-  camera.z = z;
+  const scale = Math.min(2.5, Math.max(0.25, camera.z * factor));
+  camera.x = x - ((x - camera.x) * scale) / camera.z;
+  camera.y = y - ((y - camera.y) * scale) / camera.z;
+  camera.z = scale;
   applyCamera();
 }
 getElement('world').addEventListener('click', (e) => {
-  const id = e.target.closest('[data-shut]')?.dataset.shut;
+  const id = e.target.closest('[data-collapse]')?.dataset.collapse;
   if (id) {
     store.shut[id] = true;
     localStore.set('shut', store.shut);
@@ -861,57 +890,57 @@ getElement('world').addEventListener('click', (e) => {
   }
 });
 getElement('world').addEventListener('keydown', (e) => {
-  const id = e.target.closest('.n')?.dataset.id;
+  const id = e.target.closest('.node')?.dataset.nodeId;
   if (id && (e.key === 'Enter' || e.key === ' ')) {
     e.preventDefault();
     openPanel('item', id);
   }
 });
-getElement('fit').onclick = () => fitMap(true);
-getElement('legend').onclick = () => openPanel('help');
+getElement('fit-button').onclick = () => fitMap(true);
+getElement('legend-button').onclick = () => openPanel('help');
 
 let naming = null;
 /**
  * 押した場所に、新しい項目の名前の欄を出す。
- * @param {number} cx
- * @param {number} cy
+ * @param {number} clientX
+ * @param {number} clientY
  */
-function startNaming(cx, cy) {
-  const w = toMapPoint(cx, cy);
-  const r = getElement('board').getBoundingClientRect();
-  let into = findItemAt(cx, cy);
+function startNaming(clientX, clientY) {
+  const point = toMapPoint(clientX, clientY);
+  const rect = getElement('board').getBoundingClientRect();
+  let into = findItemAt(clientX, clientY);
   while (into && positions.get(into).leaf) {
     into = core.findItem(state, into).in;
   }
-  const p = into ? positions.get(into) : {x: 0, y: 0};
+  const box = into ? positions.get(into) : {x: 0, y: 0};
   naming = {
     into,
-    x: w.x - CARD_WIDTH / 2 - p.x,
-    y: w.y - CARD_HEIGHT / 2 - p.y,
+    x: point.x - CARD_WIDTH / 2 - box.x,
+    y: point.y - CARD_HEIGHT / 2 - box.y,
   };
   isNaming = true;
-  const f = getElement('naming');
-  const i = getElement('newname');
-  f.style.display = 'flex';
-  i.value = '';
-  const sx = cx - r.left - 105;
-  let sy = cy - r.top - 22;
-  const lim = r.height * 0.4;
-  if (sy > lim && matchMedia('(pointer:coarse)').matches) {
-    naming.up = sy - lim;
-    camera.y -= sy - lim;
-    sy = lim;
+  const form = getElement('naming-form');
+  const input = getElement('naming-input');
+  form.style.display = 'flex';
+  input.value = '';
+  const formX = clientX - rect.left - 105;
+  let formY = clientY - rect.top - 22;
+  const lim = rect.height * 0.4;
+  if (formY > lim && matchMedia('(pointer:coarse)').matches) {
+    naming.up = formY - lim;
+    camera.y -= formY - lim;
+    formY = lim;
     applyCamera();
   } // キーボードに隠れない所まで、地図ごと上げる。書き終えたら戻す
-  f.style.left = `${Math.max(8, Math.min(r.width - 218, sx))}px`;
-  f.style.top = `${Math.max(8, sy)}px`;
-  i.focus({preventScroll: true});
+  form.style.left = `${Math.max(8, Math.min(rect.width - 218, formX))}px`;
+  form.style.top = `${Math.max(8, formY)}px`;
+  input.focus({preventScroll: true});
 }
 /**
  * 名前の欄を閉じる。
- * @param {boolean} ok 書いた名前で項目を作るかどうか。
+ * @param {boolean} isAccepted 書いた名前で項目を作るかどうか。
  */
-function finishNaming(ok) {
+function finishNaming(isAccepted) {
   if (!naming) {
     return;
   }
@@ -919,33 +948,37 @@ function finishNaming(ok) {
     camera.y += naming.up;
     applyCamera();
   }
-  const t = getElement('newname').value.replace(/\s+/g, ' ').trim();
-  const at = naming;
+  const title = getElement('naming-input').value.replace(/\s+/g, ' ').trim();
+  const spot = naming;
   naming = null;
   isNaming = false;
-  getElement('naming').style.display = 'none';
-  getElement('newname').blur();
-  if (ok && t) {
+  getElement('naming-form').style.display = 'none';
+  getElement('naming-input').blur();
+  if (isAccepted && title) {
     const id = core.createId('k');
-    store.places[id] = {x: Math.round(at.x), y: Math.round(at.y)};
+    store.places[id] = {x: Math.round(spot.x), y: Math.round(spot.y)};
     if (
       record([
-        {kind: 'make', item: id, data: {title: t, in: at.into, kind: 'task'}},
+        {
+          kind: 'make',
+          item: id,
+          data: {title, in: spot.into, kind: 'task'},
+        },
       ])
     ) {
-      place(id, at.x, at.y);
+      place(id, spot.x, spot.y);
     }
   } else if (needsRedraw) {
     needsRedraw = false;
     drawMap();
   }
 }
-getElement('naming').onsubmit = (e) => {
+getElement('naming-form').onsubmit = (e) => {
   e.preventDefault();
   finishNaming(true);
 };
-getElement('newname').onblur = () => finishNaming(true);
-getElement('newname').onkeydown = (e) => {
+getElement('naming-input').onblur = () => finishNaming(true);
+getElement('naming-input').onkeydown = (e) => {
   if (e.key === 'Escape') {
     finishNaming(false);
   }
@@ -954,19 +987,19 @@ getElement('newname').onkeydown = (e) => {
 /* ---------- 横の紙 ---------- */
 /**
  * 横の紙（スマホでは下の紙）を開く。
- * @param {string} p
+ * @param {string} name
  * @param {string=} id
  */
-function openPanel(p, id) {
+function openPanel(name, id) {
   getElement('toast').style.display = 'none';
-  if (p === 'item' || p === 'link') {
+  if (name === 'item' || name === 'link') {
     selectedId = id;
   }
-  panel = p;
+  panel = name;
   drawMap();
   renderPanel();
-  getElement('body').scrollTop = 0;
-  if (p === 'item') {
+  getElement('panel-body').scrollTop = 0;
+  if (name === 'item') {
     const q = positions.get(id);
     const y = q && q.y * camera.z + camera.y;
     if (innerWidth < 860 && y > getElement('board').clientHeight * 0.22) {
@@ -981,32 +1014,32 @@ function openPanel(p, id) {
 function closePanel() {
   panel = null;
   selectedId = null;
-  getElement('side').classList.remove('on');
+  getElement('panel').classList.remove('is-open');
   drawMap();
 }
-getElement('close').onclick = closePanel;
+getElement('panel-close').onclick = closePanel;
 let planDays = 7;
 let planOffset = 0;
 /**
  * 画面を切り替える。
- * @param {string} t
+ * @param {string} nextTab
  * @param {?string=} id プロジェクトの画面で、中を見る入れ物。
  */
-function switchTab(t, id = null) {
-  currentTab = t;
+function switchTab(nextTab, id = null) {
+  currentTab = nextTab;
   projectId = id;
   planOffset = 0;
   if (panel) {
     closePanel();
   }
-  document.body.dataset.tab = t;
+  document.body.dataset.tab = nextTab;
   for (const b of document.querySelectorAll('nav [data-tab]')) {
-    b.toggleAttribute('aria-current', b.dataset.tab === t);
+    b.toggleAttribute('aria-current', b.dataset.tab === nextTab);
   }
   drawMap();
   renderPage();
   getElement('page').scrollTop = 0;
-  if (t === 'map' && !hasFitted && state.nodes.length) {
+  if (nextTab === 'map' && !hasFitted && state.nodes.length) {
     hasFitted = true;
     fitMap();
   }
@@ -1014,11 +1047,11 @@ function switchTab(t, id = null) {
 for (const b of document.querySelectorAll('nav [data-tab]')) {
   b.onclick = () => switchTab(b.dataset.tab);
 }
-getElement('b-add').onclick = () => {
+getElement('add-button').onclick = () => {
   openPanel('add');
-  getElement('a-name').focus();
+  getElement('add-name').focus();
 };
-getElement('b-set').onclick = () => openPanel('set');
+getElement('settings-button').onclick = () => openPanel('set');
 /**
  * 誰が、どのくらい確かに、どこで言ったかを1行にする。
  * @param {!core.LedgerEvent} e
@@ -1043,7 +1076,7 @@ const formatHappened = (e) =>
  * @return {string}
  */
 const renderButton = (a, t, cls = '') =>
-  `<button data-a="${escapeHtml(a)}" class="${cls}">${escapeHtml(t)}</button>`;
+  `<button data-action="${escapeHtml(a)}" class="${cls}">${escapeHtml(t)}</button>`;
 /**
  * 押すと項目が開く行を作る。
  * @param {!core.Node} n
@@ -1051,14 +1084,14 @@ const renderButton = (a, t, cls = '') =>
  * @return {string}
  */
 const renderItemRow = (n, sub) =>
-  `<button class="pick" data-go="${escapeHtml(n.id)}"><span>${escapeHtml(n.title)}</span><small>${escapeHtml(sub)}</small></button>`;
+  `<button class="item-row" data-item="${escapeHtml(n.id)}"><span>${escapeHtml(n.title)}</span><small>${escapeHtml(sub)}</small></button>`;
 /**
  * 横の紙の中身を描く。
  */
 function renderPanel() {
   isPanelStale = false;
-  getElement('side').classList.add('on');
-  const [t, h] = {
+  getElement('panel').classList.add('is-open');
+  const [type, height] = {
     item: renderItem,
     link: renderLink,
     add: renderAddForm,
@@ -1066,83 +1099,87 @@ function renderPanel() {
     help: renderHelp,
     key: renderKeyForm,
   }[panel]();
-  getElement('title').textContent = t;
-  getElement('body').innerHTML = h;
-  rememberFolds(getElement('body'));
+  getElement('panel-title').textContent = type;
+  getElement('panel-body').innerHTML = height;
+  rememberFolds(getElement('panel-body'));
 }
 /**
  * 項目の詳しい画面を作る。
  * @return {!Array<string>} 題とHTML。
  */
 function renderItem() {
-  const n = core.findItem(state, selectedId);
-  const st = view.statuses.get(selectedId);
-  const l = n.last;
-  const o = core.getDecisionOptions(state, n);
+  const node = core.findItem(state, selectedId);
+  const status = view.statuses.get(selectedId);
+  const event = node.last;
+  const decisionOptions = core.getDecisionOptions(state, node);
   const hist = state.all.filter((e) => e.item === selectedId).reverse();
-  const idle = core.countIdleDays(n, view.day);
-  const d = core.findNearestDue(state, n, view.day);
+  const idle = core.countIdleDays(node, view.day);
+  const due = core.findNearestDue(state, node, view.day);
   const acts =
-    st === 'done'
+    status === 'done'
       ? [renderButton('reopen', 'まだ終わっていない')]
-      : n.kind === 'habit'
-        ? [n.did === view.day ? '' : renderButton('did', '今日やった', 'main')]
-        : n.kind === 'wish' || n.kind === 'block'
+      : node.kind === 'habit'
+        ? [
+            node.did === view.day
+              ? ''
+              : renderButton('did', '今日やった', 'primary'),
+          ]
+        : node.kind === 'wish' || node.kind === 'block'
           ? []
-          : o.length
-            ? o.map((x) =>
-                renderButton(`decide:${x}`, `「${x}」に決まった`, 'main'),
+          : decisionOptions.length
+            ? decisionOptions.map((x) =>
+                renderButton(`decide:${x}`, `「${x}」に決まった`, 'primary'),
               )
-            : n.kind === 'wait'
+            : node.kind === 'wait'
               ? [
-                  renderButton('reply', '返事が来た', 'main'),
+                  renderButton('reply', '返事が来た', 'primary'),
                   renderButton('done', 'もう待たない'),
                 ]
               : [
-                  renderButton('done', '終わった', 'main'),
+                  renderButton('done', '終わった', 'primary'),
                   renderButton('ask', '相手に渡した'),
                 ];
-  const g = view.asks.filter((e) => e.item === selectedId);
-  const [m] = n.maybe;
+  const guesses = view.asks.filter((e) => e.item === selectedId);
+  const [firstMaybe] = node.maybe;
   return [
-    n.title,
-    `${g.map((e) => `<div class="last"><span class="soft">Museの推測。まだ反映していません</span><b>${escapeHtml(core.describeEvent(state, e))}</b>${escapeHtml(e.source.ref)}<div class="row">${renderButton(`yes:${e.id}`, 'そう', 'main')}${renderButton(`no:${e.id}`, '違う')}</div></div>`).join('')}
-  <div class="row">${acts.join('')}</div>
-  <p>${core.STATUS_LABELS[st]}${n.kind === 'block' ? `。効く範囲は${escapeHtml(core.getBlockScope(state, n).name)}` : `。担当は${escapeHtml(core.getAssignee(state, n).text || '未定')}${core.getAssignee(state, n).from ? `（「${escapeHtml(core.getAssignee(state, n).from.title)}」から）` : ''}`}${st === 'wait' ? `。${escapeHtml(n.who || '相手は未記入')}を${core.countWaitingDays(state, n, view.day)}日${n.until ? `。${n.until.day ? `${core.formatDateTime(n.until.day)}まで待つ` : ''}${n.until.then ? `。来なければ「${escapeHtml(n.until.then)}」` : ''}` : ''}` : ''}${
-    st === 'rest'
-      ? core.getBlockers(state, n).length
+    node.title,
+    `${guesses.map((e) => `<div class="highlight"><span class="muted">Museの推測。まだ反映していません</span><b>${escapeHtml(core.describeEvent(state, e))}</b>${escapeHtml(e.source.ref)}<div class="button-row">${renderButton(`yes:${e.id}`, 'そう', 'primary')}${renderButton(`no:${e.id}`, '違う')}</div></div>`).join('')}
+  <div class="button-row">${acts.join('')}</div>
+  <p>${core.STATUS_LABELS[status]}${node.kind === 'block' ? `。効く範囲は${escapeHtml(core.getBlockScope(state, node).name)}` : `。担当は${escapeHtml(core.getAssignee(state, node).text || '未定')}${core.getAssignee(state, node).from ? `（「${escapeHtml(core.getAssignee(state, node).from.title)}」から）` : ''}`}${status === 'wait' ? `。${escapeHtml(node.who || '相手は未記入')}を${core.countWaitingDays(state, node, view.day)}日${node.until ? `。${node.until.day ? `${core.formatDateTime(node.until.day)}まで待つ` : ''}${node.until.then ? `。来なければ「${escapeHtml(node.until.then)}」` : ''}` : ''}` : ''}${
+    status === 'rest'
+      ? core.getBlockers(state, node).length
         ? `。先に${core
-            .getBlockers(state, n)
+            .getBlockers(state, node)
             .map((b) => `「${escapeHtml(b.title)}」`)
             .join('')}`
         : '。決まった日はまだ来ていない'
       : ''
-  }${d && d.node !== n ? `。この先に「${escapeHtml(d.node.title)}」（${core.formatDateTime(d.date)}）` : ''}${n.checked && n.checked !== l ? `。最後に確かめたのは${core.formatMonthDay(n.checked.happened)}（${formatSource(n.checked)}）` : ''}</p>
-  <label>メモ<textarea id="f-note" rows="3" maxlength="5000" placeholder="考えたこと、気をつけること">${escapeHtml(localStore.get(`note:${n.id}`) ?? n.note)}</textarea></label>
-  <div class="last"><span class="soft">最後の出来事</span><b>${escapeHtml(core.describeEvent(state, l))}</b>${escapeHtml(formatHappened(l))}${idle ? `（${idle}日前）` : ''}・${formatSource(l)}${l.source.quote ? `<p class="soft">「${escapeHtml(l.source.quote)}」</p>` : ''}</div>
+  }${due && due.node !== node ? `。この先に「${escapeHtml(due.node.title)}」（${core.formatDateTime(due.date)}）` : ''}${node.checked && node.checked !== event ? `。最後に確かめたのは${core.formatMonthDay(node.checked.happened)}（${formatSource(node.checked)}）` : ''}</p>
+  <label>メモ<textarea id="item-note" rows="3" maxlength="5000" placeholder="考えたこと、気をつけること">${escapeHtml(localStore.get(`note:${node.id}`) ?? node.note)}</textarea></label>
+  <div class="highlight"><span class="muted">最後の出来事</span><b>${escapeHtml(core.describeEvent(state, event))}</b>${escapeHtml(formatHappened(event))}${idle ? `（${idle}日前）` : ''}・${formatSource(event)}${event.source.quote ? `<p class="muted">「${escapeHtml(event.source.quote)}」</p>` : ''}</div>
   ${renderFold(
     'edit',
     '名前、日付、担当を変える',
-    `<label>名前<input id="f-name" value="${escapeHtml(n.title)}" maxlength="80"></label>
-  <div class="two"><label>種類<select id="f-type">${Object.entries(
+    `<label>名前<input id="item-name" value="${escapeHtml(node.title)}" maxlength="80"></label>
+  <div class="two-columns"><label>種類<select id="item-type">${Object.entries(
     core.ITEM_TYPE_LABELS,
   )
     .map(
       ([k, v]) =>
-        `<option value="${k}" ${k === n.kind ? 'selected' : ''}>${v}</option>`,
+        `<option value="${k}" ${k === node.kind ? 'selected' : ''}>${v}</option>`,
     )
     .join(
       '',
-    )}</select></label><label>待つ相手<input id="f-who" value="${escapeHtml(n.who)}"></label>
-  <label>締切<input id="f-by" type="date" value="${n.by.slice(0, 10)}"></label><label>締切の時刻<input id="f-byt" type="time" value="${n.by.slice(11)}"></label>
-  <label>${n.kind === 'block' ? '使えない日' : '決まった日'}<input id="f-on" type="date" value="${n.on[0]?.slice(0, 10) ?? ''}"></label><label>その時刻<input id="f-ont" value="${n.on[0]?.slice(11) ?? ''}" placeholder="16:00-17:00"></label>
-  ${n.kind === 'wait' ? `<label>いつまで待つか<input id="f-ud" type="date" value="${n.until?.day.slice(0, 10) ?? ''}"></label><label>来なければ<input id="f-ut" value="${escapeHtml(n.until?.then)}" maxlength="80"></label>` : ''}${n.kind === 'block' ? `<label>毎週の曜日<input id="f-wd" value="${n.weekly ? n.weekly.week.map((i) => '日月火水木金土'[i]).join('') : ''}" placeholder="土"></label><label>毎週の時刻<input id="f-wt" value="${n.weekly?.from ? n.weekly.from + (n.weekly.to && `-${n.weekly.to}`) : ''}" placeholder="10:00-12:00"></label>` : ''}
-  <label>候補のはじめ<input id="f-ma" type="date" value="${m?.[0] ?? ''}"></label><label>候補のおわり<input id="f-mb" type="date" value="${m?.[1] ?? ''}"></label>
-  <label>担当者<input id="f-owner" value="${escapeHtml(n.owner)}" placeholder="${escapeHtml(core.getAssignee(state, n).text || '本人、未定、名前')}"></label><label>所要の幅（日）<input id="f-size" placeholder="2-5" value="${n.size ? n.size.join('-') : ''}"></label></div>
-  ${n.on.length > 1 ? `<p class="soft">日は${escapeHtml(core.formatDates(n.on))}。上の欄で書き換えると1つになります。</p>` : ''}${n.maybe.length > 1 ? `<p class="soft">候補は${escapeHtml(n.maybe.map(core.formatDateRange).join('か'))}。上の欄で書き換えると1つになります。</p>` : ''}`,
+    )}</select></label><label>待つ相手<input id="item-counterpart" value="${escapeHtml(node.who)}"></label>
+  <label>締切<input id="due-date" type="date" value="${node.by.slice(0, 10)}"></label><label>締切の時刻<input id="due-time" type="time" value="${node.by.slice(11)}"></label>
+  <label>${node.kind === 'block' ? '使えない日' : '決まった日'}<input id="fixed-date" type="date" value="${node.on[0]?.slice(0, 10) ?? ''}"></label><label>その時刻<input id="fixed-time" value="${node.on[0]?.slice(11) ?? ''}" placeholder="16:00-17:00"></label>
+  ${node.kind === 'wait' ? `<label>いつまで待つか<input id="wait-until" type="date" value="${node.until?.day.slice(0, 10) ?? ''}"></label><label>来なければ<input id="wait-fallback" value="${escapeHtml(node.until?.then)}" maxlength="80"></label>` : ''}${node.kind === 'block' ? `<label>毎週の曜日<input id="weekly-days" value="${node.weekly ? node.weekly.week.map((i) => '日月火水木金土'[i]).join('') : ''}" placeholder="土"></label><label>毎週の時刻<input id="weekly-time" value="${node.weekly?.from ? node.weekly.from + (node.weekly.to && `-${node.weekly.to}`) : ''}" placeholder="10:00-12:00"></label>` : ''}
+  <label>候補のはじめ<input id="candidate-start" type="date" value="${firstMaybe?.[0] ?? ''}"></label><label>候補のおわり<input id="candidate-end" type="date" value="${firstMaybe?.[1] ?? ''}"></label>
+  <label>担当者<input id="item-owner" value="${escapeHtml(node.owner)}" placeholder="${escapeHtml(core.getAssignee(state, node).text || '本人、未定、名前')}"></label><label>所要の幅（日）<input id="item-size" placeholder="2-5" value="${node.size ? node.size.join('-') : ''}"></label></div>
+  ${node.on.length > 1 ? `<p class="muted">日は${escapeHtml(core.formatDates(node.on))}。上の欄で書き換えると1つになります。</p>` : ''}${node.maybe.length > 1 ? `<p class="muted">候補は${escapeHtml(node.maybe.map(core.formatDateRange).join('か'))}。上の欄で書き換えると1つになります。</p>` : ''}`,
   )}
-  ${renderFold('past', `これまでの出来事 ${hist.length}件`, `<p class="soft">出典はMuseが書いたもので、照合はしていません。</p><div class="book">${hist.map((e) => `<div class="${state.dead.has(e.id) ? 'dead' : ''}"><time>${core.formatMonthDay(e.happened)}</time><span>${escapeHtml(core.describeEvent(state, e))}<small>${formatSource(e)}${state.dead.has(e.id) ? '・打ち消した' : state.late.has(e.id) ? '・後から届いた古い出来事なので、今の状態は変えていない' : ''}</small></span>${state.dead.has(e.id) || e.kind === 'make' ? '' : `<button data-a="void:${escapeHtml(e.id)}">打ち消す</button>`}</div>`).join('')}</div>`)}
-  ${renderFold('more', 'ほかの操作', `<div class="row">${renderButton('check', '今もこのままと確かめた')}${currentTab === 'map' ? '' : renderButton('onmap', '地図で見る')}${renderButton('top', n.top ? '最優先の印を外す' : '最優先の印を付ける')}${store.shut[n.id] ? renderButton('unfold', '中を開く') : ''}${n.in ? renderButton('outside', '外に出す') : ''}${renderButton('drop', 'やめる')}</div>`)}`,
+  ${renderFold('past', `これまでの出来事 ${hist.length}件`, `<p class="muted">出典はMuseが書いたもので、照合はしていません。</p><div class="history">${hist.map((e) => `<div class="${state.dead.has(e.id) ? 'is-voided' : ''}"><time>${core.formatMonthDay(e.happened)}</time><span>${escapeHtml(core.describeEvent(state, e))}<small>${formatSource(e)}${state.dead.has(e.id) ? '・打ち消した' : state.late.has(e.id) ? '・後から届いた古い出来事なので、今の状態は変えていない' : ''}</small></span>${state.dead.has(e.id) || e.kind === 'make' ? '' : `<button data-action="void:${escapeHtml(e.id)}">打ち消す</button>`}</div>`).join('')}</div>`)}
+  ${renderFold('more', 'ほかの操作', `<div class="button-row">${renderButton('check', '今もこのままと確かめた')}${currentTab === 'map' ? '' : renderButton('show-on-map', '地図で見る')}${renderButton('top', node.top ? '最優先の印を外す' : '最優先の印を付ける')}${store.shut[node.id] ? renderButton('unfold', '中を開く') : ''}${node.in ? renderButton('outside', '外に出す') : ''}${renderButton('drop', 'やめる')}</div>`)}`,
   ];
 }
 /**
@@ -1150,14 +1187,14 @@ function renderItem() {
  * @return {!Array<string>} 題とHTML。
  */
 function renderLink() {
-  const [a, b] = selectedId.split('|');
-  const l = state.links.find((x) => x.from === a && x.to === b);
-  if (!l) {
+  const [fromId, toId] = selectedId.split('|');
+  const link = state.links.find((x) => x.from === fromId && x.to === toId);
+  if (!link) {
     return ['線', '<p>この線は外れています。</p>'];
   }
   return [
     '順番',
-    `<p>「${escapeHtml(core.findItem(state, a).title)}」が終わったら「${escapeHtml(core.findItem(state, b).title)}」</p><label>この道に進む条件<input id="f-cond" value="${escapeHtml(l.when)}" placeholder="続ける" maxlength="40"></label><div class="row">${renderButton('cond:続ける', '続ける')}${renderButton('cond:抜ける', '抜ける')}${renderButton('cond:', '条件なし')}${renderButton('unlink', '線を外す')}</div><p class="soft">同じ項目から、条件の違う線を2本引くと分かれ道になります。</p>`,
+    `<p>「${escapeHtml(core.findItem(state, fromId).title)}」が終わったら「${escapeHtml(core.findItem(state, toId).title)}」</p><label>この道に進む条件<input id="link-condition" value="${escapeHtml(link.when)}" placeholder="続ける" maxlength="40"></label><div class="button-row">${renderButton('condition:続ける', '続ける')}${renderButton('condition:抜ける', '抜ける')}${renderButton('condition:', '条件なし')}${renderButton('unlink', '線を外す')}</div><p class="muted">同じ項目から、条件の違う線を2本引くと分かれ道になります。</p>`,
   ];
 }
 /**
@@ -1167,7 +1204,7 @@ function renderLink() {
  */
 const renderGuess = (e) =>
   e.kind === 'make'
-    ? `<div class="last"><span class="soft">Museの推測。まだ項目になっていません</span><b>${escapeHtml(e.data.title)}</b>${escapeHtml(e.source.ref)}<div class="row">${renderButton(`yes:${e.id}`, 'そう', 'main')}${renderButton(`no:${e.id}`, '違う')}</div></div>`
+    ? `<div class="highlight"><span class="muted">Museの推測。まだ項目になっていません</span><b>${escapeHtml(e.data.title)}</b>${escapeHtml(e.source.ref)}<div class="button-row">${renderButton(`yes:${e.id}`, 'そう', 'primary')}${renderButton(`no:${e.id}`, '違う')}</div></div>`
     : renderItemRow(
         core.findItem(state, e.item),
         `推測: ${core.describeEvent(state, e)}`,
@@ -1180,18 +1217,18 @@ const renderGuess = (e) =>
  * @return {string}
  */
 const renderFold = (id, t, h) =>
-  `<details data-f="${id}" ${openFolds.has(id) ? 'open' : ''}><summary>${t}</summary>${h}</details>`;
+  `<details data-fold="${id}" ${openFolds.has(id) ? 'open' : ''}><summary>${t}</summary>${h}</details>`;
 /**
  * 開け閉めを覚えるようにする。
- * @param {!Element} el
+ * @param {!Element} element
  */
-function rememberFolds(el) {
-  for (const d of el.querySelectorAll('details')) {
+function rememberFolds(element) {
+  for (const d of element.querySelectorAll('details')) {
     d.ontoggle = () => {
       if (d.open) {
-        openFolds.add(d.dataset.f);
+        openFolds.add(d.dataset.fold);
       } else {
-        openFolds.delete(d.dataset.f);
+        openFolds.delete(d.dataset.fold);
       }
     };
   }
@@ -1220,26 +1257,26 @@ function renderPage() {
 const renderShortList = (id, xs, n, none) =>
   xs.length
     ? `${xs.slice(0, n).join('')}${xs.length > n ? renderFold(id, `ほか${xs.length - n}件を見る`, xs.slice(n).join('')) : ''}`
-    : `<p class="soft">${none}</p>`;
+    : `<p class="muted">${none}</p>`;
 /**
  * 本人が決めることを集める。
- * @param {!core.View} v
+ * @param {!core.View} summary
  * @return {!Array<string>}
  */
-function collectDecisions(v) {
+function collectDecisions(summary) {
   const seen = new Set();
   const once = (n, h) => (seen.has(n.id) ? [] : (seen.add(n.id), [h]));
   const week = projectId
     ? {decide: []}
     : core.buildFrame(state, view.day, 7, view);
   const out = projectId ? [] : [renderNameQuestion()].filter(Boolean);
-  for (const f of v.forks) {
+  for (const fromId of summary.forks) {
     out.push(
       ...once(
-        f.node,
+        fromId.node,
         renderItemRow(
-          f.node,
-          `どちらにするか: ${f.options.map((o) => o.name).join('、')}`,
+          fromId.node,
+          `どちらにするか: ${fromId.options.map((o) => o.name).join('、')}`,
         ),
       ),
     );
@@ -1247,10 +1284,10 @@ function collectDecisions(v) {
   for (const x of week.decide) {
     out.push(...once(x.node, renderItemRow(x.node, x.text)));
   }
-  for (const e of v.asks) {
+  for (const e of summary.asks) {
     out.push(renderGuess(e));
   }
-  for (const c of v.clash) {
+  for (const c of summary.clash) {
     out.push(
       `<p><b>${core.formatMonthDay(c.date)}に予定が${c.items.length}つ</b>${c.items.map((n) => renderItemRow(n, core.formatDates(n.on))).join('')}</p>`,
     );
@@ -1260,27 +1297,27 @@ function collectDecisions(v) {
 /**
  * 「今日やること」「待っていること」「決めること」の3つの欄を作る。
  * どのまとまりの中でも、同じ形で見せる。
- * @param {!core.View} v
+ * @param {!core.View} summary
  * @return {string}
  */
-function renderThreeColumns(v) {
+function renderThreeColumns(summary) {
   const due = (x) => x.due && x.due.left <= 0;
-  const today = v.now.filter(due);
-  const next = v.now.filter((x) => !due(x));
+  const today = summary.now.filter(due);
+  const next = summary.now.filter((x) => !due(x));
   const row = (x) =>
     renderItemRow(x.node, x.why === '日付も印もない' ? '日付なし' : x.why);
   const rest = [
     ...(today.length ? today.slice(3) : []),
     ...next.slice(today.length ? 0 : 3),
   ];
-  const what = collectDecisions(v);
-  const late = v.waits.map((x) =>
+  const what = collectDecisions(summary);
+  const late = summary.waits.map((x) =>
     renderItemRow(
       x.node,
       `${x.who} ${x.days}日${x.node.until?.day ? `。${core.formatDateTime(x.node.until.day)}まで待つ` : ''}`,
     ),
   );
-  return `<div class="three"><section><h3>今日やること</h3>${today.length ? today.slice(0, 3).map(row).join('') : `<p class="soft">${v.now.length ? '今日が期限のものはありません。次に近いもの' : 'ありません'}</p>${next.slice(0, 3).map(row).join('')}`}${rest.length ? renderFold('now', `ほかに今できること ${rest.length}件`, renderByTime(rest, row)) : ''}</section>
+  return `<div class="three-columns"><section><h3>今日やること</h3>${today.length ? today.slice(0, 3).map(row).join('') : `<p class="muted">${summary.now.length ? '今日が期限のものはありません。次に近いもの' : 'ありません'}</p>${next.slice(0, 3).map(row).join('')}`}${rest.length ? renderFold('now', `ほかに今できること ${rest.length}件`, renderByTime(rest, row)) : ''}</section>
   <section><h3>待っていること</h3>${renderShortList('wait', late, 2, 'ありません')}</section>
   <section><h3>決めること</h3>${renderShortList('decide', what, what[0]?.startsWith('<div') ? 1 : 2, 'ありません')}</section></div>`;
 }
@@ -1327,15 +1364,15 @@ const getBoxes = (id) =>
 const renderCard = (n) => {
   const v = core.buildView(state, view.day, n.id);
   const d = core.findNearestDue(state, n, view.day);
-  return `<button class="card" data-in="${escapeHtml(n.id)}"><b>${escapeHtml(n.title)}</b><small>今できる ${v.now.length}・待ち ${v.waits.length}・決める ${v.forks.length + v.asks.length}${d ? `<br>${core.formatDateTime(d.date)} ${escapeHtml(d.node === n ? 'まで' : d.node.title)}` : ''}</small></button>`;
+  return `<button class="card" data-project="${escapeHtml(n.id)}"><b>${escapeHtml(n.title)}</b><small>今できる ${v.now.length}・待ち ${v.waits.length}・決める ${v.forks.length + v.asks.length}${d ? `<br>${core.formatDateTime(d.date)} ${escapeHtml(d.node === n ? 'まで' : d.node.title)}` : ''}</small></button>`;
 };
 /**
  * 「プロジェクト」の画面を作る。中にまとまりがあれば、同じ形のまま1段ずつ入っていける。
  * @return {!Array<string>} 題とHTML。
  */
 function renderProject() {
-  const n = projectId && core.findItem(state, projectId);
-  if (projectId && !n) {
+  const node = projectId && core.findItem(state, projectId);
+  if (projectId && !node) {
     projectId = null;
   }
   const kids = getBoxes(projectId);
@@ -1348,21 +1385,21 @@ function renderProject() {
   const done = lone.filter((k) => core.isClosed(state, k));
   const left = lone.filter((k) => !done.includes(k));
   const line = (k) => renderItemRow(k, describeItem(k));
-  const way = n
-    ? `<div class="way"><button data-in="">プロジェクト</button>${[
-        ...core.getAncestors(state, n.id),
+  const way = node
+    ? `<div class="breadcrumbs"><button data-project="">プロジェクト</button>${[
+        ...core.getAncestors(state, node.id),
       ]
         .reverse()
         .map(
           (p) =>
-            `<span>›</span><button data-in="${escapeHtml(p.id)}">${escapeHtml(p.title)}</button>`,
+            `<span>›</span><button data-project="${escapeHtml(p.id)}">${escapeHtml(p.title)}</button>`,
         )
         .join('')}</div>`
     : '';
   return [
-    n ? escapeHtml(n.title) : 'プロジェクト',
-    `${way}${n ? `${renderThreeColumns(core.buildView(state, view.day, projectId))}<div class="row">${`<button data-go="${escapeHtml(n.id)}">「${escapeHtml(n.title)}」のメモと日付</button>`}</div>` : ''}${kids.length ? `${n ? '<h3>中のまとまり</h3>' : ''}<div class="cards">${kids.map(renderCard).join('')}</div>` : n ? '' : '<p class="soft">まだありません。項目を別の項目の中に入れると、ここに出ます。</p>'}
-  ${left.length ? renderFold(`lone${projectId ?? ''}`, `${n ? 'ここにある項目' : 'どこにも入っていない項目'} ${left.length}件`, left.map(line).join('')) : ''}${done.length ? renderFold(`done${projectId ?? ''}`, `終わったもの ${done.length}件`, done.map(line).join('')) : ''}`,
+    node ? escapeHtml(node.title) : 'プロジェクト',
+    `${way}${node ? `${renderThreeColumns(core.buildView(state, view.day, projectId))}<div class="button-row">${`<button data-item="${escapeHtml(node.id)}">「${escapeHtml(node.title)}」のメモと日付</button>`}</div>` : ''}${kids.length ? `${node ? '<h3>中のまとまり</h3>' : ''}<div class="cards">${kids.map(renderCard).join('')}</div>` : node ? '' : '<p class="muted">まだありません。項目を別の項目の中に入れると、ここに出ます。</p>'}
+  ${left.length ? renderFold(`lone${projectId ?? ''}`, `${node ? 'ここにある項目' : 'どこにも入っていない項目'} ${left.length}件`, left.map(line).join('')) : ''}${done.length ? renderFold(`done${projectId ?? ''}`, `終わったもの ${done.length}件`, done.map(line).join('')) : ''}`,
   ];
 }
 /**
@@ -1372,7 +1409,7 @@ function renderProject() {
 function renderPlan() {
   const wide = planDays || core.getHorizonDays(state, view.day);
   const start = core.addDays(view.day, planOffset * wide);
-  const f = core.buildFrame(state, start, wide, view);
+  const frame = core.buildFrame(state, start, wide, view);
   const sec = (t, xs) =>
     xs.length ? `<section><h3>${t}</h3>${xs.join('')}</section>` : '';
   const what = {on: '予定', by: '締切', block: '使えない時間'};
@@ -1389,18 +1426,18 @@ function renderPlan() {
   const all = Array.from(
     {length: wide > 14 ? 0 : wide},
     (_, i) =>
-      f.days.find((d) => d.date === core.addDays(start, i)) ?? {
+      frame.days.find((d) => d.date === core.addDays(start, i)) ?? {
         date: core.addDays(start, i),
         rows: [],
         over: [],
         mins: 0,
       },
   );
-  const body = `${wide > 14 ? renderTimeline(f, start, wide) : `<div class="days">${all.map((d) => sec(name(d.date), [...(d.rows.length ? [] : ['<p class="soft">なし</p>']), ...d.rows.map((r) => `<div class="slot"><time>${escapeHtml(r.time || '時刻なし')}</time>${renderItemRow(r.node, what[r.what] + who(r.node))}</div>`), ...(d.mins ? [`<p class="soft">予定は合わせて${Math.floor(d.mins / 60) ? `${Math.floor(d.mins / 60)}時間` : ''}${d.mins % 60 ? `${d.mins % 60}分` : ''}</p>`] : []), ...d.over.map(([a, b]) => `<p class="hit2">重なり: ${escapeHtml(a.title)}と${escapeHtml(b.title)}</p>`)])).join('')}</div>`}
-  ${sec('使えない時間が効くところ', view.limits.filter((l) => l.hits.some((h) => core.getDatePart(h.to) >= f.day && core.getDatePart(h.to) <= f.last)).map(renderLimit))}`;
+  const body = `${wide > 14 ? renderTimeline(frame, start, wide) : `<div class="days">${all.map((d) => sec(name(d.date), [...(d.rows.length ? [] : ['<p class="muted">なし</p>']), ...d.rows.map((r) => `<div class="schedule-row"><time>${escapeHtml(r.time || '時刻なし')}</time>${renderItemRow(r.node, what[r.what] + who(r.node))}</div>`), ...(d.mins ? [`<p class="muted">予定は合わせて${Math.floor(d.mins / 60) ? `${Math.floor(d.mins / 60)}時間` : ''}${d.mins % 60 ? `${d.mins % 60}分` : ''}</p>`] : []), ...d.over.map(([a, b]) => `<p class="overlap-note">重なり: ${escapeHtml(a.title)}と${escapeHtml(b.title)}</p>`)])).join('')}</div>`}
+  ${sec('使えない時間が効くところ', view.limits.filter((l) => l.hits.some((h) => core.getDatePart(h.to) >= frame.day && core.getDatePart(h.to) <= frame.last)).map(renderLimit))}`;
   return [
     '予定',
-    `<div class="scale">${[
+    `<div class="span-switch">${[
       [1, '1日'],
       [7, '1週間'],
       [30, '1か月'],
@@ -1408,11 +1445,11 @@ function renderPlan() {
     ]
       .map(
         ([n, t]) =>
-          `<button data-a="span:${n}" class="${n === planDays ? 'main' : ''}" aria-pressed="${n === planDays}">${t}</button>`,
+          `<button data-action="span:${n}" class="${n === planDays ? 'primary' : ''}" aria-pressed="${n === planDays}">${t}</button>`,
       )
       .join(
         '',
-      )}</div><div class="row"><b>${core.formatMonthDay(start)}〜${wide > 300 ? `${f.last.slice(0, 4)}/` : ''}${core.formatMonthDay(f.last)}</b>${planDays ? `${renderButton('shift:-1', '前へ')}${renderButton('shift:1', '次へ')}${planOffset ? renderButton('shift:0', '今日へ') : ''}` : ''}</div>${body.trim() || '<p>この間に、日付のあるものはありません。</p>'}`,
+      )}</div><div class="button-row"><b>${core.formatMonthDay(start)}〜${wide > 300 ? `${frame.last.slice(0, 4)}/` : ''}${core.formatMonthDay(frame.last)}</b>${planDays ? `${renderButton('shift:-1', '前へ')}${renderButton('shift:1', '次へ')}${planOffset ? renderButton('shift:0', '今日へ') : ''}` : ''}</div>${body.trim() || '<p>この間に、日付のあるものはありません。</p>'}`,
   ];
 }
 /**
@@ -1438,13 +1475,13 @@ const renderLimit = (l) =>
 /**
  * 期間の長さが見える図を作る。
  * 棒は、始められる日から締切まで。斜線は、全部に効く使えない日。
- * @param {!core.Frame} f
+ * @param {!core.Frame} frame
  * @param {string} start
  * @param {number} wide
  * @return {string}
  */
-function renderTimeline(f, start, wide) {
-  const at = (d) =>
+function renderTimeline(frame, start, wide) {
+  const toPercent = (d) =>
     Math.max(
       0,
       Math.min(
@@ -1464,7 +1501,7 @@ function renderTimeline(f, start, wide) {
       last = i;
     }
   }
-  const no = Array.from({length: wide}, (_, i) =>
+  const blockedDays = Array.from({length: wide}, (_, i) =>
     core.addDays(start, i),
   ).filter((d) =>
     view.blocks.some(
@@ -1476,17 +1513,17 @@ function renderTimeline(f, start, wide) {
             b.weekly.week.includes(new Date(d).getUTCDay()))),
     ),
   );
-  if (!f.bars.length) {
+  if (!frame.bars.length) {
     return '';
   }
-  return `<h3>日付のあるもの ${f.bars.length}件</h3><div class="axis">${ticks.map((d) => `<span class="tick" style="left:${at(d)}%">${core.formatMonthDay(d)}</span>`).join('')}${no.map((d) => `<span class="no" style="left:${at(d)}%;width:${100 / wide}%"></span>`).join('')}${f.bars.map((x) => `<button class="bar ${x.soft ? 'soft' : ''} ${x.who.side === 'theirs' ? 'side' : ''}" data-go="${escapeHtml(x.node.id)}">${escapeHtml(x.node.title)}<small>${x.left > 300 ? `${x.to.slice(0, 4)}/` : ''}${core.formatDateTime(x.to)}${x.soft ? 'の候補' : x.node.by ? 'まで' : ''}。${x.left < 0 ? `${-x.left}日過ぎ` : `あと${x.left}日`}${x.by.size ? `、使える日${x.free}日` : ''}${x.who.side === 'theirs' ? `。${escapeHtml(x.who.text)}` : x.who.side === 'unset' ? '。担当未定' : ''}</small><i style="--a:${at(x.from)}%;--b:${Math.min(100, at(x.to) + 100 / wide)}%"></i></button>`).join('')}</div>${f.beyond ? `<p class="soft">この先の締切が、ほかに${f.beyond}件。</p>` : ''}`;
+  return `<h3>日付のあるもの ${frame.bars.length}件</h3><div class="timeline">${ticks.map((d) => `<span class="timeline-tick" style="left:${toPercent(d)}%">${core.formatMonthDay(d)}</span>`).join('')}${blockedDays.map((d) => `<span class="blocked-day" style="left:${toPercent(d)}%;width:${100 / wide}%"></span>`).join('')}${frame.bars.map((x) => `<button class="timeline-bar ${x.soft ? 'muted' : ''} ${x.who.side === 'theirs' ? 'is-theirs' : ''}" data-item="${escapeHtml(x.node.id)}">${escapeHtml(x.node.title)}<small>${x.left > 300 ? `${x.to.slice(0, 4)}/` : ''}${core.formatDateTime(x.to)}${x.soft ? 'の候補' : x.node.by ? 'まで' : ''}。${x.left < 0 ? `${-x.left}日過ぎ` : `あと${x.left}日`}${x.by.size ? `、使える日${x.free}日` : ''}${x.who.side === 'theirs' ? `。${escapeHtml(x.who.text)}` : x.who.side === 'unset' ? '。担当未定' : ''}</small><i style="--a:${toPercent(x.from)}%;--b:${Math.min(100, toPercent(x.to) + 100 / wide)}%"></i></button>`).join('')}</div>${frame.beyond ? `<p class="muted">この先の締切が、ほかに${frame.beyond}件。</p>` : ''}`;
 }
 /**
  * 担当に出てくる名前のどれが本人かを、1度だけ押して決める欄を作る。
  * @return {string}
  */
 function renderNameQuestion() {
-  const xs = state.me.set
+  const names = state.me.set
     ? []
     : [
         ...new Set(
@@ -1495,8 +1532,8 @@ function renderNameQuestion() {
             .filter((o) => o !== '本人' && o !== '未定'),
         ),
       ];
-  return xs.length
-    ? `<div class="last"><b>この中に、あなたの名前はありますか</b>決めるまで、全員をほかの人として扱います。<div class="row">${xs
+  return names.length
+    ? `<div class="highlight"><b>この中に、あなたの名前はありますか</b>決めるまで、全員をほかの人として扱います。<div class="button-row">${names
         .slice(0, 6)
         .map((x) => renderButton(`me:${x}`, x))
         .join('')}${renderButton('me:', 'ない')}</div></div>`
@@ -1507,18 +1544,18 @@ function renderNameQuestion() {
  * @return {!Array<string>} 題とHTML。
  */
 function renderAddForm() {
-  const d = localStore.get('add') ?? {};
+  const draft = localStore.get('add') ?? {};
   const spots = state.nodes.filter(
     (n) => core.getChildren(state, n.id).length && !core.isClosed(state, n),
   );
-  const at = d.in ?? (currentTab === 'project' ? projectId : '') ?? '';
+  const placeId = draft.in ?? (currentTab === 'project' ? projectId : '') ?? '';
   return [
     '追加',
-    `<form id="addform"><label>何をする？<input id="a-name" value="${escapeHtml(d.name)}" maxlength="80" placeholder="例: 申請書を送る" autocomplete="off" enterkeyhint="done" required></label><div class="row"><button class="main">追加する</button></div>
-  <label>いつまで（なくてもよい）<input id="a-by" type="date" value="${escapeHtml(d.by)}"></label><label>どのプロジェクト（なくてもよい）<select id="a-in"><option value="">入れない</option>${spots
+    `<form id="add-form"><label>何をする？<input id="add-name" value="${escapeHtml(draft.name)}" maxlength="80" placeholder="例: 申請書を送る" autocomplete="off" enterkeyhint="done" required></label><div class="button-row"><button class="primary">追加する</button></div>
+  <label>いつまで（なくてもよい）<input id="add-due" type="date" value="${escapeHtml(draft.by)}"></label><label>どのプロジェクト（なくてもよい）<select id="add-place"><option value="">入れない</option>${spots
     .map(
       (n) =>
-        `<option value="${escapeHtml(n.id)}" ${n.id === at ? 'selected' : ''}>${escapeHtml(
+        `<option value="${escapeHtml(n.id)}" ${n.id === placeId ? 'selected' : ''}>${escapeHtml(
           [...core.getAncestors(state, n.id)]
             .reverse()
             .map((p) => `${p.title} › `)
@@ -1533,11 +1570,11 @@ function renderAddForm() {
  * @return {!Array<string>} 題とHTML。
  */
 function renderHelp() {
-  const eg = (c, t) =>
-    `<div class="eg"><span class="n ${c}"></span><p>${t}</p></div>`;
+  const renderLegendRow = (c, t) =>
+    `<div class="legend-row"><span class="node ${c}"></span><p>${t}</p></div>`;
   return [
     '地図の見かた',
-    `${eg('ready', '塗りつぶし: 今できる')}${eg('wait', '太い枠: 返事を待っている')}${eg('theirs', '点線: ほかの人の番か、担当が決まっていない')}${eg('rest', '細い枠: まだ先。前のものが終わると始められる')}${eg('block', '破線: 使えない時間')}${eg('old ready', `灰色: ${core.LIMIT_DAYS.stale}日以上、動きがない`)}${eg('rest top', '黄色い印: 最優先')}
+    `${renderLegendRow('ready', '塗りつぶし: 今できる')}${renderLegendRow('wait', '太い枠: 返事を待っている')}${renderLegendRow('theirs', '点線: ほかの人の番か、担当が決まっていない')}${renderLegendRow('rest', '細い枠: まだ先。前のものが終わると始められる')}${renderLegendRow('block', '破線: 使えない時間')}${renderLegendRow('is-stale ready', `灰色: ${core.LIMIT_DAYS.stale}日以上、動きがない`)}${renderLegendRow('rest is-top', '黄色い印: 最優先')}
   <h3>矢印</h3><p>元が終わったら、先へ進む。矢印の上の言葉は、その道に進む条件。</p><h3>動かしかた</h3><p>2本の指でつまむと、大きさが変わる。長く押してから動かすと、置き場所が変わる。別の項目に重ねると、その中に入る。下の丸から線を引くと、順番になる。</p>`,
   ];
 }
@@ -1571,28 +1608,28 @@ function exportText() {
  * @return {!Array<string>} 題とHTML。
  */
 function renderSettings() {
-  const u = core.findUndoTarget(state, 'me');
+  const undoTarget = core.findUndoTarget(state, 'me');
   return [
     '設定',
-    `<h3>直前の操作</h3>${u.ok ? `<p>${escapeHtml(core.findItem(state, u.last.item)?.title ?? '')} ${escapeHtml(core.describeEvent(state, u.last))}</p><div class="row">${renderButton('undo', 'これを戻す')}</div>` : '<p class="soft">戻せるものはありません。</p>'}
+    `<h3>直前の操作</h3>${undoTarget.ok ? `<p>${escapeHtml(core.findItem(state, undoTarget.last.item)?.title ?? '')} ${escapeHtml(core.describeEvent(state, undoTarget.last))}</p><div class="button-row">${renderButton('undo', 'これを戻す')}</div>` : '<p class="muted">戻せるものはありません。</p>'}
   ${renderFold(
     'log',
     'これまでの出来事',
-    `<div class="book">${[...state.all]
+    `<div class="history">${[...state.all]
       .reverse()
       .slice(0, 60)
       .map(
         (e) =>
-          `<div class="${state.dead.has(e.id) ? 'dead' : ''}"><time>${core.formatMonthDay(e.happened)}</time><span>${escapeHtml(core.findItem(state, e.item)?.title ?? '')} ${escapeHtml(core.describeEvent(state, e))}<small>${formatSource(e)}</small></span></div>`,
+          `<div class="${state.dead.has(e.id) ? 'is-voided' : ''}"><time>${core.formatMonthDay(e.happened)}</time><span>${escapeHtml(core.findItem(state, e.item)?.title ?? '')} ${escapeHtml(core.describeEvent(state, e))}<small>${formatSource(e)}</small></span></div>`,
       )
       .join(
         '',
-      )}</div>${state.all.length > 60 ? `<p class="soft">ほか${state.all.length - 60}件は、保存したファイルに入ります。</p>` : ''}`,
+      )}</div>${state.all.length > 60 ? `<p class="muted">ほか${state.all.length - 60}件は、保存したファイルに入ります。</p>` : ''}`,
   )}
-  ${renderFold('name', '自分の名前', `<div class="two"><label>見せる名前<input id="f-me" value="${escapeHtml(state.me.show)}" maxlength="20"></label><label>別の書き方<input id="f-names" value="${escapeHtml(state.me.names.join('、'))}" placeholder="、で区切る"></label></div><p class="soft">担当と題名に出る自分の名前が、見せる名前に揃います。</p>`)}
-  ${renderFold('files', '全部をファイルに保存', `<div class="row">${renderButton('o-text', '文章で保存', 'main')}${renderButton('o-json', 'JSONで保存')}${renderButton('o-copy', '文章を写す')}</div>`)}
-  ${renderFold('links', 'ほかの端末とMuse', `<p class="soft">リンクを知っている人は、中身を読んで変えられます。</p><div class="row">${renderButton('l-screen', '別の端末で開くリンクを写す')}${renderButton('l-muse', 'Museに渡すリンクを写す')}</div>`)}
-  ${renderFold('bye', 'この端末で使うのをやめる', `<p>この端末からだけ消えます。中身はなくなりません。もう一度使うには、リンクが要ります。</p><div class="row">${renderButton('forget', 'この端末から消す')}</div>`)}`,
+  ${renderFold('name', '自分の名前', `<div class="two-columns"><label>見せる名前<input id="my-name" value="${escapeHtml(state.me.show)}" maxlength="20"></label><label>別の書き方<input id="my-aliases" value="${escapeHtml(state.me.names.join('、'))}" placeholder="、で区切る"></label></div><p class="muted">担当と題名に出る自分の名前が、見せる名前に揃います。</p>`)}
+  ${renderFold('files', '全部をファイルに保存', `<div class="button-row">${renderButton('export-text', '文章で保存', 'primary')}${renderButton('export-json', 'JSONで保存')}${renderButton('export-copy', '文章を写す')}</div>`)}
+  ${renderFold('links', 'ほかの端末とMuse', `<p class="muted">リンクを知っている人は、中身を読んで変えられます。</p><div class="button-row">${renderButton('copy-screen-link', '別の端末で開くリンクを写す')}${renderButton('copy-muse-link', 'Museに渡すリンクを写す')}</div>`)}
+  ${renderFold('bye', 'この端末で使うのをやめる', `<p>この端末からだけ消えます。中身はなくなりません。もう一度使うには、リンクが要ります。</p><div class="button-row">${renderButton('forget', 'この端末から消す')}</div>`)}`,
   ];
 }
 /**
@@ -1615,7 +1652,7 @@ function downloadFile(name, data, type) {
 function renderKeyForm() {
   return [
     'リンクで開く',
-    `<p>使っている端末の「設定」の「ほかの端末とMuse」でリンクを写し、ここに貼ってください。</p><form id="keyform"><label>リンク<input id="f-key" autocomplete="off" autocapitalize="off" spellcheck="false" required></label><div class="row"><button class="main">開く</button></div></form>`,
+    `<p>使っている端末の「設定」の「ほかの端末とMuse」でリンクを写し、ここに貼ってください。</p><form id="key-form"><label>リンク<input id="key-input" autocomplete="off" autocapitalize="off" spellcheck="false" required></label><div class="button-row"><button class="primary">開く</button></div></form>`,
   ];
 }
 /**
@@ -1628,112 +1665,119 @@ const copyText = (t) =>
     () => showToast('写せませんでした。'),
   );
 
-for (const box of ['body', 'page']) {
-  getElement(box).addEventListener('click', (e) => {
-    const b = e.target.closest('[data-in]');
-    if (b) {
-      return switchTab('project', b.dataset.in || null);
+for (const id of ['panel-body', 'page']) {
+  getElement(id).addEventListener('click', (event) => {
+    const projectButton = event.target.closest('[data-project]');
+    if (projectButton) {
+      return switchTab('project', projectButton.dataset.project || null);
     }
-    const g = e.target.closest('[data-go]');
-    if (g) {
-      const id = g.dataset.go;
-      openPanel('item', id);
-      centerOn(id);
+    const itemButton = event.target.closest('[data-item]');
+    if (itemButton) {
+      const itemId = itemButton.dataset.item;
+      openPanel('item', itemId);
+      centerOn(itemId);
       return;
     }
-    const a = e.target.closest('[data-a]')?.dataset.a;
-    if (!a) {
+    const action = event.target.closest('[data-action]')?.dataset.action;
+    if (!action) {
       return;
     }
-    const i = a.indexOf(':');
-    const k = i < 0 ? a : a.slice(0, i);
-    const x = i < 0 ? '' : a.slice(i + 1);
-    const one = (kind, data) => record([{kind, item: selectedId, data}]);
-    const n = core.findItem(state, selectedId);
+    const colon = action.indexOf(':');
+    const actionName = colon < 0 ? action : action.slice(0, colon);
+    const argument = colon < 0 ? '' : action.slice(colon + 1);
+    const recordSelected = (kind, data) =>
+      record([{kind, item: selectedId, data}]);
+    const node = core.findItem(state, selectedId);
     if (panel === 'item' && document.activeElement?.blur) {
       document.activeElement.blur();
     }
-    if (['done', 'reopen', 'did', 'reply', 'check'].includes(k)) {
-      one(k);
-    } else if (k === 'ask') {
-      if (!getElement('f-who').value.trim()) {
-        getElement('f-who').focus();
+    if (['done', 'reopen', 'did', 'reply', 'check'].includes(actionName)) {
+      recordSelected(actionName);
+    } else if (actionName === 'ask') {
+      if (!getElement('item-counterpart').value.trim()) {
+        getElement('item-counterpart').focus();
         showToast('待つ相手を書いてから、もう一度押してください。');
       } else {
-        one('ask', {who: getElement('f-who').value.trim()});
+        recordSelected('ask', {
+          who: getElement('item-counterpart').value.trim(),
+        });
       }
-    } else if (k === 'decide') {
-      one('decide', {result: x});
-    } else if (k === 'void') {
-      record([{kind: 'void', item: selectedId, data: {ids: [x]}}]);
-    } else if (k === 'span') {
-      planDays = +x;
+    } else if (actionName === 'decide') {
+      recordSelected('decide', {result: argument});
+    } else if (actionName === 'void') {
+      record([{kind: 'void', item: selectedId, data: {ids: [argument]}}]);
+    } else if (actionName === 'span') {
+      planDays = +argument;
       planOffset = 0;
       renderPage();
-    } else if (k === 'shift') {
-      planOffset = +x ? planOffset + +x : 0;
+    } else if (actionName === 'shift') {
+      planOffset = +argument ? planOffset + +argument : 0;
       renderPage();
-    } else if (k === 'me') {
-      record([{kind: 'me', data: {show: '本人', names: x ? [x] : []}}]);
-    } else if (k === 'yes') {
+    } else if (actionName === 'me') {
+      record([
+        {kind: 'me', data: {show: '本人', names: argument ? [argument] : []}},
+      ]);
+    } else if (actionName === 'yes') {
       record([
         {
           kind: 'settle',
-          item: state.guesses.find((g) => g.id === x)?.item ?? selectedId,
-          data: {of: x, ok: true},
+          item:
+            state.guesses.find((g) => g.id === argument)?.item ?? selectedId,
+          data: {of: argument, ok: true},
         },
       ]);
-    } else if (k === 'no') {
+    } else if (actionName === 'no') {
       record([
         {
           kind: 'settle',
-          item: state.guesses.find((g) => g.id === x)?.item ?? selectedId,
-          data: {of: x, ok: false},
+          item:
+            state.guesses.find((g) => g.id === argument)?.item ?? selectedId,
+          data: {of: argument, ok: false},
         },
       ]);
-    } else if (k === 'top') {
-      one('top', {yes: !n.top});
-    } else if (k === 'drop') {
-      const t = n.title;
-      if (one('drop', {})) {
+    } else if (actionName === 'top') {
+      recordSelected('top', {yes: !node.top});
+    } else if (actionName === 'drop') {
+      const t = node.title;
+      if (recordSelected('drop', {})) {
         showToast(`「${t}」をやめました。`, ['戻す', undoLast]);
       }
-    } else if (k === 'undo') {
+    } else if (actionName === 'undo') {
       undoLast();
-    } else if (k === 'onmap') {
+    } else if (actionName === 'show-on-map') {
       const id = selectedId;
       switchTab('map');
       openPanel('item', id);
       centerOn(id);
-    } else if (k === 'outside') {
+    } else if (actionName === 'outside') {
       clearPlace(selectedId);
-      one('move', {in: core.findItem(state, n.in)?.in ?? null});
-    } else if (k === 'unfold') {
+      recordSelected('move', {in: core.findItem(state, node.in)?.in ?? null});
+    } else if (actionName === 'unfold') {
       delete store.shut[selectedId];
       localStore.set('shut', store.shut);
       drawMap();
       renderPanel();
-    } else if (k === 'cond' || k === 'unlink') {
-      const [f, to] = selectedId.split('|');
+    } else if (actionName === 'condition' || actionName === 'unlink') {
+      const [fromId, to] = selectedId.split('|');
       record([
         {
-          kind: k === 'cond' ? 'link' : 'unlink',
-          item: f,
-          data: k === 'cond' ? {to, when: x} : {to},
+          kind: actionName === 'condition' ? 'link' : 'unlink',
+          item: fromId,
+          data: actionName === 'condition' ? {to, when: argument} : {to},
         },
       ]);
-      if (k === 'unlink') {
+      if (actionName === 'unlink') {
         closePanel();
       }
-    } else if (k === 'o-copy') {
+    } else if (actionName === 'export-copy') {
       copyText(exportText());
-    } else if (k === 'o-text') {
+    } else if (actionName === 'export-text') {
       downloadFile(
         `acasic-${view.day}.txt`,
         exportText(),
         'text/plain;charset=utf-8',
       );
-    } else if (k === 'o-json') {
+    } else if (actionName === 'export-json') {
       downloadFile(
         `acasic-${view.day}.json`,
         JSON.stringify(
@@ -1743,11 +1787,11 @@ for (const box of ['body', 'page']) {
         ),
         'application/json',
       );
-    } else if (k === 'l-muse') {
+    } else if (actionName === 'copy-muse-link') {
       copyText(server.links().muse);
-    } else if (k === 'l-screen') {
+    } else if (actionName === 'copy-screen-link') {
       copyText(server.links().screen);
-    } else if (k === 'forget') {
+    } else if (actionName === 'forget') {
       if (server.waiting()) {
         showToast(
           `まだ送れていない変更が${server.waiting()}件あります。つながってから消してください。`,
@@ -1765,23 +1809,23 @@ for (const box of ['body', 'page']) {
   });
 }
 // 書きかけは、閉じられても残す
-getElement('body').addEventListener('input', (e) => {
-  if (e.target.id === 'f-note') {
-    localStore.set(`note:${selectedId}`, e.target.value);
+getElement('panel-body').addEventListener('input', (event) => {
+  if (event.target.id === 'item-note') {
+    localStore.set(`note:${selectedId}`, event.target.value);
   }
-  if (e.target.closest('#addform')) {
+  if (event.target.closest('#add-form')) {
     localStore.set('add', {
-      name: getElement('a-name').value,
-      by: getElement('a-by').value,
-      in: getElement('a-in').value,
+      name: getElement('add-name').value,
+      by: getElement('add-due').value,
+      in: getElement('add-place').value,
     });
   }
 });
-getElement('body').addEventListener('submit', (e) => {
-  e.preventDefault();
-  if (e.target.id === 'addform') {
-    const title = getElement('a-name').value.replace(/\s+/g, ' ').trim();
-    const day = getElement('a-by').value;
+getElement('panel-body').addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (event.target.id === 'add-form') {
+    const title = getElement('add-name').value.replace(/\s+/g, ' ').trim();
+    const day = getElement('add-due').value;
     const id = core.createId('k');
     if (
       title &&
@@ -1789,7 +1833,11 @@ getElement('body').addEventListener('submit', (e) => {
         {
           kind: 'make',
           item: id,
-          data: {title, in: getElement('a-in').value || null, kind: 'task'},
+          data: {
+            title,
+            in: getElement('add-place').value || null,
+            kind: 'task',
+          },
         },
         ...(day ? [{kind: 'by', item: id, data: {day}}] : []),
       ])
@@ -1800,28 +1848,28 @@ getElement('body').addEventListener('submit', (e) => {
     }
     return;
   }
-  const k = getElement('f-key').value.trim();
-  if (k) {
+  const keyText = getElement('key-input').value.trim();
+  if (keyText) {
     getElement('toast').style.display = 'none';
     panel = null;
-    getElement('side').classList.remove('on');
-    server.use(k);
+    getElement('panel').classList.remove('is-open');
+    server.use(keyText);
   }
 });
-getElement('body').addEventListener('change', (e) => {
-  const i = e.target.id;
-  const v = e.target.value.trim();
-  if (i === 'f-cond') {
+getElement('panel-body').addEventListener('change', (event) => {
+  const inputId = event.target.id;
+  const value = event.target.value.trim();
+  if (inputId === 'link-condition') {
     const [f, to] = selectedId.split('|');
-    return record([{kind: 'link', item: f, data: {to, when: v}}]);
+    return record([{kind: 'link', item: f, data: {to, when: value}}]);
   }
-  if (i === 'f-me' || i === 'f-names') {
+  if (inputId === 'my-name' || inputId === 'my-aliases') {
     return record([
       {
         kind: 'me',
         data: {
-          show: getElement('f-me').value.trim() || '本人',
-          names: core.splitOwners(getElement('f-names').value),
+          show: getElement('my-name').value.trim() || '本人',
+          names: core.splitOwners(getElement('my-aliases').value),
         },
       },
     ]);
@@ -1829,65 +1877,92 @@ getElement('body').addEventListener('change', (e) => {
   if (panel !== 'item') {
     return;
   }
-  const one = (kind, data) => record([{kind, item: selectedId, data}]);
-  if (i === 'f-note' && one('note', {text: v})) {
+  const recordSelected = (kind, data) =>
+    record([{kind, item: selectedId, data}]);
+  if (inputId === 'item-note' && recordSelected('note', {text: value})) {
     localStore.set(`note:${selectedId}`, null);
   }
-  if (i === 'f-name' && v) {
-    one('name', {title: v});
+  if (inputId === 'item-name' && value) {
+    recordSelected('name', {title: value});
   }
-  if (i === 'f-type') {
-    one('type', {kind: v, who: getElement('f-who').value.trim()});
+  if (inputId === 'item-type') {
+    recordSelected('type', {
+      kind: value,
+      who: getElement('item-counterpart').value.trim(),
+    });
   }
-  if (i === 'f-who' && core.findItem(state, selectedId).kind === 'wait') {
-    one('type', {kind: 'wait', who: v});
+  if (
+    inputId === 'item-counterpart' &&
+    core.findItem(state, selectedId).kind === 'wait'
+  ) {
+    recordSelected('type', {kind: 'wait', who: value});
   }
   const join = (d, t) => (d ? d + (t && `T${t}`) : '');
-  const of = (i) => getElement(i).value.trim();
-  if (i === 'f-by' || (i === 'f-byt' && of('f-by'))) {
-    one('by', {day: join(of('f-by'), of('f-byt'))});
+  const readValue = (i) => getElement(i).value.trim();
+  if (
+    inputId === 'due-date' ||
+    (inputId === 'due-time' && readValue('due-date'))
+  ) {
+    recordSelected('by', {
+      day: join(readValue('due-date'), readValue('due-time')),
+    });
   }
-  if (i === 'f-on' || (i === 'f-ont' && of('f-on'))) {
-    one('on', {days: of('f-on') ? [join(of('f-on'), of('f-ont'))] : []});
+  if (
+    inputId === 'fixed-date' ||
+    (inputId === 'fixed-time' && readValue('fixed-date'))
+  ) {
+    recordSelected('on', {
+      days: readValue('fixed-date')
+        ? [join(readValue('fixed-date'), readValue('fixed-time'))]
+        : [],
+    });
   }
-  if (i === 'f-ud' || i === 'f-ut') {
-    one('until', {day: of('f-ud'), then: of('f-ut')});
+  if (inputId === 'wait-until' || inputId === 'wait-fallback') {
+    recordSelected('until', {
+      day: readValue('wait-until'),
+      then: readValue('wait-fallback'),
+    });
   }
-  if (i === 'f-wd' || (i === 'f-wt' && of('f-wd'))) {
-    const [from = '', to = ''] = of('f-wt').split('-');
-    one('weekly', {
-      week: [...of('f-wd')].map((c) => '日月火水木金土'.indexOf(c)),
+  if (
+    inputId === 'weekly-days' ||
+    (inputId === 'weekly-time' && readValue('weekly-days'))
+  ) {
+    const [from = '', to = ''] = readValue('weekly-time').split('-');
+    recordSelected('weekly', {
+      week: [...readValue('weekly-days')].map((c) =>
+        '日月火水木金土'.indexOf(c),
+      ),
       from,
       to,
     });
   }
-  if (i === 'f-owner') {
-    one('owner', {who: v});
+  if (inputId === 'item-owner') {
+    recordSelected('owner', {who: value});
   }
-  if (i === 'f-ma' || i === 'f-mb') {
-    const a = getElement('f-ma').value;
-    const b = getElement('f-mb').value;
+  if (inputId === 'candidate-start' || inputId === 'candidate-end') {
+    const a = getElement('candidate-start').value;
+    const b = getElement('candidate-end').value;
     if (a && b && a > b) {
       return showToast('候補のおわりが、はじめより前です。');
     }
-    one('maybe', {spans: a || b ? [[a, b]] : []});
+    recordSelected('maybe', {spans: a || b ? [[a, b]] : []});
   }
-  if (i === 'f-size') {
-    const m = /^(\d+)\s*[-〜~]\s*(\d+)$/.exec(v);
-    if (v && !m) {
+  if (inputId === 'item-size') {
+    const m = /^(\d+)\s*[-〜~]\s*(\d+)$/.exec(value);
+    if (value && !m) {
       return showToast('「2-5」のように書いてください。');
     }
-    one('size', {days: m ? [+m[1], +m[2]] : null});
+    recordSelected('size', {days: m ? [+m[1], +m[2]] : null});
   }
 });
-getElement('body').addEventListener('focusout', () =>
+getElement('panel-body').addEventListener('focusout', () =>
   setTimeout(() => {
     if (
       isPanelStale &&
       panel &&
       !(
         /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName) &&
-        getElement('side').contains(document.activeElement)
+        getElement('panel').contains(document.activeElement)
       )
     ) {
       renderPanel();
@@ -1898,27 +1973,27 @@ getElement('body').addEventListener('focusout', () =>
 let toastTimer;
 /**
  * 下に短い知らせを出す。
- * @param {string} t
- * @param {!Array<*>=} a 付けるボタンの名前と、押した時の動き。
+ * @param {string} text
+ * @param {!Array<*>=} actions 付けるボタンの名前と、押した時の動き。
  */
-function showToast(t, a) {
-  const el = getElement('toast');
-  el.innerHTML = `<span></span>${a ? '<button></button>' : ''}`;
-  el.firstChild.textContent = t;
-  if (a) {
-    el.lastChild.textContent = a[0];
-    el.lastChild.onclick = () => {
-      el.style.display = 'none';
-      a[1]();
+function showToast(text, actions) {
+  const toast = getElement('toast');
+  toast.innerHTML = `<span></span>${actions ? '<button></button>' : ''}`;
+  toast.firstChild.textContent = text;
+  if (actions) {
+    toast.lastChild.textContent = actions[0];
+    toast.lastChild.onclick = () => {
+      toast.style.display = 'none';
+      actions[1]();
     };
   }
-  el.style.display = 'flex';
+  toast.style.display = 'flex';
   clearTimeout(toastTimer);
   toastTimer = setTimeout(
     () => {
-      el.style.display = 'none';
+      toast.style.display = 'none';
     },
-    a ? 12000 : 6000,
+    actions ? 12000 : 6000,
   );
 }
 
@@ -1967,7 +2042,7 @@ const server = connectServer({
     }
   },
   state(text) {
-    getElement('net').textContent = text;
+    getElement('connection-status').textContent = text;
   },
   refused(message) {
     showToast(message);

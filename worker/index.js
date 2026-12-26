@@ -130,18 +130,18 @@ export class Book extends DurableObject {
       return {ok: true, events: old};
     }
     const now = Date.now();
-    const at = core.getTimestamp(now);
+    const timestamp = core.getTimestamp(now);
     const soon = (t) =>
       typeof t === 'string' &&
       t.length > 10 &&
-      t > at &&
+      t > timestamp &&
       t <= core.getTimestamp(now + 6e5)
-        ? at
+        ? timestamp
         : t; // 端末の時計の少しの進みは許す
     const mine = Array.isArray(ops)
       ? ops.map((o) => ({kind: o?.kind, item: o?.item, data: o?.data}))
       : [];
-    const r = core.addEvents(
+    const result = core.addEvents(
       this.events,
       mine,
       {
@@ -152,10 +152,10 @@ export class Book extends DurableObject {
       },
       {now, batch, start: this.state},
     );
-    if (r.ok) {
-      this.save(r.events);
+    if (result.ok) {
+      this.save(result.events);
     }
-    return {ok: r.ok, message: r.message, events: r.events};
+    return {ok: result.ok, message: result.message, events: result.events};
   }
   /**
    * 地図の置き場所を保存する。
@@ -163,7 +163,7 @@ export class Book extends DurableObject {
    * @return {{moved: number}}
    */
   place(items) {
-    const n = this.moved + 1;
+    const version = this.moved + 1;
     const all = Object.entries(items ?? {})
       .slice(0, 500)
       .filter(
@@ -178,28 +178,28 @@ export class Book extends DurableObject {
           id,
           p?.x ?? null,
           p?.y ?? null,
-          n,
+          version,
         );
       }
     });
     if (all.length) {
-      this.moved = n;
+      this.moved = version;
     }
     return {moved: this.moved};
   }
   /**
    * 前の版の「思い出した記録」を読み書きする。今の画面は使わない。
-   * @param {*=} r
+   * @param {*=} memory
    */
-  recall(r) {
-    if (r) {
-      if (!/^[\w-]{6,40}$/.test(r.id ?? '')) {
+  recall(memory) {
+    if (memory) {
+      if (!/^[\w-]{6,40}$/.test(memory.id ?? '')) {
         return {ok: false};
       }
       this.sql.exec(
         'INSERT INTO recall (id, body) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET body = excluded.body',
-        r.id,
-        JSON.stringify(r),
+        memory.id,
+        JSON.stringify(memory),
       );
     }
     return {
@@ -253,18 +253,18 @@ export class Book extends DurableObject {
       return {ok: true, count: events.length};
     }
     this.save(
-      events.map((e, i) => ({
-        seq: this.state.seq + i + 1,
-        id: e.id,
+      events.map((event, index) => ({
+        seq: this.state.seq + index + 1,
+        id: event.id,
         batch: 'import',
-        happened: e.happened,
+        happened: event.happened,
         recorded: core.getTimestamp(now),
-        kind: e.kind,
-        item: e.item,
-        data: e.data,
-        by: e.by,
-        source: {type: e.source.type, ref: e.source.ref},
-        certainty: e.certainty,
+        kind: event.kind,
+        item: event.item,
+        data: event.data,
+        by: event.by,
+        source: {type: event.source.type, ref: event.source.ref},
+        certainty: event.certainty,
       })),
     );
     this.place(layout);
@@ -289,20 +289,20 @@ const digest = async (t) =>
   );
 /**
  * 鍵が合っているかどうか。かかる時間から中身を推し量れないように、最後まで比べる。
- * @param {*} t
+ * @param {*} candidate
  * @param {*} env
  * @return {!Promise<boolean>}
  */
-async function isKey(t, env) {
-  if (typeof t !== 'string' || !t || !env.KEY) {
+async function isKey(candidate, env) {
+  if (typeof candidate !== 'string' || !candidate || !env.KEY) {
     return false;
   }
-  const [x, y] = [await digest(t), await digest(env.KEY)];
-  let d = 0;
+  const [x, y] = [await digest(candidate), await digest(env.KEY)];
+  let difference = 0;
   for (let i = 0; i < 32; i++) {
-    d |= x[i] ^ y[i];
+    difference |= x[i] ^ y[i];
   }
-  return d === 0;
+  return difference === 0;
 }
 
 /* ---------- MCP ---------- */
@@ -598,20 +598,20 @@ const jsonResponse = (v, status = 200, headers = {}) =>
  * @return {!Promise<!Response>}
  */
 async function handleApi(request, env, url) {
-  const b = getBook(env);
+  const store = getBook(env);
   const to = `${request.method} ${url.pathname.slice(4)}`;
   const num = (k) => Math.max(0, Number(url.searchParams.get(k)) || 0);
   if (to === 'GET /state') {
-    return jsonResponse(await b.read(num('after'), num('moved')));
+    return jsonResponse(await store.read(num('after'), num('moved')));
   }
   if (to === 'GET /recall') {
-    return jsonResponse(await b.recall());
+    return jsonResponse(await store.recall());
   }
   const POST = {
-    '/add': (x) => b.add(x),
-    '/layout': (x) => b.place(x.items),
-    '/recall': (x) => b.recall(x),
-    '/import': (x) => b.take(x),
+    '/add': (x) => store.add(x),
+    '/layout': (x) => store.place(x.items),
+    '/recall': (x) => store.recall(x),
+    '/import': (x) => store.take(x),
   };
   const run =
     request.method === 'POST' &&
@@ -647,11 +647,11 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const answer = await routeRequest(request, env, url);
-    const at = url.pathname.replace(/^\/m\/.*/, '/m/…');
-    if (at !== '/api/state' || answer.status !== 200) {
+    const safePath = url.pathname.replace(/^\/m\/.*/, '/m/…');
+    if (safePath !== '/api/state' || answer.status !== 200) {
       console.log(
         JSON.stringify({
-          at: `${request.method} ${at}`,
+          at: `${request.method} ${safePath}`,
           status: answer.status,
           client: (request.headers.get('user-agent') ?? '').slice(0, 80),
         }),

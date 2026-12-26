@@ -12,7 +12,10 @@
     "setup": "node scripts/setup.mjs",
     "requests": "node scripts/requests.mjs",
     "ship": "node scripts/ship.mjs",
-    "deploy": "wrangler deploy"
+    "deploy": "wrangler deploy",
+    "format": "prettier --write .",
+    "lint": "eslint . && prettier --check .",
+    "typecheck": "tsc -p ."
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",

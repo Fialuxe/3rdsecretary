@@ -5,7 +5,7 @@
 import * as core from '../web/core.js';
 const {
   findItem: find,
-  formatDateTime: wt,
+  formatDateTime: formatDateTime,
   describeEvent: say,
   formatDateRange: spanText,
   formatDates: daysText,
@@ -84,7 +84,7 @@ const formatAssigneeNote = (s, n) => `（${formatAssignee(s, n)}）`;
  */
 const formatUntil = (n) =>
   n.until
-    ? `。${n.until.day ? `${wt(n.until.day)}まで待つ` : '待つ日は未定'}${n.until.then ? `、来なければ「${n.until.then}」` : ''}`
+    ? `。${n.until.day ? `${formatDateTime(n.until.day)}まで待つ` : '待つ日は未定'}${n.until.then ? `、来なければ「${n.until.then}」` : ''}`
     : '';
 /**
  * 出来事の対象の名前を返す。やめた項目や、まだ推測の項目でも探す。
@@ -115,14 +115,14 @@ const formatRemaining = (x) =>
   `${x.left < 0 ? `${-x.left}日過ぎ` : `あと${x.left}日`}${x.all > 1 ? `、使える日 ${x.free}/${x.all}日${x.by.size ? `（${[...x.by].map((b) => b.title).join('、')}を除く）` : ''}` : ''}`;
 /**
  * 決めた期間の予定、締切、待ちを文にする。
- * @param {!core.State} s
- * @param {!core.View} v
+ * @param {!core.State} state
+ * @param {!core.View} summary
  * @param {string} start
  * @param {number} span
  * @return {!Array<string>}
  */
-function renderFrame(s, v, start, span) {
-  const f = core.buildFrame(s, start, span, v);
+function renderFrame(state, summary, start, span) {
+  const frame = core.buildFrame(state, start, span, summary);
   const out = [];
   const put = (name, xs) => {
     if (xs.length) {
@@ -131,7 +131,7 @@ function renderFrame(s, v, start, span) {
   };
   if (span > 14) {
     const weeks = new Map();
-    for (const x of f.bars) {
+    for (const x of frame.bars) {
       const w = core.addDays(
         core.getDatePart(x.to),
         -((new Date(core.getDatePart(x.to)).getUTCDay() + 6) % 7),
@@ -139,26 +139,27 @@ function renderFrame(s, v, start, span) {
       weeks.set(w, [...(weeks.get(w) ?? []), x]);
     }
     out.push(
-      `${f.day}〜${f.last}（${span}日間）。日付のあるもの${f.bars.length}件${f.beyond ? `、この先の締切${f.beyond}件` : ''}`,
+      `${frame.day}〜${frame.last}（${span}日間）。日付のあるもの${frame.bars.length}件${frame.beyond ? `、この先の締切${frame.beyond}件` : ''}`,
     );
     for (const [w, xs] of weeks) {
       put(
         `${core.formatMonthDay(w)}の週`,
         xs.map(
           (x) =>
-            `${wt(x.to)} ${x.soft ? '候補' : x.node.by ? '締切' : '予定'} ${x.node.title}${formatId(x.node)}${formatAssigneeNote(s, x.node)} ${formatRemaining(x)}`,
+            `${formatDateTime(x.to)} ${x.soft ? '候補' : x.node.by ? '締切' : '予定'} ${x.node.title}${formatId(x.node)}${formatAssigneeNote(state, x.node)} ${formatRemaining(x)}`,
         ),
       );
     }
     put(
       '使えない時間と、効く範囲',
-      v.limits
+      summary.limits
         .filter(
           (l) =>
             l.node.weekly ||
             l.node.on.some(
               (d) =>
-                core.getDatePart(d) >= f.day && core.getDatePart(d) <= f.last,
+                core.getDatePart(d) >= frame.day &&
+                core.getDatePart(d) <= frame.last,
             ),
         )
         .map((l) => renderLimit(l)),
@@ -166,52 +167,54 @@ function renderFrame(s, v, start, span) {
   } else {
     put(
       span > 1
-        ? `日ごと（${f.day}〜${f.last}）`
-        : `${core.formatMonthDay(f.day)}の予定と締切`,
-      f.days.flatMap((d) => [
-        ...d.rows.map(
+        ? `日ごと（${frame.day}〜${frame.last}）`
+        : `${core.formatMonthDay(frame.day)}の予定と締切`,
+      frame.days.flatMap((dayFrame) => [
+        ...dayFrame.rows.map(
           (r) =>
-            `${span > 1 ? `${core.formatMonthDay(d.date)} ` : ''}${r.time ? `${r.time} ` : ''}${ROW_LABELS[r.what]} ${r.node.title}${formatId(r.node)}${r.what === 'block' ? '' : formatAssigneeNote(s, r.node)}`,
+            `${span > 1 ? `${core.formatMonthDay(dayFrame.date)} ` : ''}${r.time ? `${r.time} ` : ''}${ROW_LABELS[r.what]} ${r.node.title}${formatId(r.node)}${r.what === 'block' ? '' : formatAssigneeNote(state, r.node)}`,
         ),
-        ...(d.mins
+        ...(dayFrame.mins
           ? [
-              `${core.formatMonthDay(d.date)} 本人の予定は合わせて${formatMinutes(d.mins)}（終わりの時刻があるものだけ）`,
+              `${core.formatMonthDay(dayFrame.date)} 本人の予定は合わせて${formatMinutes(dayFrame.mins)}（終わりの時刻があるものだけ）`,
             ]
           : []),
-        ...d.over.map(
+        ...dayFrame.over.map(
           ([a, b]) =>
-            `${core.formatMonthDay(d.date)} 重なり: ${a.title}／${b.title}`,
+            `${core.formatMonthDay(dayFrame.date)} 重なり: ${a.title}／${b.title}`,
         ),
       ]),
     );
   }
   put(
     'この枠に締切がかかっていて、今できること',
-    f.work.map(
+    frame.work.map(
       (x) =>
-        `${x.node.title}${formatId(x.node)}${formatAssigneeNote(s, x.node)} ${x.why}`,
+        `${x.node.title}${formatId(x.node)}${formatAssigneeNote(state, x.node)} ${x.why}`,
     ),
   );
-  put('ほかの人の番', f.theirs.map(renderTheirs));
+  put('ほかの人の番', frame.theirs.map(renderTheirs));
   put(
     '担当が決まっていない',
-    f.unset.map((x) => `${x.node.title}${formatId(x.node)} ${x.why}`),
+    frame.unset.map((x) => `${x.node.title}${formatId(x.node)} ${x.why}`),
   );
   put(
     '待ち（この枠にかかるもの）',
-    f.waits.map(
+    frame.waits.map(
       (w) =>
         `${w.who} ${w.days}日 ${w.node.title}${formatId(w.node)}${formatUntil(w.node)}`,
     ),
   );
   put(
     '決めること（決めるのは本人）',
-    f.decide.map((x) => `${x.node.title}${formatId(x.node)} ${x.text}`),
+    frame.decide.map((x) => `${x.node.title}${formatId(x.node)} ${x.text}`),
   );
-  if (!f.days.length && out.length < 2) {
+  if (!frame.days.length && out.length < 2) {
     out.push('この枠にかかるものはありません。');
   }
-  out.push(`枠の外: 待ち${f.rest.waits}件、確かめること${f.rest.asks}件`);
+  out.push(
+    `枠の外: 待ち${frame.rest.waits}件、確かめること${frame.rest.asks}件`,
+  );
   return out;
 }
 /**
@@ -223,29 +226,29 @@ const renderTheirs = (x) =>
   `${x.who}: ${x.node.title}${formatId(x.node)} ${x.why}${x.next.length ? `。終わると「${x.next.map((n) => n.title).join('」「')}」へ` : ''}`;
 /**
  * 使えない時間と、効く範囲の行を作る。
- * @param {*} l
+ * @param {*} limit
  * @return {string}
  */
-const renderLimit = (l) =>
-  `${l.node.title}${formatId(l.node)} ${[l.node.on.length && daysText(l.node.on), l.node.weekly && core.formatWeekly(l.node.weekly)].filter(Boolean).join('、') || '日は未記入'}。効く範囲は${l.scope}${
-    l.hits.length
-      ? `。影響: ${l.hits
+const renderLimit = (limit) =>
+  `${limit.node.title}${formatId(limit.node)} ${[limit.node.on.length && daysText(limit.node.on), limit.node.weekly && core.formatWeekly(limit.node.weekly)].filter(Boolean).join('、') || '日は未記入'}。効く範囲は${limit.scope}${
+    limit.hits.length
+      ? `。影響: ${limit.hits
           .slice(0, 5)
           .map(
             (x) =>
-              `「${x.node.title}」${wt(x.to)}まで使える日 ${x.free}/${x.all}日`,
+              `「${x.node.title}」${formatDateTime(x.to)}まで使える日 ${x.free}/${x.all}日`,
           )
           .join('、')}`
       : ''
   }`;
 /**
  * look で返す欄を並べる。
- * @param {!core.State} s
- * @param {!core.View} v
+ * @param {!core.State} state
+ * @param {!core.View} summary
  * @param {?Set<string>} scope
  * @return {!Array<!Array<*>>} 番号、見出し、中身、行の作り方、件数の上限。
  */
-function listSections(s, v, scope) {
+function listSections(state, summary, scope) {
   const seen = new Set([
     '最後の出来事が古い',
     '待ちが長い',
@@ -256,45 +259,45 @@ function listSections(s, v, scope) {
     [
       'now',
       '本人が今できること（3日以内、最優先、締切の近い順。順番は情報で、勧めではない）',
-      v.now,
+      summary.now,
       (x) =>
-        `${x.node.title}${formatPlace(s, x.node)}${formatId(x.node)}${core.getAssignee(s, x.node).text === s.me.show ? '' : formatAssigneeNote(s, x.node)} ${x.why}`,
+        `${x.node.title}${formatPlace(state, x.node)}${formatId(x.node)}${core.getAssignee(state, x.node).text === state.me.show ? '' : formatAssigneeNote(state, x.node)} ${x.why}`,
       10,
     ],
     [
       'theirs',
       'ほかの人の番（本人の作業ではない）',
-      v.theirs,
+      summary.theirs,
       renderTheirs,
       10,
     ],
     [
       'unset',
       '担当が決まっていない',
-      v.unset,
+      summary.unset,
       (x) =>
-        `${x.node.title}${formatPlace(s, x.node)}${formatId(x.node)} ${x.why}`,
+        `${x.node.title}${formatPlace(state, x.node)}${formatId(x.node)} ${x.why}`,
       10,
     ],
     [
       'wait',
       `待ち（待つ相手、日数。${core.LIMIT_DAYS.wait}日以上は長い）`,
-      v.waits,
+      summary.waits,
       (x) =>
-        `${x.who} ${x.days}日 ${x.node.title}${formatId(x.node)}${core.getAssignee(s, x.node).text ? formatAssigneeNote(s, x.node) : ''}${formatUntil(x.node)}`,
+        `${x.who} ${x.days}日 ${x.node.title}${formatId(x.node)}${core.getAssignee(state, x.node).text ? formatAssigneeNote(state, x.node) : ''}${formatUntil(x.node)}`,
       40,
     ],
     [
       'clash',
       '決まった予定が同じ日',
-      v.clash,
+      summary.clash,
       (x) => `${x.date} ${x.items.map((n) => n.title).join('／')}`,
       20,
     ],
     [
       'clash',
       '予定と候補が同じ日',
-      v.soft,
+      summary.soft,
       (x) =>
         `${x.date} 予定 ${x.on.map((n) => n.title).join('／')}　候補 ${x.maybe.map((n) => n.title).join('／')}`,
       10,
@@ -302,14 +305,14 @@ function listSections(s, v, scope) {
     [
       'due',
       '締切が同じ日',
-      v.dues,
+      summary.dues,
       (x) => `${x.date} ${x.items.map((n) => n.title).join('／')}`,
       10,
     ],
     [
       'fork',
       '分かれ目（決めるのは本人）',
-      v.forks,
+      summary.forks,
       (x) =>
         `${x.node.title}${formatId(x.node)} ${x.options.map((o) => `${o.name}→${o.to.join('、')}`).join(' ／ ')}`,
       10,
@@ -317,7 +320,7 @@ function listSections(s, v, scope) {
     [
       'habit',
       '習慣',
-      v.habits,
+      summary.habits,
       (x) =>
         `${x.node.title}${formatId(x.node)} ${x.did ? '今日やった' : '今日はまだ'}`,
       15,
@@ -325,9 +328,11 @@ function listSections(s, v, scope) {
     [
       'block',
       '使えない時間と、効く範囲',
-      v.limits.filter(
+      summary.limits.filter(
         ({node: n}) =>
-          n.weekly || !n.on.length || core.getDatePart(n.on.at(-1)) >= v.day,
+          n.weekly ||
+          !n.on.length ||
+          core.getDatePart(n.on.at(-1)) >= summary.day,
       ),
       renderLimit,
       15,
@@ -335,39 +340,39 @@ function listSections(s, v, scope) {
     [
       'stale',
       `古い項目（${core.LIMIT_DAYS.stale}日以上）`,
-      v.stale,
+      summary.stale,
       (x) =>
-        `${x.days}日 ${x.node.title}${formatId(x.node)} 最後は${say(s, x.node.last)}（${formatSource(x.node.last)}）`,
+        `${x.days}日 ${x.node.title}${formatId(x.node)} 最後は${say(state, x.node.last)}（${formatSource(x.node.last)}）`,
       10,
     ],
     [
       'ask',
       '確かめること（推測。状態には入っていない）',
-      v.asks,
+      summary.asks,
       (e) =>
-        `${e.kind === 'make' ? '' : `${getTitle(s, e)}: `}${say(s, e)}（${formatSource(e)}）［推測 ${e.id}］`,
+        `${e.kind === 'make' ? '' : `${getTitle(state, e)}: `}${say(state, e)}（${formatSource(e)}）［推測 ${e.id}］`,
       10,
     ],
     [
       'ask',
       '中が全部終わった。これで終わりか本人に聞く',
-      v.check,
+      summary.check,
       (n) => `${n.title}${formatId(n)}`,
       10,
     ],
     [
       'check',
       '点検',
-      v.found.filter((f) => !seen.has(f.title)),
+      summary.found.filter((f) => !seen.has(f.title)),
       (f) => `${f.title}: ${f.text}`,
       12,
     ],
     [
       'recent',
       '最近積んだ出来事',
-      [...s.all].reverse().filter((e) => !scope || scope.has(e.item)),
+      [...state.all].reverse().filter((e) => !scope || scope.has(e.item)),
       (e) =>
-        `${e.happened} ${getTitle(s, e)} ${say(s, e)}（${formatSource(e)}）${s.dead.has(e.id) ? '※打ち消した' : ''}`,
+        `${e.happened} ${getTitle(state, e)} ${say(state, e)}（${formatSource(e)}）${state.dead.has(e.id) ? '※打ち消した' : ''}`,
       8,
     ],
   ];
@@ -375,43 +380,44 @@ function listSections(s, v, scope) {
 }
 /**
  * 項目の状態を1行にする。
- * @param {!core.State} s
- * @param {!core.View} v
- * @param {!core.Node} n
+ * @param {!core.State} state
+ * @param {!core.View} summary
+ * @param {!core.Node} node
  * @return {string}
  */
-const summarizeItem = (s, v, n) =>
+const summarizeItem = (state, summary, node) =>
   [
-    core.STATUS_LABELS[v.statuses.get(n.id)],
-    n.kind === 'wait' &&
-      !n.done &&
-      `${n.who || '相手は未記入'} ${core.countWaitingDays(s, n, v.day)}日${formatUntil(n)}`,
-    n.kind !== 'block' && formatAssignee(s, n),
-    n.by && `${wt(n.by)}まで`,
-    n.on.length && `${daysText(n.on)}${n.kind === 'block' ? '' : 'に決まり'}`,
-    n.weekly && core.formatWeekly(n.weekly),
-    n.maybe.length && `候補 ${n.maybe.map(spanText).join('か')}`,
-    n.top && '最優先',
-    n.result && `${n.result}に決まった`,
+    core.STATUS_LABELS[summary.statuses.get(node.id)],
+    node.kind === 'wait' &&
+      !node.done &&
+      `${node.who || '相手は未記入'} ${core.countWaitingDays(state, node, summary.day)}日${formatUntil(node)}`,
+    node.kind !== 'block' && formatAssignee(state, node),
+    node.by && `${formatDateTime(node.by)}まで`,
+    node.on.length &&
+      `${daysText(node.on)}${node.kind === 'block' ? '' : 'に決まり'}`,
+    node.weekly && core.formatWeekly(node.weekly),
+    node.maybe.length && `候補 ${node.maybe.map(spanText).join('か')}`,
+    node.top && '最優先',
+    node.result && `${node.result}に決まった`,
   ]
     .filter(Boolean)
     .join('、');
 /**
  * 入れ物の中を、字下げした一覧にする。
- * @param {!core.State} s
- * @param {!core.View} v
+ * @param {!core.State} state
+ * @param {!core.View} summary
  * @param {?core.Node} root
  * @return {!Array<string>}
  */
-const renderOutline = (s, v, root) => {
+const renderOutline = (state, summary, root) => {
   const out = [];
   const walk = (n, d) => {
     out.push(
-      `${'  '.repeat(d)}- ${n.title}${formatId(n)} ${summarizeItem(s, v, n)}`,
+      `${'  '.repeat(d)}- ${n.title}${formatId(n)} ${summarizeItem(state, summary, n)}`,
     );
-    core.getChildren(s, n.id).forEach((k) => walk(k, d + 1));
+    core.getChildren(state, n.id).forEach((k) => walk(k, d + 1));
   };
-  (root ? [root] : s.nodes.filter((n) => !n.in)).forEach((n) => walk(n, 0));
+  (root ? [root] : state.nodes.filter((n) => !n.in)).forEach((n) => walk(n, 0));
   return out;
 };
 /**
@@ -430,21 +436,21 @@ const truncateList = (xs, max) =>
 
 /**
  * 本人の名前が決まっていない時の知らせを作る。担当に出てくる名前のどれが本人か分からないため。
- * @param {!core.State} s
+ * @param {!core.State} state
  * @return {string}
  */
-const renderNameWarning = (s) => {
-  const xs = s.me.set
+const renderNameWarning = (state) => {
+  const names = state.me.set
     ? []
     : [
         ...new Set(
-          s.nodes
+          state.nodes
             .flatMap((n) => core.splitOwners(n.owner))
             .filter((o) => o !== '本人' && o !== '未定'),
         ),
       ];
-  return xs.length
-    ? `※本人の名前が決まっていない。担当に ${xs.slice(0, 6).join('、')} がいて、今は全員をほかの人とみなしている。本人に、見せる名前を聞いて me で決める`
+  return names.length
+    ? `※本人の名前が決まっていない。担当に ${names.slice(0, 6).join('、')} がいて、今は全員をほかの人とみなしている。本人に、見せる名前を聞いて me で決める`
     : '';
 };
 /**
@@ -457,88 +463,91 @@ const normalizeName = (t) =>
 /**
  * Museが指した項目を探す。
  * 番号、同じ名前、作った時の仮の番号、名前の一部の順に見る。2つ以上当たれば、選ばずに聞き返す。
- * @param {!core.State} s
- * @param {*} v
+ * @param {!core.State} state
+ * @param {*} reference
  * @return {{node?: !core.Node, bad?: string}}
  */
-function resolveItem(s, v) {
-  if (typeof v !== 'string') {
+function resolveItem(state, reference) {
+  if (typeof reference !== 'string') {
     return {bad: '項目を指定してください。'};
   }
-  const n = find(s, v);
-  if (n) {
-    return {node: n};
+  const node = find(state, reference);
+  if (node) {
+    return {node};
   }
-  const t = core.unifyMyName(s.me, v.trim());
-  const q = normalizeName(t);
+  const name = core.unifyMyName(state.me, reference.trim());
+  const normalized = normalizeName(name);
   const same =
     [
-      (n) => n.title === t,
-      (n) => n.made.data.as === v,
-      (n) => q.length > 1 && normalizeName(n.title).includes(q),
+      (n) => n.title === name,
+      (n) => n.made.data.as === reference,
+      (n) =>
+        normalized.length > 1 && normalizeName(n.title).includes(normalized),
     ]
-      .map((f) => s.nodes.filter(f))
+      .map((f) => state.nodes.filter(f))
       .find((xs) => xs.length) ?? [];
   return same.length === 1
     ? {node: same[0]}
     : {
         bad: same.length
-          ? `「${v}」は${same.length}件あります。番号で指してください: ${same.map((n) => `${n.title}${formatPlace(s, n)}${formatId(n)}`).join('、')}`
-          : `「${v}」が見つかりません。look の find で探してください。`,
+          ? `「${reference}」は${same.length}件あります。番号で指してください: ${same.map((n) => `${n.title}${formatPlace(state, n)}${formatId(n)}`).join('、')}`
+          : `「${reference}」が見つかりません。look の find で探してください。`,
       };
 }
 
 /**
  * 今の状態を文章で返す。
- * @param {!core.State} s
- * @param {*=} a
+ * @param {!core.State} state
+ * @param {*=} request
  * @param {number=} now
  * @return {{ok: boolean, text: string}}
  */
-export function look(s, a = {}, now = Date.now()) {
-  currentMe = s.me;
+export function look(state, request = {}, now = Date.now()) {
+  currentMe = state.me;
   const day = core.getToday(now);
-  const head = `${day}（${'日月火水木金土'[new Date(day).getUTCDay()]}）　seen ${s.seq}　項目${s.nodes.length}件`;
-  const no = (m) => ({ok: false, text: m});
-  if (a.item) {
-    const p = resolveItem(s, a.item);
-    if (p.bad) {
-      return no(p.bad);
+  const head = `${day}（${'日月火水木金土'[new Date(day).getUTCDay()]}）　seen ${state.seq}　項目${state.nodes.length}件`;
+  const refuse = (m) => ({ok: false, text: m});
+  if (request.item) {
+    const target = resolveItem(state, request.item);
+    if (target.bad) {
+      return refuse(target.bad);
     }
-    const n = p.node;
-    const v = core.buildView(s, day);
+    const node = target.node;
+    const summary = core.buildView(state, day);
     const names = (xs) => xs.map((x) => `${x.title}${formatId(x)}`).join('、');
     const links = (f) =>
-      s.links
-        .filter((l) => l[f] === n.id)
+      state.links
+        .filter((l) => l[f] === node.id)
         .map(
           (l) =>
-            `${find(s, l[f === 'from' ? 'to' : 'from']).title}${l.when ? `（${l.when}の時）` : ''}`,
+            `${find(state, l[f === 'from' ? 'to' : 'from']).title}${l.when ? `（${l.when}の時）` : ''}`,
         )
         .join('、');
-    const d = core.findNearestDue(s, n, day);
-    const hist = s.all.filter((e) => e.item === n.id).reverse();
+    const due = core.findNearestDue(state, node, day);
+    const hist = state.all.filter((e) => e.item === node.id).reverse();
     return {
       ok: true,
       text: [
         head,
-        `■${n.title}${formatId(n)}`,
-        summarizeItem(s, v, n),
-        core.getAncestors(s, n.id).length &&
-          `入っている所: ${names(core.getAncestors(s, n.id))}`,
-        core.getChildren(s, n.id).length &&
-          `中: ${names(core.getChildren(s, n.id))}`,
+        `■${node.title}${formatId(node)}`,
+        summarizeItem(state, summary, node),
+        core.getAncestors(state, node.id).length &&
+          `入っている所: ${names(core.getAncestors(state, node.id))}`,
+        core.getChildren(state, node.id).length &&
+          `中: ${names(core.getChildren(state, node.id))}`,
         links('to') && `手前: ${links('to')}`,
         links('from') && `次: ${links('from')}`,
-        d && d.node !== n && `先の締切: ${d.node.title} ${wt(d.date)}`,
-        n.size && `所要: ${n.size[0]}〜${n.size[1]}日`,
-        `最後に確かめた日: ${n.checked ? `${n.checked.happened.slice(0, 10)}（${formatSource(n.checked)}）` : `記録なし（情報は${core.countIdleDays(n, day)}日前）`}`,
-        n.note && `■本人のメモ\n${n.note}`,
+        due &&
+          due.node !== node &&
+          `先の締切: ${due.node.title} ${formatDateTime(due.date)}`,
+        node.size && `所要: ${node.size[0]}〜${node.size[1]}日`,
+        `最後に確かめた日: ${node.checked ? `${node.checked.happened.slice(0, 10)}（${formatSource(node.checked)}）` : `記録なし（情報は${core.countIdleDays(node, day)}日前）`}`,
+        node.note && `■本人のメモ\n${node.note}`,
         `■出来事 ${hist.length}件（新しく積んだ順）`,
         ...truncateList(
           hist.map(
             (e) =>
-              `- ${e.happened} ${say(s, e)}（${formatSource(e)}${e.source.quote ? `「${e.source.quote}」` : ''}）［${e.id}］${s.dead.has(e.id) ? '※打ち消した' : s.late.has(e.id) ? '※もっと新しい出来事があり、今の状態は変えていない' : e.certainty === 'guess' ? '※推測' : ''}`,
+              `- ${e.happened} ${say(state, e)}（${formatSource(e)}${e.source.quote ? `「${e.source.quote}」` : ''}）［${e.id}］${state.dead.has(e.id) ? '※打ち消した' : state.late.has(e.id) ? '※もっと新しい出来事があり、今の状態は変えていない' : e.certainty === 'guess' ? '※推測' : ''}`,
           ),
           60,
         ),
@@ -547,21 +556,21 @@ export function look(s, a = {}, now = Date.now()) {
         .join('\n'),
     };
   }
-  if (a.find) {
-    const q = String(a.find).toLowerCase();
-    const v = core.buildView(s, day);
-    const hit = s.nodes.filter((n) =>
-      [n.title, n.who, n.owner].some((t) => t.toLowerCase().includes(q)),
+  if (request.find) {
+    const query = String(request.find).toLowerCase();
+    const summary = core.buildView(state, day);
+    const hit = state.nodes.filter((n) =>
+      [n.title, n.who, n.owner].some((t) => t.toLowerCase().includes(query)),
     );
     return {
       ok: true,
       text: [
         head,
-        `■「${a.find}」 ${hit.length}件`,
+        `■「${request.find}」 ${hit.length}件`,
         ...truncateList(
           hit.map(
             (n) =>
-              `- ${n.title}${formatPlace(s, n)}${formatId(n)} ${summarizeItem(s, v, n)}`,
+              `- ${n.title}${formatPlace(state, n)}${formatId(n)} ${summarizeItem(state, summary, n)}`,
           ),
           40,
         ),
@@ -569,68 +578,85 @@ export function look(s, a = {}, now = Date.now()) {
     };
   }
   let root = null;
-  if (a.within) {
-    const p = resolveItem(s, a.within);
+  if (request.within) {
+    const p = resolveItem(state, request.within);
     if (p.bad) {
-      return no(p.bad);
+      return refuse(p.bad);
     }
     root = p.node;
   }
-  if (a.part && !Object.hasOwn(PARTS, a.part)) {
-    return no(`part は ${Object.keys(PARTS).join('、')} のどれかです。`);
+  if (request.part && !Object.hasOwn(PARTS, request.part)) {
+    return refuse(`part は ${Object.keys(PARTS).join('、')} のどれかです。`);
   }
-  const v = core.buildView(s, day, root?.id);
+  const scopedSummary = core.buildView(state, day, root?.id);
   const scope =
     root &&
-    new Set([root.id, ...core.getDescendants(s, root.id).map((n) => n.id)]);
+    new Set([root.id, ...core.getDescendants(state, root.id).map((n) => n.id)]);
   const out = [head];
   const spans = {today: 1, week: 7, month: 30};
-  if (a.from && !core.isDate(a.from)) {
-    return no('from は 2027-01-04 の形で書いてください。');
+  if (request.from && !core.isDate(request.from)) {
+    return refuse('from は 2027-01-04 の形で書いてください。');
   }
   if (
-    a.days !== undefined &&
-    !(Number.isInteger(a.days) && a.days >= 1 && a.days <= 800)
+    request.days !== undefined &&
+    !(
+      Number.isInteger(request.days) &&
+      request.days >= 1 &&
+      request.days <= 800
+    )
   ) {
-    return no('days は1〜800です。');
+    return refuse('days は1〜800です。');
   }
-  if (spans[a.part] || a.part === 'until' || a.days || a.from) {
-    const start = a.from || day;
+  if (
+    spans[request.part] ||
+    request.part === 'until' ||
+    request.days ||
+    request.from
+  ) {
+    const start = request.from || day;
     const span =
-      a.days ||
-      spans[a.part] ||
-      (a.part === 'until'
+      request.days ||
+      spans[request.part] ||
+      (request.part === 'until'
         ? Math.max(
             1,
-            core.getHorizonDays(s, day) - core.countDaysBetween(day, start),
+            core.getHorizonDays(state, day) - core.countDaysBetween(day, start),
           )
         : 7);
     return {
       ok: true,
-      text: [head, renderNameWarning(s), ...renderFrame(s, v, start, span)]
+      text: [
+        head,
+        renderNameWarning(state),
+        ...renderFrame(state, scopedSummary, start, span),
+      ]
         .filter(Boolean)
         .join('\n'),
     };
   }
-  if (renderNameWarning(s)) {
-    out.push(renderNameWarning(s));
+  if (renderNameWarning(state)) {
+    out.push(renderNameWarning(state));
   }
-  if (a.part === 'items' || (root && !a.part)) {
+  if (request.part === 'items' || (root && !request.part)) {
     out.push(
       `■${root ? `「${root.title}」の中` : '項目の一覧'}`,
-      ...truncateList(renderOutline(s, v, root), 250),
+      ...truncateList(renderOutline(state, scopedSummary, root), 250),
     );
   }
-  for (const [key, name, xs, f, max] of listSections(s, v, scope)) {
-    if (a.part ? a.part === key : xs.length) {
-      const most = a.part ? 200 : max;
+  for (const [key, name, rows, toLine, max] of listSections(
+    state,
+    scopedSummary,
+    scope,
+  )) {
+    if (request.part ? request.part === key : rows.length) {
+      const most = request.part ? 200 : max;
       out.push(
-        `■${name} ${xs.length}件`,
-        ...xs.slice(0, most).map((x) => `- ${f(x)}`),
+        `■${name} ${rows.length}件`,
+        ...rows.slice(0, most).map((x) => `- ${toLine(x)}`),
       );
-      if (xs.length > most) {
+      if (rows.length > most) {
         out.push(
-          `- ほか${xs.length - most}件は省いた。${a.part ? 'within で絞る' : `part: "${key}" で全部読める`}`,
+          `- ほか${rows.length - most}件は省いた。${request.part ? 'within で絞る' : `part: "${key}" で全部読める`}`,
         );
       }
     }
@@ -667,57 +693,57 @@ const toJapanTime = (v) => {
 };
 /**
  * 「はじめ..おわり」を、1日ずつに分ける。
- * @param {*} v
+ * @param {*} value
  * @return {!Array<string>}
  */
-const expandDates = (v) => {
-  const [a, b, c] = String(v).split('..');
+const expandDates = (value) => {
+  const [first, last, extra] = String(value).split('..');
   if (
-    c !== undefined ||
-    !core.isDate(a) ||
-    !core.isDate(b) ||
-    a > b ||
-    core.countDaysBetween(a, b) > 100
+    extra !== undefined ||
+    !core.isDate(first) ||
+    !core.isDate(last) ||
+    first > last ||
+    core.countDaysBetween(first, last) > 100
   ) {
-    return [/-\d\d:\d\d$/.test(v) ? v : toJapanTime(v)];
+    return [/-\d\d:\d\d$/.test(value) ? value : toJapanTime(value)];
   }
-  return Array.from({length: core.countDaysBetween(a, b) + 1}, (_, i) =>
-    core.addDays(a, i),
+  return Array.from({length: core.countDaysBetween(first, last) + 1}, (_, i) =>
+    core.addDays(first, i),
   );
 };
 /**
  * Museの書き方を、積む出来事の形に直す。
- * @param {!core.State} s
+ * @param {!core.State} state
  * @param {!Array<*>} list
  * @return {{ops?: !Array<*>, bad?: string}}
  */
-function parseEvents(s, list) {
+function parseEvents(state, list) {
   const made = new Map();
   const ops = [];
-  for (const [i, x] of list.entries()) {
+  for (const [index, x] of list.entries()) {
     if (x?.what === 'make') {
-      const twin = s.nodes.find(
+      const twin = state.nodes.find(
         (n) =>
           n.title === String(x.title ?? '').trim() &&
-          !core.isClosed(s, n) &&
+          !core.isClosed(state, n) &&
           (n.in ?? null) ===
-            (x.in ? (resolveItem(s, x.in).node?.id ?? null) : null),
+            (x.in ? (resolveItem(state, x.in).node?.id ?? null) : null),
       );
       if (
         twin &&
         !(x.in && list.some((y) => y.what === 'make' && y.item === x.in))
       ) {
         return {
-          bad: `${i + 1}件目: 同じ場所に「${twin.title}」${formatId(twin)}がもうあります。同じものなら、それを変えてください。別のものなら、違いの分かる名前にしてください。`,
+          bad: `${index + 1}件目: 同じ場所に「${twin.title}」${formatId(twin)}がもうあります。同じものなら、それを変えてください。別のものなら、違いの分かる名前にしてください。`,
         };
       }
-      const asked = s.guesses.find(
+      const asked = state.guesses.find(
         (e) =>
           e.kind === 'make' && e.data.title === String(x.title ?? '').trim(),
       );
       if (asked) {
         return {
-          bad: `${i + 1}件目: 「${asked.data.title}」は、もう「確かめること」にあります。本人に確かめたら、settle で of: "${asked.id}" に答えてください。`,
+          bad: `${index + 1}件目: 「${asked.data.title}」は、もう「確かめること」にあります。本人に確かめたら、settle で of: "${asked.id}" に答えてください。`,
         };
       }
       const nid = core.createId('m');
@@ -725,7 +751,7 @@ function parseEvents(s, list) {
       if (x.item) {
         if (made.has(x.item)) {
           return {
-            bad: `${i + 1}件目: 仮の番号「${x.item}」が2回使われています。`,
+            bad: `${index + 1}件目: 仮の番号「${x.item}」が2回使われています。`,
           };
         }
         made.set(x.item, nid);
@@ -737,34 +763,34 @@ function parseEvents(s, list) {
   const ref = (v) =>
     typeof made.get(v) === 'string'
       ? {id: made.get(v)}
-      : ((p) => (p.node ? {id: p.node.id} : p))(resolveItem(s, v));
-  for (const [i, x] of list.entries()) {
-    const o = {
+      : ((p) => (p.node ? {id: p.node.id} : p))(resolveItem(state, v));
+  for (const [index, x] of list.entries()) {
+    const operation = {
       kind: x.what,
       happened: toJapanTime(x.happened),
       by: x.by,
       certainty: x.certainty,
       data: {},
     };
-    const d = o.data;
-    const miss = (m) => ({bad: `${i + 1}件目: ${m}`});
+    const data = operation.data;
+    const miss = (m) => ({bad: `${index + 1}件目: ${m}`});
     if (x.what === 'make') {
-      o.item = x.nid;
+      operation.item = x.nid;
     } else if (!['void', 'settle', 'me'].includes(x.what)) {
       const r = ref(x.item);
       if (r.bad) {
         return miss(r.bad);
       }
-      o.item = r.id;
+      operation.item = r.id;
     }
     if (x.what === 'move' || x.what === 'make') {
-      d.in = null;
+      data.in = null;
       if (x.in) {
         const r = ref(x.in);
         if (r.bad) {
           return miss(r.bad);
         }
-        d.in = r.id;
+        data.in = r.id;
       }
     }
     if (x.what === 'link' || x.what === 'unlink') {
@@ -772,35 +798,35 @@ function parseEvents(s, list) {
       if (r.bad) {
         return miss(r.bad);
       }
-      d.to = r.id;
+      data.to = r.id;
       if (x.when) {
-        d.when = x.when;
+        data.when = x.when;
       }
     }
     if (x.what === 'make' || x.what === 'name') {
-      d.title =
+      data.title =
         typeof x.title === 'string' ? x.title.replace(/\s+/g, ' ').trim() : '';
     }
     if (x.what === 'make' || x.what === 'type') {
-      d.kind = x.kind ?? (x.what === 'make' ? 'task' : undefined);
+      data.kind = x.kind ?? (x.what === 'make' ? 'task' : undefined);
     }
     if (x.what === 'make' && x.owner !== undefined) {
-      d.owner = x.owner;
+      data.owner = x.owner;
     }
     if (x.what === 'me') {
-      d.show = x.title ?? '';
-      d.names = x.names ?? [];
+      data.show = x.title ?? '';
+      data.names = x.names ?? [];
     }
     if (x.what === 'make' && x.item) {
-      d.as = String(x.item);
+      data.as = String(x.item);
     }
     if (x.what === 'until') {
-      d.day = toJapanTime(x.day ?? '');
-      d.then = x.then ?? '';
+      data.day = toJapanTime(x.day ?? '');
+      data.then = x.then ?? '';
     }
     if (x.what === 'weekly') {
       const [from = '', to = ''] = (x.time ?? '').split('-');
-      Object.assign(d, {
+      Object.assign(data, {
         week: x.week ? [...x.week].map((c) => '日月火水木金土'.indexOf(c)) : [],
         from,
         to,
@@ -810,65 +836,65 @@ function parseEvents(s, list) {
       ['make', 'type', 'owner', 'ask'].includes(x.what) &&
       x.who !== undefined
     ) {
-      d.who = x.who;
+      data.who = x.who;
     }
     if (x.what === 'by') {
-      d.day = toJapanTime(x.day ?? '');
+      data.day = toJapanTime(x.day ?? '');
     }
     if (x.what === 'on') {
-      d.days = (x.days ?? (x.day ? [x.day] : [])).flatMap(expandDates);
+      data.days = (x.days ?? (x.day ? [x.day] : [])).flatMap(expandDates);
     }
     if (x.what === 'maybe') {
-      d.spans = (x.spans ?? []).map((t) => parseDateRange(String(t)));
+      data.spans = (x.spans ?? []).map((t) => parseDateRange(String(t)));
     }
     if (x.what === 'top') {
-      d.yes = x.yes ?? true;
+      data.yes = x.yes ?? true;
     }
     if (x.what === 'size') {
-      d.days = x.range ?? null;
+      data.days = x.range ?? null;
     }
     if (x.what === 'decide') {
-      d.result = x.result;
+      data.result = x.result;
     }
     if (x.what === 'drop' && x.deep) {
-      d.deep = true;
+      data.deep = true;
     }
     if (x.what === 'settle') {
-      d.of = x.of;
-      d.ok = x.ok;
-      o.item = s.guesses.find((e) => e.id === x.of)?.item ?? null;
+      data.of = x.of;
+      data.ok = x.ok;
+      operation.item = state.guesses.find((e) => e.id === x.of)?.item ?? null;
     }
     if (x.what === 'void') {
-      d.ids = x.ids;
-      const es = s.all.filter((e) => (x.ids ?? []).includes(e.id));
-      o.item = es[0]?.item ?? null;
+      data.ids = x.ids;
+      const es = state.all.filter((e) => (x.ids ?? []).includes(e.id));
+      operation.item = es[0]?.item ?? null;
       if (es.some((e) => e.source.type === 'screen')) {
         return miss(
           '本人が画面でしたことは、打ち消せません。新しい出来事を積んでください。',
         );
       }
     }
-    ops.push(o);
+    ops.push(operation);
   }
   return {ops};
 }
 
 /**
  * 中身から短い印を作る。返事が途中で切れて、同じ中身が送り直された時に見分ける。
- * @param {*} v
+ * @param {*} value
  * @return {string}
  */
-const fingerprint = (v) => {
-  let a = 0xdeadbeef;
-  let b = 0x41c6ce57;
-  for (const c of JSON.stringify(v)) {
+const fingerprint = (value) => {
+  let high = 0xdeadbeef;
+  let low = 0x41c6ce57;
+  for (const c of JSON.stringify(value)) {
     const k = c.codePointAt(0);
-    a = Math.imul(a ^ k, 2654435761);
-    b = Math.imul(b ^ k, 1597334677);
+    high = Math.imul(high ^ k, 2654435761);
+    low = Math.imul(low ^ k, 1597334677);
   }
   return (
-    ((a ^ (b >>> 16)) >>> 0).toString(36) +
-    ((b ^ (a >>> 13)) >>> 0).toString(36)
+    ((high ^ (low >>> 16)) >>> 0).toString(36) +
+    ((low ^ (high >>> 13)) >>> 0).toString(36)
   );
 };
 /**
@@ -880,36 +906,36 @@ const fingerprint = (v) => {
 const isSameBatch = (b, k) => b === k || b.startsWith(`${k}--`);
 /**
  * 積めるが、置き場所が別にあるものを知らせる。
- * @param {!core.State} s
- * @param {!Array<!core.LedgerEvent>} es
+ * @param {!core.State} state
+ * @param {!Array<!core.LedgerEvent>} events
  * @return {!Array<string>}
  */
-function listHints(s, es) {
+function listHints(state, events) {
   const out = [];
-  for (const e of es) {
-    if (e.kind === 'make' || e.kind === 'name') {
-      const n = find(s, e.item);
-      if (!n) {
+  for (const event of events) {
+    if (event.kind === 'make' || event.kind === 'name') {
+      const node = find(state, event.item);
+      if (!node) {
         continue;
       }
       if (
         /[（(][^）)]*(未払|未定|未確認|時点|年内|停止|まで|\d+\/\d+|問題)[^）)]*[）)]/.test(
-          n.title,
+          node.title,
         )
       ) {
         out.push(
-          `- 「${n.title}」: 題名に状態や日付が入っている。by、until、check などの置き場所がある`,
+          `- 「${node.title}」: 題名に状態や日付が入っている。by、until、check などの置き場所がある`,
         );
       }
       if (
-        e.kind === 'make' &&
-        n.kind === 'task' &&
-        core.getAssignee(s, n).side === 'unset' &&
-        !core.getChildren(s, n.id).length &&
-        !n.owner
+        event.kind === 'make' &&
+        node.kind === 'task' &&
+        core.getAssignee(state, node).side === 'unset' &&
+        !core.getChildren(state, node.id).length &&
+        !node.owner
       ) {
         out.push(
-          `- 「${n.title}」: 担当の記録がない。「担当が決まっていない」に並ぶ`,
+          `- 「${node.title}」: 担当の記録がない。「担当が決まっていない」に並ぶ`,
         );
       }
     }
@@ -919,170 +945,174 @@ function listHints(s, es) {
 /**
  * Museの変更を確かめて、積む出来事を作る。保存は呼び出し側がする。
  * @param {!Array<!core.LedgerEvent>} events
- * @param {!core.State} s
- * @param {*} a
+ * @param {!core.State} state
+ * @param {*} request
  * @param {number=} now
  * @return {{ok: boolean, text: string, save?: ?Array<!core.LedgerEvent>}}
  */
-export function change(events, s, a, now = Date.now()) {
-  currentMe = s.me;
-  const no = (m) => ({ok: false, text: m});
+export function change(events, state, request, now = Date.now()) {
+  currentMe = state.me;
+  const refuse = (m) => ({ok: false, text: m});
   const day = core.getToday(now);
-  if (!Number.isInteger(a.seen)) {
-    return no(
+  if (!Number.isInteger(request.seen)) {
+    return refuse(
       '積んでいません。seen がありません。look の1行目にある番号を付けてください。',
     );
   }
-  if (a.batch !== undefined && !/^[A-Za-z0-9_-]{4,30}$/.test(a.batch)) {
-    return no('積んでいません。batch は、英数字と - _ で4〜30文字です。');
+  if (
+    request.batch !== undefined &&
+    !/^[A-Za-z0-9_-]{4,30}$/.test(request.batch)
+  ) {
+    return refuse('積んでいません。batch は、英数字と - _ で4〜30文字です。');
   }
   const body = [
-    a.events,
-    a.source?.type,
-    a.source?.ref,
-    a.source?.quote,
-    a.certainty,
-    a.happened,
+    request.events,
+    request.source?.type,
+    request.source?.ref,
+    request.source?.quote,
+    request.certainty,
+    request.happened,
   ];
-  const batch = a.batch
-    ? `${a.batch}--${fingerprint(body)}`
-    : `b${fingerprint([...body, a.seen])}`;
-  const old = s.all.filter((e) =>
-    a.batch ? isSameBatch(e.batch, a.batch) : e.batch === batch,
+  const batch = request.batch
+    ? `${request.batch}--${fingerprint(body)}`
+    : `b${fingerprint([...body, request.seen])}`;
+  const old = state.all.filter((e) =>
+    request.batch ? isSameBatch(e.batch, request.batch) : e.batch === batch,
   );
   if (old.length && old[0].batch !== batch) {
-    return no(
-      `積んでいません。batch "${a.batch}" は、別の中身でもう使っています。新しい変更には、新しい batch を付けてください。`,
+    return refuse(
+      `積んでいません。batch "${request.batch}" は、別の中身でもう使っています。新しい変更には、新しい batch を付けてください。`,
     );
   }
   if (old.length) {
     return {
       ok: true,
       text: [
-        old.every((e) => s.dead.has(e.id))
+        old.every((e) => state.dead.has(e.id))
           ? 'この変更は前に届いて積み、その後に取り消してあります。今回は何も積んでいません。もう一度積むなら、look の新しい seen と、別の batch で送ってください。'
           : `この変更は、前に届いてもう積んであります（${old.length}件）。今回は何も増やしていません。取り消すなら undo に batch: "${batch}"。`,
         ...truncateList(
-          old.map((e) => `- ${getTitle(s, e)}: ${say(s, e)}`),
+          old.map((e) => `- ${getTitle(state, e)}: ${say(state, e)}`),
           30,
         ),
-        `seen ${s.seq}`,
+        `seen ${state.seq}`,
       ].join('\n'),
     };
   }
-  if (a.seen > s.seq) {
-    return no(
+  if (request.seen > state.seq) {
+    return refuse(
       '積んでいません。seen が今の番号より先です。look を読み直してください。',
     );
   }
-  if (a.source?.type === 'screen' || a.source?.type === 'import') {
-    return no(
+  if (request.source?.type === 'screen' || request.source?.type === 'import') {
+    return refuse(
       '積んでいません。画面操作と取り込みの出典は、Museからは付けられません。',
     );
   }
-  const r = parseEvents(
-    s,
-    (a.events ?? []).map((x) => ({...x})),
+  const parsed = parseEvents(
+    state,
+    (request.events ?? []).map((x) => ({...x})),
   );
-  if (r.bad) {
-    return no(`積んでいません。${r.bad}`);
+  if (parsed.bad) {
+    return refuse(`積んでいません。${parsed.bad}`);
   }
   const got = core.addEvents(
     events,
-    r.ops,
+    parsed.ops,
     {
       by: 'Muse',
-      certainty: a.certainty,
-      happened: toJapanTime(a.happened),
+      certainty: request.certainty,
+      happened: toJapanTime(request.happened),
       source: {
-        type: a.source?.type,
-        ref: a.source?.ref,
-        ...(a.source?.quote ? {quote: a.source.quote} : {}),
+        type: request.source?.type,
+        ref: request.source?.ref,
+        ...(request.source?.quote ? {quote: request.source.quote} : {}),
       },
     },
-    {now, batch, start: s},
+    {now, batch, start: state},
   );
   if (!got.ok) {
-    return no(got.message);
+    return refuse(got.message);
   }
-  const hit = core.findConflictingEdits(s, got.events, a.seen);
+  const hit = core.findConflictingEdits(state, got.events, request.seen);
   if (hit.length) {
-    return no(
-      `積んでいません。読んだ後に、本人が画面で同じ所を変えています: ${hit.map((e) => `${find(s, e.item)?.title ?? '項目'}（${say(s, e)}、${e.happened}）`).join('、')}。look で読み直してから、必要な分だけ積んでください。今の番号は ${s.seq} です。`,
+    return refuse(
+      `積んでいません。読んだ後に、本人が画面で同じ所を変えています: ${hit.map((e) => `${find(state, e.item)?.title ?? '項目'}（${say(state, e)}、${e.happened}）`).join('、')}。look で読み直してから、必要な分だけ積んでください。今の番号は ${state.seq} です。`,
     );
   }
-  const t = got.state;
-  const was = core.buildView(s, day).statuses;
-  const is = core.buildView(t, day).statuses;
-  const name = (i) => find(t, i)?.title ?? getTitle(t, {item: i});
+  const nextState = got.state;
+  const was = core.buildView(state, day).statuses;
+  const statuses = core.buildView(nextState, day).statuses;
+  const name = (i) =>
+    find(nextState, i)?.title ?? getTitle(nextState, {item: i});
   const lines = got.events.map(
     (e) =>
-      `- ${name(e.item)}: ${say(t, e)}${e.certainty === 'guess' ? '（推測なので状態は変えず、「確かめること」に入る）' : t.late.has(e.id) ? '（もっと新しい出来事が既にあるので、記録には残るが、今の状態は変わらない）' : ''}`,
+      `- ${name(e.item)}: ${say(nextState, e)}${e.certainty === 'guess' ? '（推測なので状態は変えず、「確かめること」に入る）' : nextState.late.has(e.id) ? '（もっと新しい出来事が既にあるので、記録には残るが、今の状態は変わらない）' : ''}`,
   );
-  const moved = t.nodes
-    .filter((n) => was.get(n.id) !== is.get(n.id))
+  const moved = nextState.nodes
+    .filter((n) => was.get(n.id) !== statuses.get(n.id))
     .map(
       (n) =>
-        `- ${n.title}${formatId(n)}: ${was.has(n.id) ? `${core.STATUS_LABELS[was.get(n.id)]} → ` : '新しい項目、'}${core.STATUS_LABELS[is.get(n.id)]}`,
+        `- ${n.title}${formatId(n)}: ${was.has(n.id) ? `${core.STATUS_LABELS[was.get(n.id)]} → ` : '新しい項目、'}${core.STATUS_LABELS[statuses.get(n.id)]}`,
     );
   const text = [
-    a.try
+    request.try
       ? '試しただけで、保存していません。'
       : `積みました（${got.events.length}件）。取り消すなら undo に batch: "${batch}"。`,
     ...truncateList(lines, 30),
     ...(moved.length
       ? ['状態が変わる項目', ...truncateList(moved, 30)]
       : ['状態が変わる項目はありません。']),
-    ...listHints(t, got.events),
-    `seen ${a.try ? s.seq : t.seq}`,
+    ...listHints(nextState, got.events),
+    `seen ${request.try ? state.seq : nextState.seq}`,
   ].join('\n');
-  return {ok: true, text, save: a.try ? null : got.events};
+  return {ok: true, text, save: request.try ? null : got.events};
 }
 
 /**
  * Museの直前の変更を打ち消す出来事を作る。保存は呼び出し側がする。
  * @param {!Array<!core.LedgerEvent>} events
- * @param {!core.State} s
- * @param {*=} a
+ * @param {!core.State} state
+ * @param {*=} request
  * @param {number=} now
  * @return {{ok: boolean, text: string, save?: ?Array<!core.LedgerEvent>}}
  */
-export function undo(events, s, a = {}, now = Date.now()) {
-  if (a.batch) {
-    const es = s.all.filter((e) => isSameBatch(e.batch, a.batch));
-    if (es.length && es.every((e) => s.dead.has(e.id))) {
+export function undo(events, state, request = {}, now = Date.now()) {
+  if (request.batch) {
+    const es = state.all.filter((e) => isSameBatch(e.batch, request.batch));
+    if (es.length && es.every((e) => state.dead.has(e.id))) {
       return {ok: true, text: 'その変更は、もう取り消してあります。'};
     }
   }
-  const u = core.findUndoTarget(s, 'muse');
-  if (!u.ok) {
-    return {ok: false, text: u.message};
+  const target = core.findUndoTarget(state, 'muse');
+  if (!target.ok) {
+    return {ok: false, text: target.message};
   }
-  if (a.batch && !isSameBatch(u.batch, a.batch)) {
+  if (request.batch && !isSameBatch(target.batch, request.batch)) {
     return {
       ok: false,
-      text: `戻していません。直前の変更は "${u.batch}"（${say(s, u.last)}）で、指定と違います。`,
+      text: `戻していません。直前の変更は "${target.batch}"（${say(state, target.last)}）で、指定と違います。`,
     };
   }
   const got = core.addEvents(
     events,
-    [{kind: 'void', item: u.last.item, data: {ids: u.ids}}],
+    [{kind: 'void', item: target.last.item, data: {ids: target.ids}}],
     {
       by: 'Muse',
       certainty: 'record',
       happened: core.getTimestamp(now),
       source: {type: 'chat', ref: 'undo'},
     },
-    {now, start: s},
+    {now, start: state},
   );
   return got.ok
     ? {
         ok: true,
         save: got.events,
-        text: `直前の変更（${u.ids.length}件）を打ち消しました。記録には両方残ります。\n${s.all
-          .filter((e) => u.ids.includes(e.id))
+        text: `直前の変更（${target.ids.length}件）を打ち消しました。記録には両方残ります。\n${state.all
+          .filter((e) => target.ids.includes(e.id))
           .slice(0, 20)
-          .map((e) => `- ${getTitle(s, e)}: ${say(s, e)}`)
+          .map((e) => `- ${getTitle(state, e)}: ${say(state, e)}`)
           .join('\n')}\nseen ${got.state.seq}`,
       }
     : {ok: false, text: got.message};

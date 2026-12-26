@@ -80,22 +80,22 @@ const files = runCommand('git', 'diff', '--no-renames', '--numstat', base, head)
 /**
  * node を動かし、終わりまでの出力を集める。
  * @param {string} cwd
- * @param {!Array<string>} a
+ * @param {!Array<string>} nodeArguments
  * @return {!Promise<{ok: boolean, out: string}>}
  */
-const runNode = (cwd, a) =>
+const runNode = (cwd, nodeArguments) =>
   new Promise((done) => {
-    const p = spawn('node', a, {
+    const child = spawn('node', nodeArguments, {
       cwd,
       env: {...process.env, WRANGLER_SEND_METRICS: 'false'},
     });
     let out = '';
-    for (const s of [p.stdout, p.stderr]) {
+    for (const s of [child.stdout, child.stderr]) {
       s.on('data', (d) => {
         out += d;
       });
     }
-    p.on('exit', (code) => done({ok: code === 0, out}));
+    child.on('exit', (code) => done({ok: code === 0, out}));
   });
 /**
  * 試験のファイルを動かす引数を返す。
@@ -188,11 +188,17 @@ if (deployed.status !== 0) {
  */
 const isLive = async () => {
   try {
-    for (const f of ['core.js', 'app.js', 'remote.js', 'index.html']) {
+    for (const file of [
+      'core.js',
+      'app.js',
+      'remote.js',
+      'index.html',
+      'style.css',
+    ]) {
       if (
         (await (
-          await fetch(`${PRODUCTION_URL}/${f}`, {cache: 'no-store'})
-        ).text()) !== readFileSync(`web/${f}`, 'utf8')
+          await fetch(`${PRODUCTION_URL}/${file}`, {cache: 'no-store'})
+        ).text()) !== readFileSync(`web/${file}`, 'utf8')
       ) {
         return false;
       }
@@ -213,7 +219,7 @@ for (let i = 0; i < 40 && successCount < 3; i++) {
   }
 }
 if (successCount < 3) {
-  const r = runWrangler(
+  const dryResult = runWrangler(
     'rollback',
     previousVersion,
     '--yes',
@@ -221,7 +227,7 @@ if (successCount < 3) {
     `${id} を戻す`,
   );
   exitWithError(
-    `置いた後の確認に通りませんでした。前の版 ${previousVersion} に${r.status === 0 ? '戻しました' : `戻せませんでした。すぐ本人に知らせてください。\n${r.stdout}${r.stderr}`}。`,
+    `置いた後の確認に通りませんでした。前の版 ${previousVersion} に${dryResult.status === 0 ? '戻しました' : `戻せませんでした。すぐ本人に知らせてください。\n${dryResult.stdout}${dryResult.stderr}`}。`,
   );
 }
 const pushed = spawnSync('git', ['push', 'origin', `HEAD:${BRANCH}`], {

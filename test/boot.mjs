@@ -11,7 +11,7 @@ import {tmpdir} from 'node:os';
  * @return {!Promise<*>}
  */
 export async function startServer(port) {
-  const at = `http://localhost:${port}`;
+  const url = `http://localhost:${port}`;
   const dir = mkdtempSync(`${tmpdir()}/book-`);
   const KEY = 'test-key-for-local-only-0123456789';
   let dev;
@@ -38,12 +38,12 @@ export async function startServer(port) {
         log += d;
       });
     }
-    for (let i = 0; ; i++) {
+    for (let attempt = 0; ; attempt++) {
       try {
-        await fetch(`${at}/api/state`);
+        await fetch(`${url}/api/state`);
         return key;
       } catch {
-        if (i > 200) {
+        if (attempt > 200) {
           throw new Error(`起動しない\n${log}`);
         }
         await new Promise((r) => setTimeout(r, 200));
@@ -59,7 +59,7 @@ export async function startServer(port) {
   };
   await start(KEY);
   return {
-    at,
+    at: url,
     KEY,
     dir,
     stop,

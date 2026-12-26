@@ -14,40 +14,40 @@ const MAX_CHANGED_LINES = 150;
  * @return {!Array<string>} 置けない理由。空なら置ける。
  */
 export function findGateProblems(files, {failedBefore, approved = false}) {
-  const no = [];
+  const problems = [];
   const code = files.filter((f) => !/^test\/|\.md$/.test(f.path));
   const size = code.reduce((n, f) => n + f.add + f.del, 0);
   if (!files.some((f) => TEST_PATHS.test(f.path) && f.add)) {
-    no.push('受け入れ確認がない。要望の実例を、先に試験に書く');
+    problems.push('受け入れ確認がない。要望の実例を、先に試験に書く');
   } else if (!failedBefore) {
-    no.push('足した試験が、直す前でも通る。要望の問題を再現していない');
+    problems.push('足した試験が、直す前でも通る。要望の問題を再現していない');
   }
   if (approved) {
-    return no;
+    return problems;
   }
   for (const f of files) {
     if (!FREE_PATHS.test(f.path)) {
-      no.push(`${f.path} は、本人の承認が要る`);
+      problems.push(`${f.path} は、本人の承認が要る`);
     }
   }
   for (const f of files) {
     if (/^test\//.test(f.path) && f.del) {
-      no.push(
+      problems.push(
         `${f.path} の今ある試験を書き換えている。決まりが変わるので、本人の承認が要る`,
       );
     }
   }
   for (const f of files) {
     if (f.path === 'worker/about.js' && f.del) {
-      no.push('Museへの今ある説明を書き換えているので、本人の承認が要る');
+      problems.push('Museへの今ある説明を書き換えているので、本人の承認が要る');
     }
   }
   if (size > MAX_CHANGED_LINES) {
-    no.push(
+    problems.push(
       `大きい（コード${size}行、自動は${MAX_CHANGED_LINES}行まで）。小さく分けるか、本人の承認が要る`,
     );
   }
-  return no;
+  return problems;
 }
 /**
  * 手で書ける返事かどうかを調べる。
