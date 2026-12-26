@@ -212,7 +212,15 @@ try {
   await check(
     '圏外で開いた時: 画面も控えも出る。鍵の入った住所は写しに残らない',
     async () => {
-      await page.evaluate(() => navigator.serviceWorker.ready);
+      assert.ok(
+        await page.evaluate(() =>
+          Promise.race([
+            navigator.serviceWorker.ready.then(() => true),
+            new Promise((r) => setTimeout(() => r(false), 5000)),
+          ]),
+        ),
+        '圏外の用意ができない',
+      );
       await page.goto(`${baseUrl}/#key=${KEY}`);
       await page.reload();
       const kept = await page.evaluate(async () => {
