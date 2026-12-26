@@ -16,7 +16,9 @@ precision mediump sampler2D;
 uniform sampler2D uNoise,uMask;
 uniform vec2 uView;
 uniform vec3 uCam;
-uniform float uTime,uGrow,uLeast,uRatio,uDark,uRim,uCliff;
+uniform float uTime,uGrow,uLeast,uRatio,uDark,uRim;
+/* 崖があるか、崖を置く高さ、縮尺 */
+uniform vec3 uCliff;
 uniform vec3 uLand,uBank,uStone,uShallow,uDeep,uLight,uRock;
 uniform vec4 uRing;
 `;
@@ -68,31 +70,32 @@ vec3 rockAt(vec2 w,float v){
 void main(){
   vec2 px=vec2(gl_FragCoord.x,uView.y*uRatio-gl_FragCoord.y)/uRatio;
   vec2 w=(px-uCam.xy)/uCam.z;
+  vec2 c=(w-vec2(0.,uCliff.y))/uCliff.z;
   vec2 m=texture(uMask,vec2(px.x,uView.y-px.y)/uView).rg;
   float bed=m.g*m.g*64.-uRim;
   float wet=m.r*m.r*64.-2.;
-  if(uCliff>.5&&w.y<${LIP}){
-    wet=max(wet,(${SHORE}+6.*sin(w.x/61.)+3.*sin(w.x/23.+1.)-w.y)*uCam.z);
+  if(uCliff.x>.5&&c.y<${LIP}){
+    wet=max(wet,(${SHORE}+6.*sin(c.x/61.)+3.*sin(c.x/23.+1.)-c.y)*uCam.z*uCliff.z);
   }
   vec4 grain=texture(uNoise,w/210.);
   vec3 col=uLand*(.97+.06*grain.r);
-  float edge=w.x/170.;
+  float edge=c.x/170.;
   float foot=${FOOT}+20.*(texture(uNoise,vec2(edge,.2)).r-.5);
   float lip=${LIP}+7.*(texture(uNoise,vec2(edge,.7)).r-.5);
-  if(uCliff<.5){
+  if(uCliff.x<.5){
     foot=lip=-1e6;
   }
-  if(w.y<foot+26.){
-    if(w.y>lip&&w.y<foot){
-      col=rockAt(w,(w.y-lip)/(foot-lip));
-    }else if(w.y>=foot){
+  if(c.y<foot+26.){
+    if(c.y>lip&&c.y<foot){
+      col=rockAt(c,(c.y-lip)/(foot-lip));
+    }else if(c.y>=foot){
       /* 崖が土に落とす影 */
-      col*=1.-.42*exp(-(w.y-foot)/9.);
+      col*=1.-.42*exp(-(c.y-foot)/9.);
     }else{
-      col*=.93+.14*smoothstep(8.,0.,lip-w.y);
+      col*=.93+.14*smoothstep(8.,0.,lip-c.y);
     }
   }
-  if(bed>-uRim+.4&&w.y>foot-30.){
+  if(bed>-uRim+.4&&c.y>foot-30.){
     /* 掘れた川底。左上から光が来るので、上と左の壁が影になる */
     vec2 toward=vec2(dFdx(bed),-dFdy(bed))*uRatio;
     float turn=dot(toward,vec2(.55,.83))/max(length(toward),.3);
@@ -157,8 +160,9 @@ out float vHalf,vSeed,vKind;
 void main(){
   vSpot=aFall.zw;vHalf=aFall.y;vSeed=aSeed.x;vKind=aSeed.y;
   vec2 w=vKind<.5
-    ?vec2(aFall.x+vSpot.x*vHalf*1.7,mix(${LIP}-9.,${FOOT}+6.,vSpot.y))
-    :vec2(aFall.x+vSpot.x*vHalf*2.1,${FOOT}+vSpot.y*25.);
+    ?vec2(vSpot.x*vHalf*1.7,mix(${LIP}-9.,${FOOT}+6.,vSpot.y))
+    :vec2(vSpot.x*vHalf*2.1,${FOOT}+vSpot.y*25.);
+  w=vec2(aFall.x,uCliff.y)+w*uCliff.z;
   vec2 px=w*uCam.z+uCam.xy;
   gl_Position=vec4((px/uView*2.-1.)*vec2(1.,-1.),0.,1.);
 }`;
@@ -450,7 +454,7 @@ export function createSurface(canvas) {
     },
     /**
      * 1こま描く。
-     * @param {{camera: {x: number, y: number, z: number}, wide: number, high: number, ratio: number, time: number, colors: *, ring: *, isFresh: boolean, hasCliff: boolean, bank: number}} scene isFresh は、形かカメラが変わったかどうか。bank は岸の幅。0なら、寄り具合で決める。
+     * @param {{camera: {x: number, y: number, z: number}, wide: number, high: number, ratio: number, time: number, colors: *, ring: *, isFresh: boolean, hasCliff: boolean, top: number, tall: number, bank: number}} scene isFresh は、形かカメラが変わったかどうか。top と tall は、崖を置く高さと縮尺。bank は岸の幅。0なら、寄り具合で決める。
      */
     draw({
       camera,
@@ -462,6 +466,8 @@ export function createSurface(canvas) {
       ring,
       isFresh,
       hasCliff,
+      top,
+      tall,
       bank,
     }) {
       if (glass.isContextLost() || !given) {
@@ -478,7 +484,7 @@ export function createSurface(canvas) {
         glass.uniform1f(spots.uTime, time);
         glass.uniform1f(spots.uRatio, ratio);
         glass.uniform1f(spots.uRim, rim);
-        glass.uniform1f(spots.uCliff, hasCliff ? 1 : 0);
+        glass.uniform3f(spots.uCliff, hasCliff ? 1 : 0, top, tall);
         glass.uniform1f(spots.uGrow, grow);
         glass.uniform1f(spots.uLeast, 2 / camera.z);
         glass.uniform1f(spots.uDark, colors.isDark ? 1 : 0);

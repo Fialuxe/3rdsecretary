@@ -8,6 +8,7 @@ import * as core from './core.js';
 import {round} from './ground.js';
 import {findPerson, listNames} from './people.js';
 import {getGate, isYours} from './river.js';
+import {CLIFF} from './surface.js';
 
 /** 札の中の水たまり。真ん中までの幅は、style.css の札の余白と合わせる。 */
 const POOL_INSET = 17;
@@ -17,6 +18,10 @@ const MOST_POOL = 13;
 const PITCH = 8;
 const CLEAR = 3;
 const MOST_CELLS = 40000;
+/** 滝の番号と、滝の縮尺。いちばん上の池へ、じかに落とす。 */
+const FALL = '~';
+const TALL = 0.5;
+const toFallTop = (highest) => highest - 2 - CLIFF.foot * TALL;
 
 /**
  * @typedef {{x: number, y: number, w: number, h: number}} Box
@@ -80,7 +85,8 @@ export function arrangeHandovers(state, view, places, isPlaced) {
       .filter((link) => link.from === node.id)
       .map((link) => core.findItem(state, link.to))
       .find((next) => next && !core.isClosed(state, next));
-  const columns = places.slice(0, -1).map(({name, items}) => {
+  const columns = places.slice(0, -1).map((place) => {
+    const {items} = place;
     const own = new Set(items.map((node) => node.id));
     const out = [];
     const add = (node) => {
@@ -112,7 +118,7 @@ export function arrangeHandovers(state, view, places, isPlaced) {
         }
       }
     }
-    return {name, items: out};
+    return {...place, items: out};
   });
   // 今できるものを先に。まだ先のものは、しまった数に入る
   const isNow = (node) => findHolder(state, view, node) !== null;
@@ -342,9 +348,13 @@ function findWays(ponds, stops, edges) {
   for (const [from, list] of sources) {
     const stop = stops.find((other) => other.id === from);
     const pond = ponds.find((other) => other.id === from);
+    const isFall = from === FALL;
     const middle = stop
       ? toPool(stop)
-      : {x: pond.box.x + pond.box.w / 2, y: pond.box.y + pond.box.h / 2};
+      : pond && {
+          x: pond.box.x + pond.box.w / 2,
+          y: pond.box.y + pond.box.h / 2,
+        };
     // 用事から出る水は、必ず水門を通る
     const mouth = stop
       ? {
@@ -352,13 +362,21 @@ function findWays(ponds, stops, edges) {
           y: stop.isUp ? stop.box.y - 7 : stop.box.y + stop.box.h + 7,
         }
       : middle;
-    const start = toCell(mouth);
-    const own = stop ? 0 : numbers.get(from);
+    // 滝は、行き先にいちばん近い所へ落ちる
+    const starts = isFall
+      ? Array.from(
+          {length: columns},
+          (_, column) => toCell({x: left, y: top + 40}) + column,
+        )
+      : [toCell(mouth)];
+    const own = pond ? numbers.get(from) : 0;
     const costs = new Float64Array(zones.length).fill(Infinity);
     const before = new Int32Array(zones.length).fill(-1);
     const queue = new Queue();
-    costs[start] = 0;
-    queue.add(0, start);
+    for (const start of starts) {
+      costs[start] = 0;
+      queue.add(0, start);
+    }
     for (let next = queue.take(); next; next = queue.take()) {
       const [cost, cell] = next;
       if (cost > costs[cell]) {
@@ -406,9 +424,11 @@ function findWays(ponds, stops, edges) {
       }
       cells.reverse();
       const key = `${from}\n${to}`;
-      if (cells[0] !== start) {
-        // 囲まれていて道がなければ、まっすぐ結ぶ
-        ways.set(key, [middle, end]);
+      if (!starts.includes(cells[0])) {
+        // 囲まれていて道がなければ、まっすぐ結ぶ。滝は結ばない
+        if (!isFall) {
+          ways.set(key, [middle, end]);
+        }
         continue;
       }
       const corners = cells.filter((cell, index) => {
@@ -418,7 +438,7 @@ function findWays(ponds, stops, edges) {
         );
       });
       ways.set(key, [
-        middle,
+        isFall ? toPoint(cells[0]) : middle,
         ...(stop ? [mouth] : []),
         ...corners.map(toPoint),
         end,
@@ -458,9 +478,23 @@ export function buildRelay(
   view,
   {people, tasks, pairs, toPondId, countBehind, isHolding},
 ) {
-  const edges = listHandovers(state, view, {people, tasks, pairs});
   const mine = people.get('');
   const centerOf = (box) => box.y + box.h / 2;
+  // 滝は今。今その番の人と、わたしへ落ちる。下にいる人の水は、わたしから渡ったもの
+  const falls = [...people]
+    .filter(
+      ([name, box]) =>
+        isHolding(name) && (!name || centerOf(box) < centerOf(mine)),
+    )
+    .map(([name]) => ({from: FALL, to: `@${name}`, isWet: true}));
+  const edges = [
+    ...falls,
+    ...listHandovers(state, view, {people, tasks, pairs}),
+  ];
+  const highest = Math.min(
+    ...[...people.values(), ...tasks.values()].map((box) => box.y),
+  );
+  const top = toFallTop(highest);
   const findBox = (id) =>
     id.startsWith('@') ? people.get(id.slice(1)) : tasks.get(id);
   const stops = [...tasks].map(([id, box]) => {
@@ -522,21 +556,31 @@ export function buildRelay(
   return {
     river: {
       pools,
-      channels: edges.map(({from, to, isWet}) => ({
-        from: toId(from),
-        to: toId(to),
-        when: 'relay',
-        isWet,
-        isOff: false,
-        isFall: false,
-        isFree: from.startsWith('@'),
-        half: isWet ? 4 : 3.2,
-        points: [],
-        line: soften(lastWays.get(`${from}\n${to}`)),
-      })),
-      lake: {left: 0, right: 0, top: 0},
+      channels: edges.flatMap(({from, to, isWet}) => {
+        const way = lastWays.get(`${from}\n${to}`);
+        const isFall = from === FALL;
+        return way
+          ? [
+              {
+                from: isFall ? '' : toId(from),
+                to: toId(to),
+                when: 'relay',
+                isWet,
+                isOff: false,
+                isFall,
+                isFree: from.startsWith('@'),
+                half: isWet ? 4 : 3.2,
+                points: [],
+                line: soften(way),
+              },
+            ]
+          : [];
+      }),
+      lake: {left: -4000, right: 4000, top: 0},
       loose: null,
-      hasCliff: false,
+      hasCliff: true,
+      top,
+      tall: TALL,
     },
     leaning: new Set(stops.filter((stop) => stop.isRight).map(({id}) => id)),
   };

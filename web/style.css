@@ -1661,7 +1661,8 @@ body:not([data-map='people']) .map-tools #person-button + #legend-button {
   inset: 0;
 }
 body[data-map='river'] .minimap,
-body:not([data-map='river']) :is(.river-names, .lake-name),
+body:not([data-map='river']) .river-names,
+body:not([data-map='river'], [data-map='people']) .lake-name,
 body:is([data-map='free'], [data-map='path']) .board .water {
   display: none;
 }

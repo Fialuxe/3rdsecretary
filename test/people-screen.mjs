@@ -200,10 +200,11 @@ try {
       const before = await gapOf(person(phone, '甲さん'), mail);
       const other = await gapOf(person(phone, '乙山'), person(phone, '丙川'));
       const from = await centerOf(person(phone, '甲さん'));
-      await carry(from, {x: from.x - 60, y: from.y + 4});
+      // 隣の人に当たらない、空いた上へ
+      await carry(from, {x: from.x + 4, y: from.y - 40});
       const now = await centerOf(person(phone, '甲さん'));
       assert.ok(
-        Math.hypot(now.x - from.x + 60, now.y - from.y - 4) < 3,
+        Math.hypot(now.x - from.x - 4, now.y - from.y + 40) < 3,
         JSON.stringify([from, now]),
       );
       assert.deepEqual(await gapOf(person(phone, '甲さん'), mail), before);
@@ -212,7 +213,7 @@ try {
       await phone.click('#toast button');
       const back = await centerOf(person(phone, '甲さん'));
       assert.ok(Math.hypot(back.x - from.x, back.y - from.y) < 2);
-      await carry(from, {x: from.x - 30, y: from.y + 4});
+      await carry(from, {x: from.x + 4, y: from.y - 20});
       assert.deepEqual(
         await gapOf(person(phone, '乙山'), person(phone, '丙川')),
         other,
@@ -350,6 +351,9 @@ try {
       assert.ok(Math.hypot(end.x - start.x, end.y - start.y) < 60);
       await own.click('#toast button');
       await card(own, 'rent').waitFor();
+      // 川と同じ向き: 上が今。今その番の人は、わたしより上にいる
+      assert.ok((await centerOf(person(own, '甲さん'))).y < start.y);
+      assert.ok(await own.locator('.lake-name').isVisible(), '「今」がない');
       await own.context().close();
     },
   );

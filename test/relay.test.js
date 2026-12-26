@@ -123,6 +123,12 @@ test('水は、用事の名前の上を通らない', () => {
     countBehind: () => 1,
     isHolding: (name) => name !== '乙さん',
   });
+  // 滝は、わたしと、上にいて今その番の人にだけ落ちる
+  assert.ok(river.hasCliff);
+  assert.deepEqual(
+    river.channels.filter((c) => c.isFall).map((c) => c.to),
+    ['near/'],
+  );
   assert.equal(river.pools.get('near/乙さん').fill, 0);
   assert.equal(river.pools.get('near/甲さん').fill, 1);
   for (const {from, to, line} of river.channels) {

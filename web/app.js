@@ -25,6 +25,7 @@ import {buildPath, layoutPath, listGoals, traceStop} from './path.js';
 import {
   CARD,
   PERSON,
+  SKY,
   findFreeShift,
   findPerson,
   findSamePerson,
@@ -582,6 +583,7 @@ function setMapMode(mode) {
   cameras[mapMode] = {camera, hasFitted};
   mapMode = mode;
   ({camera, hasFitted} = cameras[mode] ?? {camera, hasFitted: false});
+  isArriving = true;
   localStore.set('map-view', mode);
   showMapMode();
   drawMap();
@@ -1547,10 +1549,10 @@ function fitMap() {
     return applyCamera();
   }
   const left = Math.min(...boxes.map((p) => p.x));
-  const top = Math.min(...boxes.map((p) => p.y));
+  const isPeople = mapMode === 'people';
+  const top = Math.min(...boxes.map((p) => p.y)) - (isPeople ? SKY : 0);
   const width = Math.max(...boxes.map((p) => p.x + p.w)) - left;
   const height = Math.max(...boxes.map((p) => p.y + p.h)) - top;
-  const isPeople = mapMode === 'people';
   const scale = Math.max(
     isPeople ? MIN_ZOOM : NEAR_ZOOM.least,
     Math.min(
@@ -1563,7 +1565,7 @@ function fitMap() {
   camera = {
     z: scale,
     x: Math.max(10, (board.clientWidth - width * scale) / 2) - left * scale,
-    y: (isPeople ? space / 2 : 28) - top * scale,
+    y: (isPeople ? Math.min(20, space / 2) : 28) - top * scale,
   };
   applyCamera();
 }
@@ -2251,7 +2253,9 @@ function describeWhen(node) {
 /** 人の地図に出ている人の番号と名前。だれの近くでもない所の名前は空。 */
 let personNames = new Map();
 /** まだ自分で置いていないものの置き場所。開き直しても同じ所に出す。 */
-const autoSpots = localStore.get('near-spots') ?? {};
+let autoSpots = localStore.get('near-spots') ?? {};
+/** 人の画面を開いたところか。番が変わっていたら、この時だけ並べ直す。 */
+let isArriving = true;
 const toAutoId = (id) => (isClose ? `close-${id}` : id);
 /**
  * タスクがなくても地図に残す人。足した人と、置き場所を決めた人。
@@ -2278,10 +2282,39 @@ function computePeople() {
   // 引いた時と寄った時では、札の数が違う。自動の置き場所は別々に覚える
   const {places, mine} = groupByPerson(state, view, listKept());
   const all = [...places, mine];
+  const holding = new Map(
+    all.map((place) => [
+      place.name,
+      place.items.some((node) => getGate(state, view, node) === 'other'),
+    ]),
+  );
+  holding.set(
+    '',
+    all.some(({items}) =>
+      items.some((node) => isYours(getGate(state, view, node))),
+    ),
+  );
+  // 番が変わっていたら、開いた時だけ並べ直す。見ている間と、本人が置いた後は動かさない
+  const turn = all
+    .filter(({name}) => name && holding.get(name))
+    .map(({name}) => name)
+    .toSorted()
+    .join('\n');
+  if (isArriving) {
+    isArriving = false;
+    const isOwn = all.some(
+      ({name}) => store.places[toSpotId('near', toPersonKey(name))],
+    );
+    if (!isOwn && localStore.get('near-turn') !== turn) {
+      autoSpots = {};
+      hasFitted = false;
+      localStore.set('near-turn', turn);
+    }
+  }
   const handovers = arrangeHandovers(
     state,
     view,
-    all,
+    all.map((place) => ({...place, isUp: !!holding.get(place.name)})),
     (id) => !!store.places[toTaskSpotId(id, '')],
   );
   const shape = layoutPeople(handovers.places, {
@@ -2327,7 +2360,7 @@ function computePeople() {
   const owners = new Map(
     all.flatMap(({name, items}) => items.map((node) => [node.id, name])),
   );
-  return {all, owners, pairs: handovers.pairs, ...shape};
+  return {all, owners, holding, pairs: handovers.pairs, ...shape};
 }
 /**
  * 人の真ん中から札の真ん中までの線を返す。
@@ -2370,19 +2403,8 @@ function isBeside(center, spot, name) {
  * 人の地図を描く。人もタスクも、好きな所に動かせる。
  */
 function drawPeople() {
-  const {all, owners, pairs, people, tasks, folds, counts} = computePeople();
-  const holding = new Map(
-    all.map(({name, items}) => [
-      name,
-      items.some((node) => getGate(state, view, node) === 'other'),
-    ]),
-  );
-  holding.set(
-    '',
-    all.some(({items}) =>
-      items.some((node) => isYours(getGate(state, view, node))),
-    ),
-  );
+  const {all, owners, holding, pairs, people, tasks, folds, counts} =
+    computePeople();
   const relay = buildRelay(state, view, {
     people: new Map(
       all.map(({name}) => [
@@ -3264,6 +3286,7 @@ function switchTab(nextTab, id = null) {
   }
   held = null;
   heldPlan = null;
+  isArriving = true;
   projectId = id;
   planOffset = 0;
   if (panel) {
@@ -4431,7 +4454,7 @@ function renderHelp() {
     `<div class="legend-row"><span class="node ${c}"></span><p>${t}</p></div>`;
   return [
     '使い方',
-    `${mapMode === 'river' ? '<p>上の滝が今、下の大きい水たまりが行き先。終わった所まで水が流れています。黄色い水門はあなたの番、赤紫の水門は相手の番。乾いた川底は、まだ先です。</p><p>大きい水たまりほど、先で多くの用事が待っています。押すと、聞くことが1つ出ます。答えると、水が進みます。</p><p>土を2回続けて押すと、穴が掘れて、新しい用事になります。水たまりの上と下の丸を引くと、水が伸びます。土の上で離すと次の用事ができ、別の水たまりで離すとつながります。長く押すと動かせます。</p>' : ''}${mapMode === 'people' ? '<p>水は、今その用事を持っている人の池から出て、水門で止まっています。乾いた川底は、水門が開いた後に行く所です。黄色い水門はあなたの番、赤紫は相手の番。</p><p>待っているタスクは相手の近く、自分の番のタスクは自分の近くにあります。人を押すと、その人のタスクが出ます。</p><p>長く押すと動かせます。別の人の近くに置くと、その人とのタスクになります。</p>' : ''}${mapMode === 'free' ? '<p>つまむと、締切、次にやること、項目の順に近づきます。山は締切で、高い所ほど同じ日に重なっています。</p><p>長く押すと動かせます。別の項目に重ねるとその中に入り、上に出ている名前に重ねるとそこへ出ます。</p><p>札の下の丸から線を引いて、次の札につなぎます。何もない所で離すと、次の札ができます。線の先をつかんで捨てると、外れます。</p>' : ''}${mapMode === 'path' ? '<p>上が今、下が行き先。矢印の元が終わると、先へ進めます。項目を押すと、その前と先だけが残ります。金色の帯は、決める所。矢印の上の言葉は、その道に進む条件です。</p><p>札の下の丸から線を引いて、次の札につなぎます。何もない所で離すと、次の札ができます。線の先をつかんで捨てると、外れます。</p>' : `<p>2本の指で移動、つまんで拡大。${mapMode === 'river' ? '' : '空いている所を2回続けて押すと、そこに作れます。'}</p>`}${mapMode === 'river' ? '' : `<h3>札の色</h3>${renderLegendRow('ready', `${mapMode === 'people' ? '下が黄色' : '塗りつぶし'}: 今できる`)}${renderLegendRow('wait', `${mapMode === 'people' ? '下が赤紫' : '太い枠'}: 返事を待っている`)}${renderLegendRow('theirs', '点線: ほかの人の番か、担当が決まっていない')}${renderLegendRow('rest', '細い枠: まだ先。前のものが終わると始められる')}${renderLegendRow('block', '破線: 使えない時間')}${renderLegendRow('is-stale ready', `灰色: ${core.LIMIT_DAYS.stale}日以上、動きがない`)}${renderLegendRow('rest is-top', '黄色い印: 最優先')}`}`,
+    `${mapMode === 'river' ? '<p>上の滝が今、下の大きい水たまりが行き先。終わった所まで水が流れています。黄色い水門はあなたの番、赤紫の水門は相手の番。乾いた川底は、まだ先です。</p><p>大きい水たまりほど、先で多くの用事が待っています。押すと、聞くことが1つ出ます。答えると、水が進みます。</p><p>土を2回続けて押すと、穴が掘れて、新しい用事になります。水たまりの上と下の丸を引くと、水が伸びます。土の上で離すと次の用事ができ、別の水たまりで離すとつながります。長く押すと動かせます。</p>' : ''}${mapMode === 'people' ? '<p>上の滝が今、下が先。水は、今その用事を持っている人へ落ち、水門で止まっています。乾いた川底は、水門が開いた後に行く所です。黄色い水門はあなたの番、赤紫は相手の番。</p><p>待っているタスクは相手の近く、自分の番のタスクは自分の近くにあります。人を押すと、その人のタスクが出ます。</p><p>長く押すと動かせます。別の人の近くに置くと、その人とのタスクになります。</p>' : ''}${mapMode === 'free' ? '<p>つまむと、締切、次にやること、項目の順に近づきます。山は締切で、高い所ほど同じ日に重なっています。</p><p>長く押すと動かせます。別の項目に重ねるとその中に入り、上に出ている名前に重ねるとそこへ出ます。</p><p>札の下の丸から線を引いて、次の札につなぎます。何もない所で離すと、次の札ができます。線の先をつかんで捨てると、外れます。</p>' : ''}${mapMode === 'path' ? '<p>上が今、下が行き先。矢印の元が終わると、先へ進めます。項目を押すと、その前と先だけが残ります。金色の帯は、決める所。矢印の上の言葉は、その道に進む条件です。</p><p>札の下の丸から線を引いて、次の札につなぎます。何もない所で離すと、次の札ができます。線の先をつかんで捨てると、外れます。</p>' : `<p>2本の指で移動、つまんで拡大。${mapMode === 'river' ? '' : '空いている所を2回続けて押すと、そこに作れます。'}</p>`}${mapMode === 'river' ? '' : `<h3>札の色</h3>${renderLegendRow('ready', `${mapMode === 'people' ? '下が黄色' : '塗りつぶし'}: 今できる`)}${renderLegendRow('wait', `${mapMode === 'people' ? '下が赤紫' : '太い枠'}: 返事を待っている`)}${renderLegendRow('theirs', '点線: ほかの人の番か、担当が決まっていない')}${renderLegendRow('rest', '細い枠: まだ先。前のものが終わると始められる')}${renderLegendRow('block', '破線: 使えない時間')}${renderLegendRow('is-stale ready', `灰色: ${core.LIMIT_DAYS.stale}日以上、動きがない`)}${renderLegendRow('rest is-top', '黄色い印: 最優先')}`}`,
   ];
 }
 /**

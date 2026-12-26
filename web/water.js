@@ -149,6 +149,12 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
     wake();
   });
 
+  /**
+   * 崖のまわりの高さを、今の場面の土の座標にする。
+   * @param {number} y
+   * @return {number}
+   */
+  const toLand = (y) => (river.top ?? 0) + y * (river.tall ?? 1);
   const keyOf = (c) => `${c.from}|${c.to}|${c.when}`;
 
   /**
@@ -162,7 +168,8 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
         now < goal
           ? Math.min(goal, now + rate * step)
           : Math.max(goal, now - rate * step);
-      isMoving ||= next !== goal;
+      // 着いたこまも描く。描かずに止まると、水が少し残って見える
+      isMoving ||= now !== goal;
       return next;
     };
     for (const pool of river.pools.values()) {
@@ -229,12 +236,12 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
    */
   function carryLine(channel, from, to) {
     const ends = [channel.from, channel.to].filter((id) => held?.ids.has(id));
-    if (!ends.length || !from || !to) {
+    if (!ends.length || !to) {
       return channel.line;
     }
     return ends.length > 1
       ? channel.line.map(({x, y}) => ({x: x + held.x, y: y + held.y}))
-      : wander([from, to], keyOf(channel), 4);
+      : wander([from ?? channel.line[0], to], keyOf(channel), 4);
   }
 
   /**
@@ -252,7 +259,9 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
       now.line = channel.line && carryLine(channel, from, to);
       now.line ||= smooth(
         [
-          from ? {x: from.x, y: from.y + from.r * 0.6} : {x: to.x, y: SPRING_Y},
+          from
+            ? {x: from.x, y: from.y + from.r * 0.6}
+            : {x: to.x, y: toLand(SPRING_Y)},
           ...mid,
           {x: to.x, y: to.y - to.r * 0.4},
         ],
@@ -435,13 +444,14 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
         !springs.has(mouth)
       ) {
         springs.add(mouth);
+        const tall = river.tall ?? 1;
         const half = channel.half + 13;
         const {x} = channel.line ? channel.line[0] : to;
         const spring = {
           id: mouth,
           x,
-          y: SPRING_Y,
-          r: half + 6,
+          y: toLand(SPRING_Y),
+          r: (half + 6) * tall,
           wide: 1.25,
         };
         addBlob(bed, {...spring, power: 0});
@@ -449,8 +459,11 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
         // 海から落ち口までの、短い流れ
         addRibbon(
           ribbons,
-          [CLIFF.shore - 36, CLIFF.shore, CLIFF.lip].map((y) => ({x, y})),
-          {half, reach: 1, isTip: false, powerAt: () => 0.7, seed},
+          [CLIFF.shore - 36, CLIFF.shore, CLIFF.lip].map((y) => ({
+            x,
+            y: toLand(y),
+          })),
+          {half: half * tall, reach: 1, isTip: false, powerAt: () => 0.7, seed},
         );
         for (const kind of [0, 1]) {
           const corners = kind
@@ -553,16 +566,16 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
       return;
     }
     const {left, right} = river.lake;
-    plain.fillRect(left, -2000, right - left, CLIFF.shore + 2000);
+    plain.fillRect(left, -2000, right - left, toLand(CLIFF.shore) + 2000);
     for (const channel of river.channels.filter(
       (x) => !x.from && x.isWet && x.isFall !== false,
     )) {
       const {x} = channel.line ? channel.line[0] : pools.get(channel.to);
       plain.fillRect(
         x - channel.half - 9,
-        CLIFF.shore,
+        toLand(CLIFF.shore),
         channel.half * 2 + 18,
-        SPRING_Y - CLIFF.shore,
+        toLand(SPRING_Y) - toLand(CLIFF.shore),
       );
     }
   }
@@ -717,7 +730,7 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
   lakeName.textContent = '今';
   names.before(lakeName);
   const placeLakeName = () => {
-    const shore = camera.y + CLIFF.shore * camera.z;
+    const shore = camera.y + toLand(CLIFF.shore) * camera.z;
     lakeName.hidden = shore < 20 || !river.pools.size;
     lakeName.style.transform = `translateY(${Math.max(2, shore - 42)}px)`;
   };
@@ -725,6 +738,9 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
   function placeNames() {
     if (scene !== 'river') {
       placedAt = {...camera};
+      if (scene === 'people') {
+        placeLakeName();
+      }
       return;
     }
     const taken = [];
@@ -868,6 +884,8 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
     } else if (isMoved && scene === 'river') {
       names.style.transform = `translate(${camera.x - placedAt.x}px,${camera.y - placedAt.y}px)`;
       placeLakeName();
+    } else if (isMoved && scene === 'people') {
+      placeLakeName();
     }
     if (isFresh) {
       drawGates(sharp);
@@ -885,6 +903,8 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
         colors,
         isFresh,
         hasCliff: river.hasCliff !== false,
+        top: river.top ?? 0,
+        tall: river.tall ?? 1,
         bank: river.bank ?? 0,
         ring: {x: ring.x, y: ring.y, age, power: age < 1.2 ? 1 : 0},
       });

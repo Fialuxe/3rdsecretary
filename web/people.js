@@ -7,7 +7,7 @@ import * as core from './core.js';
 
 /**
  * 1人と、わたしとの間にあるタスク。theirs は、その人の側にあるもの全部。name が空の時は、わたしだけのもの。
- * @typedef {{name: string, items: !Array<!core.Node>, theirs: !Array<!core.Node>, nowCount?: number}} Place
+ * @typedef {{name: string, items: !Array<!core.Node>, theirs: !Array<!core.Node>, nowCount?: number, isUp?: boolean}} Place
  */
 
 /** 名前の後ろに付く呼び方。付けても付けなくても、同じ人とみなす。 */
@@ -355,6 +355,8 @@ export function listLikely(state, place) {
 /** 札と人の大きさ。札は style.css の .node、人は .person と同じ。 */
 export const CARD = {w: 168, h: 76};
 export const PERSON = {w: 140, h: 88};
+/** いちばん上の人の上に置く、滝と崖の高さ。 */
+export const SKY = 96;
 const GAP = 14;
 const ROW = CARD.h + GAP;
 const COLUMN = CARD.w + 24;
@@ -363,7 +365,7 @@ const SHOWN_NEAR = 5;
 /** 札を、その人からどこまで離して置くか。 */
 const REACH = ROW * 7;
 /** 札の題が2行と日付まで読める、いちばん小さい大きさ。 */
-const READABLE = 0.5;
+const READABLE = 0.46;
 /** 人のかたまりと、次のかたまりの間。 */
 const CLUSTER_GAP = 40;
 /**
@@ -412,7 +414,7 @@ function* listSlots(name, toward, sides) {
 }
 /**
  * 初めの置き場所。わたしを真ん中に、人を上と下へ、画面にいちばん大きく収まる列の数で並べる。
- * @param {!Array<{name: string, count: number}>} clusters わたしのほかの人と、札の数。
+ * @param {!Array<{name: string, count: number, isUp: boolean}>} clusters わたしのほかの人と、札の数。isUp は、今その人の番か。
  * @param {number} own わたしだけの札の数。
  * @param {{width: number, height: number}} screen
  * @return {{people: !Map<string, {x: number, y: number}>, sides: number, scale: number}}
@@ -426,14 +428,16 @@ function arrangePeople(clusters, own, screen) {
       Math.max(PERSON.h, Math.ceil(own / (sides * 2)) * ROW) / 2 + CLUSTER_GAP;
     const ends = new Map();
     const people = new Map([['', {x: 0, y: 0}]]);
-    for (const {name, count} of clusters) {
+    for (const {name, count, isUp} of clusters) {
       // わたしに近い所から埋める
       let spot = null;
       for (let column = 0; column < columns; column++) {
         const x = (column - (columns - 1) / 2) * COLUMN;
         for (const side of [-1, 1]) {
           const end = ends.get(`${column}${side}`) ?? half;
-          const cost = end + Math.abs(x) * 0.3;
+          // 今その番の人は滝の側。水が、いつも上から下へ流れる
+          const isWrong = isUp !== side < 0;
+          const cost = end + Math.abs(x) * 0.3 + (isWrong ? 2.5 * ROW : 0);
           if (!spot || cost < spot.cost) {
             spot = {key: `${column}${side}`, x, side, end, cost};
           }
@@ -451,7 +455,7 @@ function arrangePeople(clusters, own, screen) {
     );
     const scale = Math.min(
       screen.width / width,
-      screen.height / (top + bottom),
+      screen.height / (top + bottom + SKY),
     );
     if (!best || scale > best.scale) {
       best = {people, sides, scale};
@@ -481,7 +485,7 @@ function arrangePeople(clusters, own, screen) {
 export function layoutPeople(places, options) {
   // 文字が読める大きさで全員が入るまで、出す札を減らす。寄った時は、多く出す
   const plan = (limit, own) =>
-    places.map(({name, items, nowCount = Infinity}) => {
+    places.map(({name, items, isUp = false, nowCount = Infinity}) => {
       const isMine = !name;
       // 引いて見ている時は、わたしだけのものは、今できるものだけ
       const most = isMine
@@ -498,7 +502,14 @@ export function layoutPeople(places, options) {
       const hidden = items.length - shown.length;
       // 引いて見ている時は「ほか」の札を置かず、しまった数を人の所に出す
       const isFolded = hidden > 0 && options.isClose;
-      return {name, shown, hidden, isFolded, count: shown.length + +isFolded};
+      return {
+        name,
+        isUp,
+        shown,
+        hidden,
+        isFolded,
+        count: shown.length + +isFolded,
+      };
     });
   const arrange = (list) =>
     arrangePeople(list.slice(0, -1), list.at(-1).count, options);
