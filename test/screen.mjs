@@ -1025,6 +1025,116 @@ try {
       await phone.click('#panel-close');
     },
   );
+  const setup = await fetch(`${baseUrl}/api/add`, {
+    method: 'POST',
+    headers: {authorization: `Bearer ${KEY}`},
+    body: JSON.stringify({
+      batch: 'forget-setup',
+      happened: core.getTimestamp(),
+      ops: [
+        ...(await saved()).nodes.map((n) => ({
+          kind: 'drop',
+          item: n.id,
+          data: {},
+        })),
+        ...[
+          ['study', '企画', null, 'task'],
+          ['idea1', '考え1', 'study', 'wish'],
+          ['idea2', '考え2', 'study', 'wish'],
+          ['tidy', '片付け', null, 'task'],
+          ['tidy1', '棚を拭く', 'tidy', 'task'],
+          ['tidy2', '紙を捨てる', 'tidy', 'task'],
+          ['tidy3', '床を掃く', 'tidy', 'task'],
+        ].map(([item, title, into, kind]) => ({
+          kind: 'make',
+          item,
+          data: {title, in: into, kind, owner: '本人'},
+        })),
+        {kind: 'by', item: 'tidy2', data: {day: day(5)}},
+      ],
+    }),
+  });
+  assert.ok((await setup.clone().json()).ok !== false, await setup.text());
+  const lost = await open({viewport: {width: 360, height: 640}});
+  await lost.goto(`${baseUrl}/#key=${KEY}`);
+  await lost.waitForSelector('#page .item-row >> text=紙を捨てる');
+  const read = () => lost.innerText('#page');
+  await check(
+    '注意が逸れた時: 1件ずつ見ていて、何件目かが分かり、前のものに戻れる',
+    async () => {
+      await lost.click('text=1つずつ見る');
+      const first = await lost.innerText('.one h2');
+      assert.match(await read(), /3件中の1件目/);
+      await lost.click('text=ほかのものを見る');
+      assert.match(await read(), /3件中の2件目/);
+      await lost.click('text=前のものへ');
+      assert.equal(await lost.innerText('.one h2'), first);
+      await lost.click('text=全部見る');
+      await lost.waitForSelector('.three-columns');
+    },
+  );
+  await check(
+    '注意が逸れた時: 予定が空でも、今できることが3件あると言う。プロジェクトの札は、中の件数と締切を隠さない',
+    async () => {
+      await lost.click('[data-tab=plan]');
+      await lost.click('[data-action="span:1"]');
+      assert.match(await read(), /ほかに今できることが3件/);
+      await lost.click('[data-tab=project]');
+      const card = (name) =>
+        lost.innerText(`.card >> text=${name} >> xpath=..`);
+      assert.match(await card('企画'), /中に2件/);
+      assert.match(await card('企画'), /締切なし/);
+      assert.match(await card('片付け'), /紙を捨てる/);
+      await lost.click('.card >> text=企画');
+      assert.match(await read(), /締切なし/);
+    },
+  );
+  await check(
+    '注意が逸れた時: ほかの画面を見て戻っても、見ていたプロジェクトのまま。もう一度押すと一覧に戻る',
+    async () => {
+      await lost.click('[data-tab=todo]');
+      await lost.click('[data-tab=project]');
+      assert.equal(await lost.innerText('#page h2'), '企画');
+      await lost.click('nav [data-tab=project]');
+      assert.equal(await lost.innerText('#page h2'), 'プロジェクト');
+    },
+  );
+  await check(
+    '注意が逸れた時: 追加の途中で離れても「わたし」に書きかけが出て、続きから書くか、消せる',
+    async () => {
+      await lost.click('[data-tab=todo]');
+      await lost.click('#add-button');
+      await lost.fill('#add-name', '窓を拭く');
+      await lost.click('#panel-close');
+      assert.match(await read(), /書きかけ.*窓を拭く/s);
+      await lost.click('text=続きを書く');
+      assert.equal(await lost.inputValue('#add-name'), '窓を拭く');
+      await lost.click('text=書きかけを消す');
+      assert.equal(await lost.inputValue('#add-name'), '');
+      await lost.click('#panel-close');
+      assert.ok(!/書きかけ/.test(await read()));
+    },
+  );
+  await check(
+    '注意が逸れた時: メモが保存されたか、直前に何をいつしたかが、言葉で分かる',
+    async () => {
+      await lost.click('#page .item-row >> text=紙を捨てる');
+      await lost.fill('#item-note', '青い袋');
+      assert.match(await lost.innerText('#note-state'), /まだ保存していません/);
+      await lost.locator('#item-note').blur();
+      await until(
+        async () => /保存しました/.test(await lost.innerText('#note-state')),
+        '保存の合図がない',
+      );
+      await lost.click('#panel-close');
+      await lost.click('#settings-button');
+      assert.match(
+        await lost.innerText('#panel-body'),
+        /直前の操作\s+今日 \d\d:\d\d\s+「紙を捨てる」/,
+      );
+      await lost.click('#panel-close');
+    },
+  );
   await check('幅360でも横にはみ出さず、画面に誤りは出ていない', async () => {
     await page.setViewportSize({width: 360, height: 700});
     for (const second of [

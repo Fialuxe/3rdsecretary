@@ -1251,12 +1251,16 @@ function openPanel(name, id) {
  * 横の紙を閉じる。
  */
 function closePanel() {
+  const wasAdding = panel === 'add';
   panel = null;
   insideId = null;
   selectedId = null;
   getElement('panel').classList.remove('is-open');
   markShown();
   drawMap();
+  if (wasAdding) {
+    renderPage();
+  }
 }
 getElement('panel-close').onclick = closePanel;
 getElement('news-slot').onclick = (e) =>
@@ -1296,6 +1300,8 @@ addEventListener('popstate', (event) => {
   }
 });
 
+/** 画面ごとの、離れた時の場所。ほかを見て戻った時に、続きから見せる。 */
+const leftAt = {};
 let planDays = 7;
 let planOffset = 0;
 /**
@@ -1304,6 +1310,7 @@ let planOffset = 0;
  * @param {?string=} id プロジェクトの画面で、中を見る入れ物。
  */
 function switchTab(nextTab, id = null) {
+  leftAt[currentTab] = {id: projectId, top: getElement('page').scrollTop};
   currentTab = nextTab;
   if (nextTab !== 'todo') {
     keepGuard();
@@ -1333,7 +1340,13 @@ function switchTab(nextTab, id = null) {
   }
 }
 for (const b of document.querySelectorAll('nav [data-tab]')) {
-  b.onclick = () => switchTab(b.dataset.tab);
+  b.onclick = () => {
+    const {tab} = b.dataset;
+    // 今いる画面をもう一度押した時は、初めの場所へ戻る
+    const spot = tab === currentTab ? null : leftAt[tab];
+    switchTab(tab, spot?.id);
+    getElement('page').scrollTop = spot?.top ?? 0;
+  };
 }
 getElement('add-button').onclick = () => {
   openPanel('add');
@@ -1587,7 +1600,7 @@ function renderItem() {
         : '。決まった日はまだ来ていない'
       : ''
   }${due && due.node !== node ? `。この先に「${escapeHtml(due.node.title)}」（${core.formatDateTime(due.date)}）` : ''}${node.checked && node.checked !== event ? `。最後に確かめたのは${core.formatMonthDay(node.checked.happened)}（${formatSource(node.checked)}）` : ''}</p>
-  <label>メモ<textarea id="item-note" rows="3" maxlength="5000" placeholder="考えたこと、気をつけること">${escapeHtml(localStore.get(`note:${node.id}`) ?? node.note)}</textarea></label>
+  <label>メモ<textarea id="item-note" rows="3" maxlength="5000" placeholder="考えたこと、気をつけること">${escapeHtml(localStore.get(`note:${node.id}`) ?? node.note)}</textarea></label><p id="note-state" class="muted" role="status">${localStore.get(`note:${node.id}`) !== null ? 'まだ保存していません。欄の外を押すと保存します。' : node.note ? '保存してあります。' : '欄の外を押すと保存します。'}</p>
   <div class="highlight"><span class="muted">最後の出来事</span><b>${escapeHtml(core.describeEvent(state, event))}</b>${escapeHtml(formatHappened(event))}${idle ? `（${idle}日前）` : ''}・${formatSource(event)}${event.source.quote ? `<p class="muted">「${escapeHtml(event.source.quote)}」</p>` : ''}</div>
   <p class="origin"><b>どこから来たか</b>${escapeHtml(core.describeOrigin(state, node))}${node.made.source.type === 'screen' ? '' : `<small>手がかり: ${escapeHtml(node.made.source.ref)}。原文と同じかは、確かめていません。</small>`}</p>
   ${renderFold(
@@ -1889,7 +1902,8 @@ function renderOne() {
     return !!end && y.due.left === 0 && from.slice(0, 11) + end < now;
   };
   const all = [...today, ...next].sort((a, b) => +isOver(a) - +isOver(b));
-  const x = all[oneOffset % (all.length || 1)];
+  const place = ((oneOffset % all.length) + all.length) % all.length;
+  const x = all[place];
   const id = x?.node.id;
   const canFinish =
     x?.node.kind === 'task' && !core.getDecisionOptions(state, x.node).length;
@@ -1902,17 +1916,27 @@ function renderOne() {
   ].filter(([n]) => n);
   return `<section class="one">${
     x
-      ? `<p class="muted">今は、これだけ</p><h2>${escapeHtml(x.node.title)}</h2><p>${escapeHtml(x.why === '日付も印もない' ? '日付なし' : describeDue(x))}</p><div class="button-stack">${canFinish ? renderButton(`one-done:${id}`, '終わった', 'primary') : ''}${x.node.by && x.node.by.slice(0, 10) <= view.day ? renderButton(`one-later:${id}`, '明日にする') : ''}${all.length > 1 ? renderButton('one-next', 'ほかのものを見る') : ''}<button data-item="${escapeHtml(id)}">くわしく見る</button></div>`
+      ? `<p class="muted">今は、これだけ${all.length > 1 ? `（${all.length}件中の${place + 1}件目）` : ''}</p><h2>${escapeHtml(x.node.title)}</h2><p>${escapeHtml(x.why === '日付も印もない' ? '日付なし' : describeDue(x))}</p><div class="button-stack">${canFinish ? renderButton(`one-done:${id}`, '終わった', 'primary') : ''}${x.node.by && x.node.by.slice(0, 10) <= view.day ? renderButton(`one-later:${id}`, '明日にする') : ''}${all.length > 1 ? `<div class="two-columns">${renderButton('one-back', '前のものへ')}${renderButton('one-next', 'ほかのものを見る')}</div>` : ''}<button data-item="${escapeHtml(id)}">くわしく見る</button></div>`
       : '<h2>今できることは、ありません</h2>'
   }</section>${rest.length ? `<p class="muted">しまってあるもの: ${rest.map(([n, t]) => `${t} ${n}件`).join('、')}。消えていません。</p>` : ''}<div class="button-row">${renderButton('care', '調子の控えを開く')}</div>`;
 }
+/**
+ * 追加の書きかけがあれば、続きを書く所を出す。
+ * @return {string}
+ */
+const renderDraft = () => {
+  const name = localStore.get('add')?.name?.trim();
+  return name
+    ? `<div class="highlight">書きかけ「${escapeHtml(name)}」<div class="button-row">${renderButton('resume', '続きを書く')}</div></div>`
+    : '';
+};
 function renderTodo() {
   if (state.ease.on) {
-    return ['', renderToday() + renderOne()];
+    return ['', renderDraft() + renderToday() + renderOne()];
   }
   return [
     '',
-    `${renderThreeColumns(view)}${view.theirs.length ? renderFold('theirs', `ほかの人の番 ${view.theirs.length}件`, view.theirs.map(renderTheirs).join('')) : ''}${view.unset.length ? renderFold('unset', `担当が決まっていない ${view.unset.length}件`, view.unset.map((x) => renderItemRow(x.node, x.why)).join('')) : ''}${renderFinished()}`,
+    `${renderDraft()}${renderThreeColumns(view)}${view.theirs.length ? renderFold('theirs', `ほかの人の番 ${view.theirs.length}件`, view.theirs.map(renderTheirs).join('')) : ''}${view.unset.length ? renderFold('unset', `担当が決まっていない ${view.unset.length}件`, view.unset.map((x) => renderItemRow(x.node, x.why)).join('')) : ''}${renderFinished()}`,
   ];
 }
 /**
@@ -1925,13 +1949,30 @@ const getBoxes = (id) =>
     (n) => (n.in ?? null) === id && core.getChildren(state, n.id).length,
   );
 /**
+ * 入れ物と、その中で、いちばん近い締切か決まった日を言う。ない時も、ないと言う。
+ * @param {!core.Node} node
+ * @return {string}
+ */
+const describeDeadline = (node) => {
+  const due = [node, ...core.getDescendants(state, node.id)]
+    .filter((n) => !core.isClosed(state, n))
+    .map((n) => core.findNearestDue(state, n, view.day))
+    .filter(Boolean)
+    .sort((a, b) => a.date.localeCompare(b.date))[0];
+  return due
+    ? `${core.formatDateTime(due.date)} ${due.node === node ? 'まで' : due.node.title}`
+    : '締切なし';
+};
+/**
  * プロジェクトの札を作る。
  * @param {!core.Node} node
  * @return {string}
  */
 const renderCard = (node) => {
   const summary = core.buildView(state, view.day, node.id);
-  const due = core.findNearestDue(state, node, view.day);
+  const inside = core
+    .getDescendants(state, node.id)
+    .filter((n) => !core.isClosed(state, n)).length;
   const counts = [
     ['今できる', summary.now.length],
     ['待ち', summary.waits.length],
@@ -1940,7 +1981,7 @@ const renderCard = (node) => {
     .filter(([, c]) => c)
     .map(([t, c]) => `${t} ${c}`)
     .join('・');
-  return `<button class="card" data-project="${escapeHtml(node.id)}"><b>${escapeHtml(node.title)}</b><small>${counts || '今することはありません'}${due ? `<br>${core.formatDateTime(due.date)} ${escapeHtml(due.node === node ? 'まで' : due.node.title)}` : ''}</small></button>`;
+  return `<button class="card" data-project="${escapeHtml(node.id)}"><b>${escapeHtml(node.title)}</b><small>${counts || `今できるものはなし${inside ? `。中に${inside}件` : ''}`}<br>${escapeHtml(describeDeadline(node))}</small></button>`;
 };
 /**
  * 「プロジェクト」の画面を作る。中にまとまりがあれば、同じ形のまま1段ずつ入っていける。
@@ -2011,7 +2052,7 @@ function renderProject() {
     : '';
   return [
     node ? escapeHtml(node.title) : 'プロジェクト',
-    `${way}${node ? `${renderThreeColumns(core.buildView(state, view.day, projectId))}<div class="button-row">${`<button data-path="${escapeHtml(node.id)}">道すじを見る</button><button data-item="${escapeHtml(node.id)}">「${escapeHtml(node.title)}」のメモと日付</button>`}</div>` : ''}${kids.length ? `${node ? '<h3>中のまとまり</h3>' : ''}<div class="cards">${kids.map(renderCard).join('')}</div>` : node ? '' : '<p class="muted">まだありません。項目を別の項目の中に入れると、ここに出ます。</p>'}
+    `${way}${node ? `<p>${escapeHtml(describeDeadline(node))}</p>${renderThreeColumns(core.buildView(state, view.day, projectId))}<div class="button-row">${`<button data-path="${escapeHtml(node.id)}">道すじを見る</button><button data-item="${escapeHtml(node.id)}">「${escapeHtml(node.title)}」のメモと日付</button>`}</div>` : ''}${kids.length ? `${node ? '<h3>中のまとまり</h3>' : ''}<div class="cards">${kids.map(renderCard).join('')}</div>` : node ? '' : '<p class="muted">まだありません。項目を別の項目の中に入れると、ここに出ます。</p>'}
   ${left.length ? renderFold(`lone${projectId ?? ''}`, `${node ? 'ここにある項目' : 'どこにも入っていない項目'} ${left.length}件`, left.map(line).join('')) : ''}${done.length ? renderFold(`done${projectId ?? ''}`, `終わったもの ${done.length}件`, done.map(line).join('')) : ''}`,
   ];
 }
@@ -2065,7 +2106,7 @@ function renderPlan() {
         mins: 0,
       },
   );
-  const body = `${wide > 14 ? renderTimeline(frame, start, wide) : `<div class="days">${all.map((d) => sec(name(d.date), [...(d.rows.length ? [] : ['<p class="muted">なし</p>']), ...renderDayRows(d), ...(d.mins ? [`<p class="muted">予定は合わせて${Math.floor(d.mins / 60) ? `${Math.floor(d.mins / 60)}時間` : ''}${d.mins % 60 ? `${d.mins % 60}分` : ''}</p>`] : []), ...d.over.map(([a, b]) => `<p class="overlap-note">重なり: ${escapeHtml(a.title)}と${escapeHtml(b.title)}</p>`)])).join('')}</div>`}
+  const body = `${wide > 14 ? renderTimeline(frame, start, wide) : `<div class="days">${all.map((d) => sec(name(d.date), [...(d.rows.length ? [] : [`<p class="muted">${d.date === view.day && view.now.length ? `今日の日付のものは、なし。ほかに今できることが${view.now.length}件` : 'なし'}</p>`]), ...renderDayRows(d), ...(d.mins ? [`<p class="muted">予定は合わせて${Math.floor(d.mins / 60) ? `${Math.floor(d.mins / 60)}時間` : ''}${d.mins % 60 ? `${d.mins % 60}分` : ''}</p>`] : []), ...d.over.map(([a, b]) => `<p class="overlap-note">重なり: ${escapeHtml(a.title)}と${escapeHtml(b.title)}</p>`)])).join('')}</div>`}
   ${sec('使えない時間が効くところ', view.limits.filter((l) => l.hits.some((h) => core.getDatePart(h.to) >= frame.day && core.getDatePart(h.to) <= frame.last)).map(renderLimit))}`;
   return [
     '予定',
@@ -2167,7 +2208,7 @@ function renderAddForm() {
     inside?.id ?? draft.in ?? (currentTab === 'project' ? projectId : '') ?? '';
   return [
     inside ? '小さく分ける' : '追加',
-    `<form id="add-form">${inside ? `<p>「${escapeHtml(inside.title)}」の、最初の小さい一歩</p>` : ''}<label>何をする？<input id="add-name" value="${escapeHtml(draft.name)}" maxlength="80" placeholder="例: 申請書を送る" autocomplete="off" enterkeyhint="done" required></label><div class="button-row"><button class="primary">追加する</button><button name="more" value="1">続けて追加</button></div>
+    `<form id="add-form">${inside ? `<p>「${escapeHtml(inside.title)}」の、最初の小さい一歩</p>` : ''}<label>何をする？<input id="add-name" value="${escapeHtml(draft.name)}" maxlength="80" placeholder="例: 申請書を送る" autocomplete="off" enterkeyhint="done" required></label><div class="button-row"><button class="primary">追加する</button><button name="more" value="1">続けて追加</button>${draft.name ? '<button type="button" data-action="clear-draft">書きかけを消す</button>' : ''}</div>
   <label>いつまで（なくてもよい）<input id="add-due" type="date" value="${escapeHtml(draft.by)}"></label><label>どのプロジェクト（なくてもよい）<select id="add-place"><option value="">入れない</option>${spots
     .map(
       (n) =>
@@ -2227,7 +2268,7 @@ function renderSettings() {
   const undoTarget = core.findUndoTarget(state, 'me');
   return [
     '設定',
-    `<h3>直前の操作</h3>${undoTarget.ok ? `<p>${escapeHtml(core.findItem(state, undoTarget.last.item)?.title ?? '')} ${escapeHtml(core.describeEvent(state, undoTarget.last))}</p><div class="button-row">${renderButton('undo', 'これを戻す')}</div>` : '<p class="muted">戻せるものはありません。</p>'}
+    `<h3>直前の操作</h3>${undoTarget.ok ? `<p>${formatHappened(undoTarget.last)} ${undoTarget.last.happened.slice(11)} ${core.findItem(state, undoTarget.last.item) ? `「${escapeHtml(core.findItem(state, undoTarget.last.item).title)}」 ` : ''}${escapeHtml(core.describeEvent(state, undoTarget.last))}</p><div class="button-row">${renderButton('undo', 'これを戻す')}</div>` : '<p class="muted">戻せるものはありません。</p>'}
   <h3>調子が悪い時</h3><div class="button-row">${renderButton('care', '調子の控えを開く')}</div>
   ${renderFold(
     'log',
@@ -2355,8 +2396,8 @@ for (const id of ['panel-body', 'page', 'path']) {
       if (record([{kind: 'ease', data: {on: !!argument}}]) && argument) {
         switchTab('todo');
       }
-    } else if (actionName === 'one-next') {
-      oneOffset++;
+    } else if (actionName === 'one-next' || actionName === 'one-back') {
+      oneOffset += actionName === 'one-next' ? 1 : -1;
       renderPage();
     } else if (actionName === 'one-done') {
       oneOffset = 0;
@@ -2371,6 +2412,11 @@ for (const id of ['panel-body', 'page', 'path']) {
           data: {day: core.addDays(view.day, 1) + due.slice(10)},
         },
       ]);
+    } else if (actionName === 'resume') {
+      openPanel('add');
+    } else if (actionName === 'clear-draft') {
+      localStore.set('add', null);
+      renderPanel();
     } else if (actionName === 'care') {
       openPanel('care');
       care.sync();
@@ -2536,6 +2582,8 @@ getElement('panel-body').addEventListener('input', (event) => {
   }
   if (event.target.id === 'item-note') {
     localStore.set(`note:${selectedId}`, event.target.value);
+    getElement('note-state').textContent =
+      'まだ保存していません。欄の外を押すと保存します。';
   }
   if (event.target.closest('#add-form')) {
     localStore.set('add', {
@@ -2608,6 +2656,8 @@ getElement('panel-body').addEventListener('change', (event) => {
     record([{kind, item: selectedId, data}]);
   if (inputId === 'item-note' && recordSelected('note', {text: value})) {
     localStore.set(`note:${selectedId}`, null);
+    getElement('note-state').textContent =
+      `保存しました（${core.getTimestamp().slice(11)}）。`;
   }
   if (inputId === 'item-parent') {
     clearPlace(selectedId);
