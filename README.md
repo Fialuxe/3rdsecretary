@@ -74,6 +74,8 @@ Scan the QR code. The welcome screen asks for your name and your first task, the
 | 予定 (Schedule) | One day, a week, a month, or everything up to the last deadline |
 | 地図 (Map) | Every item and its order. Double-tap to add, drag to connect |
 
+**1つずつ見る** (One at a time) on the Me tab hides everything but one task. **調子の控え** (Notes for low days), in Settings, keeps your own plan and phone numbers; the assistant's tools do not show it.
+
 **＋ 追加** (Add) is on every tab. **設定** (Settings) has undo, history, export, and your links.
 
 ## MCP tools
@@ -91,6 +93,7 @@ If a reply is cut off, the assistant can send the same `change` again. It is rec
 
 ## Limitations
 
+- Not a medical device. It does not diagnose, score, or alert anyone. It has not been tested with people who have ADHD or psychosis.
 - One ledger for one person. There are no accounts and no sharing.
 - The interface and the tool replies are in Japanese only.
 - Dates and times are always in Japan Standard Time.

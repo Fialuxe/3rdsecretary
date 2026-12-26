@@ -80,6 +80,7 @@
  *   dead: !Set<string>,
  *   late: !Set<string>,
  *   me: !Me,
+ *   ease: {on: boolean, since: string},
  *   seq: number,
  *   guesses: !Array<!LedgerEvent>,
  *   offs?: !Map<string, boolean>,
@@ -300,6 +301,7 @@ const SLOT_BY_KIND = {
   until: 'until',
   weekly: 'weekly',
   me: 'me',
+  ease: 'ease',
   note: 'note',
 };
 /**
@@ -330,6 +332,7 @@ export const EVENT_LABELS = {
   owner: '担当者',
   size: '所要の幅',
   me: '自分の名前を決めた',
+  ease: '見え方',
   note: 'メモ',
   until: 'いつまで待つか',
   weekly: '毎週の時間',
@@ -434,7 +437,13 @@ export function buildState(events) {
           : a.seq - b.seq,
     );
   const myself = {show: '本人', names: [], set: false};
+  const ease = {on: false, since: ''};
   for (const event of order) {
+    if (event.kind === 'ease') {
+      ease.on = event.data.on;
+      ease.since = event.happened.slice(0, 10);
+      continue;
+    }
     if (event.kind === 'me') {
       Object.assign(myself, event.data, {set: true});
       continue;
@@ -631,6 +640,7 @@ export function buildState(events) {
     dead,
     late,
     me: myself,
+    ease,
     seq: all.at(-1)?.seq ?? 0,
     guesses: [],
   });
@@ -1734,6 +1744,8 @@ function describeRaw(state, event) {
         : EVENT_LABELS.make;
     case 'me':
       return `自分の名前を「${data.show}」に揃えた${data.names.length ? `（別の書き方: ${data.names.map((x) => [...x].join('\u2060')).join('、')}）` : ''}`;
+    case 'ease':
+      return data.on ? '1つずつ見るようにした' : 'いつもの見え方に戻した';
     case 'until':
       return data.day || data.then
         ? `${data.day ? `${formatDateTime(data.day)}まで待つ` : '待つ日は未定'}${data.then ? `。来なければ「${data.then}」` : ''}`
@@ -1882,6 +1894,8 @@ const DATA_CHECKS = {
       d.names.every((x) => isLine(x, 40) && x.length > 1)
     ) &&
     '自分の名前は、見せる名前（20文字まで）と、別の書き方（2文字以上、10個まで）です。',
+  ease: (d) =>
+    typeof d.on !== 'boolean' && '1つずつ見るか、やめるかを書いてください。',
   weekly: (d) =>
     !(
       Array.isArray(d.week) &&
@@ -1957,6 +1971,11 @@ function findProblem(state, operation, certainty, now) {
     return certainty === 'guess'
       ? '自分の名前は、推測では決められません。'
       : '';
+  }
+  if (operation.kind === 'ease') {
+    return certainty === 'said' && operation.by === '本人'
+      ? ''
+      : '見え方を変えられるのは、本人だけです。';
   }
   if (operation.kind === 'void') {
     return data.ids.every((id) => state.all.some((e) => e.id === id))
@@ -2160,7 +2179,7 @@ export function validateImport(list, now = Date.now()) {
     ids.add(event.id);
     if (
       !Object.hasOwn(EVENT_LABELS, event.kind) ||
-      ['void', 'settle', 'me'].includes(event.kind)
+      ['void', 'settle', 'me', 'ease'].includes(event.kind)
     ) {
       return `${prefix}この種類は取り込めません。`;
     }
@@ -2472,6 +2491,57 @@ export function findQuoteGap(event, siblings = [event]) {
       : `${+day}日`;
 }
 /**
+ * 本人がチャットで言い、その言葉が引用に残っている出来事かどうか。知らせなくてよい。
+ * @param {!State} state
+ * @param {!LedgerEvent} e
+ * @return {boolean}
+ */
+const isOwnWords = (state, e) =>
+  e.certainty === 'said' &&
+  e.source.type === 'chat' &&
+  (e.by === 'Muse' || isMe(state.me, e.by)) &&
+  !!e.source.quote;
+/**
+ * Museが足し、本人がまだ開いていない項目の番号を返す。自分で書いたものと見分けるため。
+ * @param {!State} state
+ * @param {function(!LedgerEvent): boolean} isSeen
+ * @return {!Set<string>}
+ */
+export const listAdded = (state, isSeen) =>
+  new Set(
+    state.nodes
+      .filter(
+        ({made}) =>
+          !['screen', 'import'].includes(made.source.type) &&
+          !isSeen(made) &&
+          !isOwnWords(state, made),
+      )
+      .map((n) => n.id),
+  );
+/**
+ * その項目が、どこから来たかを言葉にする。本人の記憶でなく、記録だけから言う。
+ * @param {!State} state
+ * @param {!Node} node
+ * @return {string}
+ */
+export function describeOrigin(state, node) {
+  const {made} = node;
+  if (made.source.type === 'import') {
+    return '前の道具から移しました。';
+  }
+  if (made.source.type === 'screen') {
+    return state.all.some((e) => e.batch === made.batch && e.kind === 'settle')
+      ? 'Museの推測に、あなたが「そう」と答えて入りました。'
+      : 'あなたがこの画面で書きました。';
+  }
+  const place = SOURCE_LABELS[made.source.type];
+  return made.certainty !== 'said'
+    ? `${place}を読んで、Museが書きました。`
+    : made.by === 'Muse' || isMe(state.me, made.by)
+      ? 'あなたが話したこととして、Museが書きました。'
+      : `${made.by}が言ったこととして、Museが書きました。`;
+}
+/**
  * 本人がまだ見ていないMuseの変更を、項目と所ごとに返す。
  * 出来事の種類を数えず、見る前と今の状態を比べる。だから種類が増えても漏れない。
  * @param {!State} state
@@ -2558,13 +2628,7 @@ export function listNews(state, isSeen) {
       if (!last) {
         continue;
       }
-      const mine = reasons.every(
-        (e) =>
-          e.certainty === 'said' &&
-          e.source.type === 'chat' &&
-          (e.by === 'Muse' || isMe(state.me, e.by)) &&
-          !!e.source.quote,
-      );
+      const mine = reasons.every((e) => isOwnWords(state, e));
       out.push({
         item: now.id,
         title: now.title,

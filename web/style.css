@@ -922,3 +922,69 @@ header button:focus-visible {
     text-overflow: ellipsis;
   }
 }
+
+/* 今日の日付と、見え方の切り替え */
+.today-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.today-line button {
+  margin-left: auto;
+}
+.today-line > * {
+  white-space: nowrap;
+}
+.today-line h3 {
+  margin: 0;
+}
+.today-line h3 + b {
+  font-size: 14px;
+  color: var(--soft);
+}
+.one {
+  max-width: 560px;
+  margin: 24px 0;
+}
+.one h2 {
+  font-size: 28px;
+}
+.button-stack {
+  display: grid;
+  gap: 10px;
+  margin-top: 20px;
+}
+.button-stack button {
+  min-height: 56px;
+}
+.origin b,
+.origin small {
+  display: block;
+  font-size: 14px;
+}
+.origin small,
+.origin b {
+  color: var(--soft);
+}
+.care-text {
+  white-space: pre-line;
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+.panel-body a {
+  color: var(--ai);
+  font-weight: 700;
+  display: inline-block;
+  padding: 10px 0;
+}
+.page .now-line {
+  margin: 0;
+  color: var(--ai);
+  font-size: 14px;
+  font-weight: 700;
+  border-bottom: 2px solid var(--ai);
+}
+/* 引いた地図では、小さくなって押し間違えるので出さない */
+.is-zoomed-out .box button {
+  display: none;
+}

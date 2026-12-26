@@ -35,7 +35,17 @@ Every change is an event that is added and never edited. `web/core.js` computes 
 - **Candidate dates are not deadlines.** Only deadlines and fixed dates affect the items that come before them.
 - **A finished group is not closed for you.** When everything inside is done, Acasic asks.
 
+## Low days
+
+- **One at a time.** `ease` is an event only you can add. It changes what is shown, never what is stored. While it is on, `look` tells the assistant to mention one thing and leaves out old items and checks.
+- **Personal notes.** The plan you write for bad days, and the optional daily mark, live in the `recall` table, not in the ledger. No MCP tool reads them. They are not secret from someone who holds the link. If two devices change the same record, the later edit wins, so unlike the ledger these can be overwritten.
+- **Where it came from.** Each item says who wrote it and from what, using only the recorded event.
+
+[04-perception.md](04-perception.md) (Japanese) gives the reasons and the evidence.
+
 ## Offline use
+
+A service worker keeps a copy of the page files, so the app opens without a connection. It never stores `/api` replies or an address that contains a key.
 
 The app draws from its local copy first, then asks the server only for newer events. Changes made offline stay in a queue on the device and are sent in order.
 
@@ -45,7 +55,8 @@ The app draws from its local copy first, then asks the server only for newer eve
 |---|---|
 | `web/core.js` | Rules: events in, state out |
 | `web/app.js`, `web/welcome.js` | Screens, and the first-run guide |
-| `web/remote.js` | Sync and the offline queue |
+| `web/care.js` | Personal notes for low days |
+| `web/remote.js`, `web/sw.js` | Sync, the offline queue, and opening offline |
 | `worker/index.js` | Routes and storage |
 | `worker/muse.js`, `worker/about.js` | The MCP tools, and what the assistant is told about them |
 | `worker/request.js` | Requests from the assistant |

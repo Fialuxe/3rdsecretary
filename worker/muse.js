@@ -95,7 +95,12 @@ const formatUntil = (n) =>
 const getTitle = (s, e) =>
   find(s, e.item)?.title ??
   s.all.find((x) => x.kind === 'make' && x.item === e.item)?.data.title ??
-  (e.kind === 'me' ? '設定' : '項目');
+  (['me', 'ease'].includes(e.kind) ? '設定' : '項目');
+/** 本人が「1つずつ見る」を選んでいる間、look の頭に付ける文。 */
+const EASE_NOTE =
+  '本人は今、画面を「1つずつ見る」にしている。伝えるのは1件だけ。古い項目と点検は、聞かれるまで出さない。理由は聞かない。';
+/** その間、聞かれるまで出さない欄。 */
+const QUIET_PARTS = ['stale', 'check'];
 const ROW_LABELS = {on: '予定', by: '締切', block: '使えない'};
 /**
  * 分を「1時間30分」の形にする。
@@ -593,6 +598,9 @@ export function look(state, request = {}, now = Date.now()) {
     root &&
     new Set([root.id, ...core.getDescendants(state, root.id).map((n) => n.id)]);
   const out = [head];
+  if (state.ease.on) {
+    out.push(EASE_NOTE);
+  }
   const spans = {today: 1, week: 7, month: 30};
   if (request.from && !core.isDate(request.from)) {
     return refuse('from は 2027-01-04 の形で書いてください。');
@@ -627,6 +635,7 @@ export function look(state, request = {}, now = Date.now()) {
       ok: true,
       text: [
         head,
+        state.ease.on && EASE_NOTE,
         renderNameWarning(state),
         ...renderFrame(state, scopedSummary, start, span),
       ]
@@ -648,6 +657,9 @@ export function look(state, request = {}, now = Date.now()) {
     scopedSummary,
     scope,
   )) {
+    if (state.ease.on && !request.part && QUIET_PARTS.includes(key)) {
+      continue;
+    }
     if (request.part ? request.part === key : rows.length) {
       const most = request.part ? 200 : max;
       out.push(

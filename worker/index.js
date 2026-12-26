@@ -188,7 +188,7 @@ export class Book extends DurableObject {
     return {moved: this.moved};
   }
   /**
-   * 前の版の「思い出した記録」を読み書きする。今の画面は使わない。
+   * 調子の控え（web/care.js）を読み書きする。項目とは別の表で、Museの道具には出さない。前の版の記録も残っている。
    * @param {*=} memory
    */
   recall(memory) {

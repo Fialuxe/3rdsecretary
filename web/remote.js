@@ -251,7 +251,7 @@ export function connectServer({got, key: ask, state, refused, synced}) {
       store();
       sync();
     },
-    recall: (r) => call('/recall', r).catch(() => {}),
+    recall: (r) => call('/recall', r).catch(() => null),
     recalls: () =>
       call('/recall').then(
         (r) => r.list,
@@ -263,9 +263,8 @@ export function connectServer({got, key: ask, state, refused, synced}) {
     }),
     waiting: () => queue.length,
     forget() {
-      for (const k of ['key', 'have', 'queue', 'moves', 'shut']) {
-        localStorage.removeItem(k);
-      }
+      // 書きかけのメモや調子の控えも残さない
+      localStorage.clear();
     },
   };
 }

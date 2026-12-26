@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as core from '../web/core.js';
+import {createCare, isUnusual, linkPhones} from '../web/care.js';
 import {look, change, undo} from '../worker/muse.js';
 import {
   TEST_NOW,
@@ -1244,4 +1245,119 @@ test('引用と日付が違って見える時は、画面でなくMuseに読み�
   for (const quote of ['10日ほどかかる', '来週の金曜', '26〜28日', '3日前に']) {
     assert.equal(gap(quote, '2026-12-20'), '', quote);
   }
+});
+
+/* ---------- 調子が悪い時 ---------- */
+const ease = (book, on) =>
+  core.addEvents(book.ev, [{kind: 'ease', data: {on}}], screen, {
+    now: TEST_NOW,
+  });
+test('溢れている時: 「1つずつ見る」は本人だけが決められ、戻せて、Museには1件だけと伝わる', () => {
+  const book = createBook([['old', {at: daysAgo(40)}], ['x']]);
+  assert.match(look(book.s, {}, TEST_NOW).text, /■古い項目/);
+  const turnedOn = ease(book, true);
+  assert.ok(turnedOn.ok, turnedOn.message);
+  assert.equal(turnedOn.state.ease.on, true);
+  const text = look(turnedOn.state, {}, TEST_NOW).text;
+  assert.match(text, /伝えるのは1件だけ/);
+  assert.doesNotMatch(text, /■古い項目|■点検/);
+  assert.match(
+    look(turnedOn.state, {part: 'stale'}, TEST_NOW).text,
+    /■古い項目/,
+  );
+  assert.match(look(turnedOn.state, {part: 'today'}, TEST_NOW).text, /1件だけ/);
+  assert.equal(core.findUndoTarget(turnedOn.state, 'me').ok, true);
+  const off = core.addEvents(
+    turnedOn.state.all,
+    [{kind: 'ease', data: {on: false}}],
+    screen,
+    {now: TEST_NOW},
+  );
+  assert.equal(off.state.ease.on, false);
+  assert.equal(
+    core.addEvents(
+      book.ev,
+      [{kind: 'ease', data: {on: true}}],
+      {...screen, by: 'Muse', source: {type: 'chat', ref: '試験'}},
+      {now: TEST_NOW},
+    ).ok,
+    false,
+  );
+});
+test('自分で書いたか分からない時: どこから来たかを、記録だけから言う', () => {
+  const book = createBook([]);
+  const make = (item, src) =>
+    book.put([{kind: 'make', item, data: {title: item}}], src);
+  const chat = {type: 'chat', ref: '昼の話'};
+  make('mine', screen);
+  make('mail', {
+    by: 'Muse',
+    certainty: 'record',
+    source: {type: 'mail', ref: '試験'},
+  });
+  make('told', {
+    by: 'Muse',
+    certainty: 'said',
+    source: {...chat, quote: 'やる'},
+  });
+  make('other', {by: '甲さん', certainty: 'said', source: chat});
+  const say = (id) => core.describeOrigin(book.s, find(book, id));
+  assert.match(say('mine'), /あなたがこの画面で/);
+  assert.match(say('mail'), /メールを読んで、Museが/);
+  assert.match(say('told'), /あなたが話したこと/);
+  assert.match(say('other'), /甲さんが言ったこと/);
+  assert.deepEqual([...core.listAdded(book.s, () => false)], ['mail', 'other']);
+  assert.equal(core.listAdded(book.s, () => true).size, 0);
+});
+test('調子の控え: 「だいぶ違う」か、違う日が続いた時だけ知らせる。書かない日は数えない', () => {
+  const marks = {};
+  const check = () => isUnusual((d) => marks[d] ?? '', TEST_DAY);
+  assert.equal(check(), false);
+  marks[TEST_DAY] = 'bit';
+  assert.equal(check(), false);
+  marks[day(-2)] = 'bit';
+  marks[day(-3)] = 'bit';
+  assert.equal(check(), true);
+  marks[day(-1)] = 'usual';
+  assert.equal(check(), false);
+  marks[TEST_DAY] = 'far';
+  assert.equal(check(), true);
+});
+test('調子の控え: 2台で書いても新しい方が残り、つながらない間に書いたものは後で送る', async () => {
+  const server = new Map();
+  let isOnline = true;
+  const device = () => {
+    const kept = {};
+    return createCare({
+      localStore: {
+        get: (k) => kept[k] ?? null,
+        set: (k, v) => {
+          kept[k] = structuredClone(v);
+        },
+      },
+      load: async () => (isOnline ? [...server.values()] : null),
+      send: async (r) => (server.set(r.id, structuredClone(r)), {ok: true}),
+      changed() {},
+    });
+  };
+  const [phone, desk] = [device(), device()];
+  isOnline = false;
+  phone.setPlan('who', '姉 090-0000-0000');
+  await phone.sync();
+  assert.equal(server.size, 0);
+  isOnline = true;
+  await phone.sync();
+  await desk.sync();
+  assert.equal(desk.getPlan().who, '姉 090-0000-0000');
+  await new Promise((r) => setTimeout(r, 5));
+  desk.setPlan('who', '兄');
+  await desk.sync();
+  phone.setDay(TEST_DAY, 'bit');
+  await phone.sync();
+  assert.equal(phone.getPlan().who, '兄');
+  assert.match(phone.toText(TEST_DAY), /■連絡する人と電話\n兄[^]*少し違う/);
+  assert.equal(
+    linkPhones('姉 090-0000-0000、2026-12-28'),
+    '姉 <a href="tel:09000000000">090-0000-0000</a>、2026-12-28',
+  );
 });
