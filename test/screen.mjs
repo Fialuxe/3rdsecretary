@@ -581,7 +581,7 @@ try {
       await snap(desktop, 'wide-map');
     },
   );
-  // docs/04-acceptance.md の基準。項目60件、80文字の名前、悪意のある名前でも崩れないことを見る
+  // docs/acceptance.md の基準。項目60件、80文字の名前、悪意のある名前でも崩れないことを見る
   const inView = (sel) =>
     page.evaluate((x) => {
       const v = document.querySelector('#page').getBoundingClientRect();

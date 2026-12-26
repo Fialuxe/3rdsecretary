@@ -1,5 +1,6 @@
 {
   "name": "third-secretary",
+  "description": "A one-person to-do ledger that you and your AI assistant keep together.",
   "private": true,
   "type": "module",
   "engines": {

@@ -1,87 +1,114 @@
 # Acasic
 
-起きたことを出典と一緒に積み、今の状態をそこから導く、1人用の道具。画面は本人が触り、Museは道具（見る、変える、戻す、改善を頼む）で読み書きする。
+> A one-person to-do ledger that you and your AI assistant keep together.
 
-**今の段階: 2026-12-26にCloudflareへ置き、Museから使い始めた。**
+**English** | [日本語](README.ja.md)
 
-[調査](docs/01-research.md) ／ [設計](docs/02-design.md)
+Open it and one screen answers three questions: what to do today, who you are waiting for, and what you need to decide. You edit it by touch. Your AI assistant edits the same ledger over [MCP](https://modelcontextprotocol.io/). Every change records who said it, when it happened, and where it came from.
 
-鍵、合言葉、本人の項目、出来事の記録は、このリポジトリに入れない。
+The repository and the Worker are called `third-secretary`, the project's first name. Renaming them would break links that are already in use.
 
-## 始め方
+## Table of Contents
 
-Macで動かす。Node 22.19以上が要る。
+- [Security](#security)
+- [Background](#background)
+- [Install](#install)
+- [Usage](#usage)
+- [MCP tools](#mcp-tools)
+- [Limitations](#limitations)
+- [Development](#development)
+- [Maintainers](#maintainers)
+- [Contributing](#contributing)
+- [License](#license)
+
+## Security
+
+**Your link is the key.** There is no login. Anyone who has the link can read and change everything in your ledger, so treat it like a password. If it leaks, run `npm run setup` again: your data stays and every old link stops working.
+
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
+## Background
+
+An assistant that rewrites your task list can quietly get it wrong. Acasic is built so that you can check it.
+
+- **Events, not overwrites.** The ledger only grows. The current state is computed from the events, so any change can be undone.
+- **Guesses stay guesses.** When the assistant is not sure, its entry waits under "To decide" until you answer yes or no.
+- **Late news does not rewind.** State follows the time something happened, not the time it was entered. An old email added today cannot overrule yesterday's reply.
+- **Works offline.** Changes made without a connection are kept on the device and sent later.
+
+[docs/architecture.md](docs/architecture.md) explains how this works.
+
+## Install
+
+You need [Node.js](https://nodejs.org/) 22.19 or later and a [Cloudflare](https://www.cloudflare.com/) account. The free plan is enough to start.
 
 ```sh
+git clone https://github.com/Fialuxe/3rdsecretary.git
+cd 3rdsecretary
 npm install
 npm run setup
 ```
 
-1. Cloudflareに置く
-2. 前の2つから取り込む。Airoの鍵は `~/Developer/Airo/.airo.env` にあれば自動で使い、地図の合言葉だけ聞く。無ければAiroの鍵も聞く（画面用でもMuse用でもよい）
-3. ブラウザに、スマホ用のQRと、Museに渡すリンクが出る
+Setup has three steps:
 
-置き場所は `https://third-secretary.secretary-muse.workers.dev`。合言葉やログインはない。**リンクそのものが鍵**で、知っている人は中身を読んで変えられる。リンクは後から画面の「記録」で写せる。漏れた時は `npm run setup` をもう一度動かすと、記録はそのままで、前のリンクが全部切れる。
+1. It deploys Acasic to your own Cloudflare account.
+2. It asks about importing from two older tools. Press Enter to skip.
+3. It opens a page with a QR code for your phone and a link for your assistant.
 
-コードを直した後は、Claude Code のクラウド環境「3rdsecretary」から `CLOUDFLARE_API_TOKEN=proxy-injected npm run deploy` で置く。Macは要らず、リンクも記録も変わらない。トークンは環境の設定にだけあり、ここには書かない。
+Setup has been used on macOS only.
 
-## Museから使う時
+## Usage
 
-- 返事が途中で切れたら、同じ `change` をそのまま送り直す。2度は積まない。`batch` を自分で付ければ、`seen` が変わった後でも見分ける
-- `look` の `part: "today"` は今日、`"week"` は今日から7日の枠。画面では「予定」を押す
-- 締切には時刻を付けられる（日本時間。時差付きで書けば直す）。予定は `2026-12-28T16:00-17:00`、続く日は `2027-02-01..2027-02-07`
-- 不在、休み、守りたい時間は、種類 `block`（使えない時間）。毎週なら `weekly`。やることには並ばず、重なる予定だけを知らせる
-- 項目があるかどうかも推測なら、`make` を `guess` で送る。「確かめること」に並び、「そう」と答えると項目になる
-- 待ちには `until` で、いつまで待つかと、来なければどうするかを置ける
-- 入れ物の最優先は、中の項目の並びを変えない
-- 担当は入れ物から引き継ぎ、項目に書いてあればそれが勝つ。ほかの人の番と担当未定は、本人の「今できること」に混ざらない
-- 本人の名前は、画面の「設定」かMuseの `me` で1つに揃う。原文は変わらない
-- 時間の規模は1日、7日、30日、いちばん遠い締切まで。`from` と `days` でずらせる
-- 使えない時間が効く範囲は、線の先、入れ物の中、一番外なら全部。締切までの使える日数に効く
-- 習慣はここでは管理しない（本人の決定、2026-12-26）
+Scan the QR code. The welcome screen asks for your name and your first task, then helps you connect your assistant. You can skip any step.
 
-## 改善の要望
+| Tab | What it shows |
+|---|---|
+| わたし (Me) | Today's tasks, people you are waiting for, and open decisions |
+| プロジェクト (Projects) | The same three lists for each project, at any depth |
+| 予定 (Schedule) | One day, a week, a month, or everything up to the last deadline |
+| 地図 (Map) | Every item and its order. Double-tap to add, drag to connect |
 
-Museは `request` で要望を出す。出した直後から、返事がなくても読み戻せる。週1回（月曜の朝）、Claudeの定期実行が古い順に1件ずつ見て、直すか断る。手順は [docs/03-requests.md](docs/03-requests.md)。
+**＋ 追加** (Add) is on every tab. **設定** (Settings) has undo, history, export, and your links.
 
-## 移行の決まり
+## MCP tools
 
-- 元の2つは読むだけ。入れる前に中身を見せ、`y` で1度だけ入れる
-- 名前が同じ項目は1つにまとめ、似ているだけなら聞く。食い違いは新しい方を採り、食い違ったことも出来事に残す
-- もう返事が来ている待ちは、一覧から番号で選ぶ
-- 推測の印があった値と線は、状態に入れず「確かめること」に並べる
-- 画面の配置と、Airoの人ごとの動けない日は移さない。Airoのほかの細かな情報は、記録に元の形で残り、画面には出ない
+Give your assistant the link ending in `/m/…` as a remote MCP server (Streamable HTTP). No other key is needed.
 
-## 受け入れ確認
+| Tool | Purpose |
+|---|---|
+| `look` | Read the current state, one item's history, today, or the week |
+| `change` | Add events with a source and a certainty: `said`, `record`, or `guess` |
+| `undo` | Cancel the assistant's last change |
+| `request` | Send a bug report or an idea to the maintainer |
 
-2026-12-26。「試験」は作り物のデータでの結果。
+If a reply is cut off, the assistant can send the same `change` again. It is recorded only once.
 
-| | 確認 | 結果 |
-|---|---|---|
-| 1 | 返信済みが待ちに残らない | 試験は通った。本物は移行後に確かめる |
-| 2 | 候補と、決める作業が両方見える | 試験は通った。本物は移行後に確かめる |
-| 3 | 候補「12/28以降」で、前の作業に締切が付かない | 試験は通った。本物は移行後に確かめる |
-| 4 | 通らなかった道が、合流の条件から外れる | 通った |
-| 5 | 習慣が明日戻る | 通った（日本時間の日付の変わり目で確認） |
-| 6 | 本物のAndroidで、ダブルタップした場所に項目が生える | **未確認。本人の確認が要る。** スマホ幅のブラウザに指の合図を送る試験は通った |
-| 7 | 本人とMuseが続けて変えても、どちらも消えない | 通った（同時に20件、同じ所と違う所） |
-| 8 | 200件で3つの答えに誤りがなく、読む量が今の地図の3倍以内 | 答えは、別に書いた計算と一致。`look` は約2,700字。今の地図は見本の39件で10,213字。**本物の39件の量は未測定** |
+## Limitations
 
-8について、`look` の文だけを渡した別のAI1つに3問を1回答えさせた。上位3件、重なり2日、待ち18件は全部合っていた（項目名の末尾の番号は省かれた）。
+- One ledger for one person. There are no accounts and no sharing.
+- The interface and the tool replies are in Japanese only.
+- Dates and times are always in Japan Standard Time.
+- The server cannot check whether a source given by the assistant is true.
+- Touch is tested in a phone-sized browser, not on real phones.
 
-極限の場面の試験（200件に、割り込み10件と、後から届いた古い記録5件）でも、待ちは戻らず、訂正は0回だった。人が使った時の時間、誤り、訂正回数はまだ測っていない。画面の「思い出した記録」に、使うほど溜まる。
-
-**未確認:** 本番のCPU時間、スマホ実機、Museに届く返事が途中で切れる原因（鍵の要らない画面のファイルを外からPythonで300回読んだ時は、1度も切れなかった）。
-
-## 中身
-
-- `web/core.js` 出来事から状態を導くルール。画面とサーバーが同じものを使う。点検の日数は先頭の `LIMIT`（仮の値）
-- `web/` 画面。`remote.js` が送受信。つながらない間の変更は端末に置き、後で送る
-- `worker/muse.js` Museの道具の中身。`worker/index.js` 入口、保存
-- `scripts/` 設置と移行
+## Development
 
 ```sh
-npm test               # ルール、道具、移行の変換
-npm run test:worker    # 手元の workerd と本物のMCPクライアントで通し
-npm run test:screen    # スマホ幅のブラウザで指の操作（Playwright が要る）
+npm test               # rules, MCP tools, import
+npm run test:worker    # local Workers runtime with a real MCP client
+npm run test:screen    # touch tests in a phone-sized browser (needs Playwright)
+npm run lint
+npm run typecheck
 ```
+
+## Maintainers
+
+[@Fialuxe](https://github.com/Fialuxe)
+
+## Contributing
+
+Bug reports and questions are welcome in [Issues](https://github.com/Fialuxe/3rdsecretary/issues). See [CONTRIBUTING.md](CONTRIBUTING.md) before you open a pull request.
+
+## License
+
+No license has been chosen yet.
