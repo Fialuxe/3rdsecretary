@@ -1,5 +1,5 @@
 /**
- * @fileoverview 道すじ。今できることから行き先までを、上から下へ流れる有向グラフにする。
+ * @fileoverview 道すじ。縦がいつ、横がだれの有向グラフにする。上が今日で、下へ行くほど先。
  * 形を決めた理由は docs/05-path.md にある。画面の部品には触らず、状態から位置と線だけを導く。
  */
 
@@ -7,7 +7,9 @@ import * as core from './core.js';
 
 /** 同じ所から来て同じ所へ行く項目を、いくつまで並べるか。残りは1つにまとめる。 */
 const SHOWN_ALIKE = 3;
-const ROW_GAP = 46;
+const ROW_GAP = 40;
+const BAND_HEIGHT = 58;
+const LANE_GAP = 6;
 const COLUMN_GAP = 14;
 const LANE_WIDTH = 14;
 /**
@@ -17,6 +19,9 @@ const LANE_WIDTH = 14;
  *   more: !Array<core.Node>,
  *   status: string,
  *   isGoal: boolean,
+ *   people: !Array<string>,
+ *   isMine: boolean,
+ *   band: number,
  * }} Stop 道すじの1つの点。more は、1つにまとめた項目。
  * @typedef {{from: string, to: string, when: string, isMain: boolean}} Step
  * @typedef {{stops: !Map<string, !Stop>, steps: !Array<!Step>, done: number}} Path
@@ -150,7 +155,9 @@ export function buildPath(state, view, roots, opened = new Set()) {
         node: n,
         more: [],
         status: view.statuses.get(n.id),
-        isGoal: !raw.some((e) => e.from === n.id),
+        isGoal:
+          raw.some((e) => e.to === n.id) && !raw.some((e) => e.from === n.id),
+        ...locate(state, view, n),
       },
     ]),
   );
@@ -239,7 +246,7 @@ function foldAlike(state, view, stops, edges, opened) {
   const alike = Map.groupBy(
     [...stops.values()].filter((s) => !s.isGoal),
     (s) =>
-      `${describe(inputs.get(s.id), 'from')}>${describe(outputs.get(s.id), 'to')}`,
+      `${s.band}|${s.isMine ? '' : s.people.join()}|${describe(inputs.get(s.id), 'from')}>${describe(outputs.get(s.id), 'to')}`,
   );
   const urgency = (s) =>
     (s.node.top ? -1e6 : 0) +
@@ -264,6 +271,9 @@ function foldAlike(state, view, stops, edges, opened) {
       more: rest.map((s) => s.node),
       status: 'more',
       isGoal: false,
+      people: [...new Set(rest.flatMap((s) => s.people))],
+      isMine: rest[0].isMine,
+      band: rest[0].band,
     });
     gone.forEach((x) => stops.delete(x));
     left = left.flatMap((e) =>
@@ -330,21 +340,127 @@ export function traceStop(path, id) {
   walk(id, 'to', 'from');
   return out;
 }
+/** 時間の帯。初めの数字は、今日から何日先までか。 */
+const BANDS = [
+  [0, '今日'],
+  [7, '7日以内'],
+  [14, '2週間以内'],
+  [31, '1か月以内'],
+  [1e6, 'その先'],
+  [Infinity, '日付なし'],
+];
 /**
- * 点の置き場所と、線の形を決める。横幅に必ず収め、縦にだけ伸ばす。
+ * 点が、だれの番で、いつごろのものかを導く。
+ * 日付のない項目は、先にある締切の帯に入れる。その締切に間に合わせるものだから。
+ * @param {!core.State} state
+ * @param {!core.View} view
+ * @param {!core.Node} node
+ * @return {{people: !Array<string>, isMine: boolean, band: number}}
+ */
+function locate(state, view, node) {
+  const owner = core.getAssignee(state, node);
+  const isWait = node.kind === 'wait';
+  const people = isWait
+    ? core.splitOwners(node.who || '相手')
+    : core
+        .splitOwners(owner.text)
+        .concat(core.splitOwners(node.who))
+        .filter((name) => !core.isMe(state.me, name) && name !== '未定');
+  const left = core.findNearestDue(state, node, view.day)?.left ?? Infinity;
+  return {
+    people: [...new Set(people)],
+    isMine: !isWait && owner.side !== 'theirs',
+    band: BANDS.findIndex(([days]) => left <= days),
+  };
+}
+/**
+ * 出ている人と、関わる項目の数を、多い順に返す。
+ * @param {!Path} path
+ * @return {!Array<{name: string, count: number}>}
+ */
+export function listPeople(path) {
+  const counts = new Map();
+  for (const stop of path.stops.values()) {
+    for (const name of stop.people) {
+      counts.set(name, (counts.get(name) ?? 0) + Math.max(1, stop.more.length));
+    }
+  }
+  return [...counts]
+    .map(([name, count]) => ({name, count}))
+    .sort((a, b) => b.count - a.count);
+}
+/**
+ * 縦の列を決める。左端はいつも自分。広い画面では、よく出る人に1列ずつ割り当てる。
+ * @param {!Path} path
+ * @param {number} width
+ * @return {!Array<{name: string, people: ?Array<string>, x: number, w: number, slots: number}>}
+ */
+function assignColumns(path, width) {
+  const others = [
+    ...new Set(
+      [...path.stops.values()]
+        .filter((s) => !s.isMine)
+        .flatMap((s) => s.people[0]),
+    ),
+  ];
+  const isWide = width >= 720;
+  const order = listPeople(path)
+    .map((p) => p.name)
+    .filter((name) => others.includes(name));
+  const own = isWide ? order.slice(0, order.length > 3 ? 2 : 3) : [];
+  const rest = order.filter((name) => !own.includes(name));
+  const lanes = [
+    ...own.map((name) => ({name, people: [name]})),
+    ...(rest.length
+      ? [{name: rest.length === 1 ? rest[0] : 'ほかの人', people: rest}]
+      : []),
+  ];
+  const gap = COLUMN_GAP * 2;
+  const side = lanes.length
+    ? isWide
+      ? Math.min(230, (width * 0.6) / lanes.length - gap)
+      : width * 0.42
+    : 0;
+  const mine = width - lanes.length * (side + (isWide ? gap : COLUMN_GAP));
+  return [
+    {
+      name: 'わたし',
+      people: null,
+      x: 0,
+      w: mine,
+      slots: Math.max(1, Math.min(3, Math.floor((mine + COLUMN_GAP) / 150))),
+    },
+    ...lanes.map((lane, index) => ({
+      ...lane,
+      x: width - (lanes.length - index) * (side + gap) + gap,
+      w: side,
+      slots: 1,
+    })),
+  ];
+}
+/**
+ * 点の置き場所と、線の形を決める。横はだれ、縦はいつ。横幅に必ず収め、縦にだけ伸ばす。
  * @param {!Path} path
  * @param {number} width
  * @param {function(!Stop, number): number} measure 点と幅から、高さを返す。
  * @return {{
  *   spots: !Map<string, {x: number, y: number, w: number, h: number}>,
  *   lines: !Array<*>,
+ *   bands: !Array<{index: number, name: string, days: number, y: number}>,
+ *   columns: !Array<{name: string, x: number, w: number}>,
  *   height: number,
  *   crossings: number,
  * }}
  */
 export function layoutPath(path, width, measure) {
-  const columns = Math.max(2, Math.min(4, Math.floor(width / 230)));
-  const rowOf = assignRows(path, columns);
+  const columns = assignColumns(path, width);
+  const columnOf = (id) => {
+    const stop = path.stops.get(id);
+    return !stop || stop.isMine
+      ? 0
+      : columns.findIndex((c) => c.people?.includes(stop.people[0]));
+  };
+  const rowOf = assignRows(path, columns, columnOf);
   const last = Math.max(0, ...rowOf.values());
   // 段をまたぐ線は、行き先が同じなら1本の通り道にまとめる
   /** @type {!Array<!Array<string>>} */
@@ -352,6 +468,7 @@ export function layoutPath(path, width, measure) {
   for (const [id, row] of rowOf) {
     rows[row].push(id);
   }
+  const bandOf = rows.map((row) => path.stops.get(row[0]).band);
   const links = new Set();
   const chains = path.steps.map((step) => {
     const chain = [step.from];
@@ -367,12 +484,16 @@ export function layoutPath(path, width, measure) {
     return {step, chain};
   });
   const pairs = [...links].map((x) => x.split('\n'));
-  const crossings = orderRows(rows, pairs);
-  const spots = placeRows(path, rows, pairs, width, columns, measure);
-  // いちばん長い道は、同じ縦の線の上に通す
+  // 通り道は、自分の列を通す。ほかの人の札の幅を削らない
+  const crossings = orderRows(rows, pairs, columnOf);
+  const {spots, bands} = placeRows(
+    path,
+    {rows, bandOf, columns, columnOf},
+    measure,
+  );
   const mainSpots = path.steps
-    .filter((e) => e.isMain)
-    .flatMap((e) => [spots.get(e.from), spots.get(e.to)]);
+    .filter((e) => e.isMain && !columnOf(e.from))
+    .map((e) => spots.get(e.from));
   const mainX = mainSpots.length
     ? Math.min(...mainSpots.map((spot) => spot.x + spot.w / 2))
     : null;
@@ -382,24 +503,22 @@ export function layoutPath(path, width, measure) {
     chain.slice(1).forEach((to, index) => {
       const from = chain[index];
       const key = `${from}\n${to}`;
+      if (drawn.has(key) && !step.when) {
+        return;
+      }
+      drawn.add(key);
       const isMain = chains.some(
         (c) =>
           c.step.isMain &&
           c.chain.some((x, k) => x === from && c.chain[k + 1] === to),
       );
       const isEnd = index === chain.length - 2;
-      if (drawn.has(key) && !step.when) {
-        return;
-      }
-      drawn.add(key);
       const source = spots.get(from);
       const target = spots.get(to);
       const [startX, endX] = findPorts(source, target, isMain ? mainX : null);
       const endY = target.y - (isEnd ? 9 : 0);
       lines.push({
         step: {...step, isMain},
-        from,
-        to,
         isEnd,
         d: drawRibbon(
           startX,
@@ -417,68 +536,81 @@ export function layoutPath(path, width, measure) {
       });
     });
   }
-  const bottom = Math.max(0, ...[...spots.values()].map((s) => s.y + s.h));
   return {
     spots,
     lines,
-    height: bottom,
+    bands,
+    columns,
+    height: Math.max(0, ...[...spots.values()].map((s) => s.y + s.h)),
     crossings,
   };
 }
 /**
- * 何段目に置くかを決める。今、手を付けられるものを上にそろえ、行き先を一番下にする。
- * 1段に入る数を限り、入らない分は次の段へ送る。
+ * 何段目に置くかを決める。時間の帯の順、その中では手を付ける順に並べる。
+ * 前のものの日付は、先のものより遅くならないので、線はいつも下へ向かう。
  * @param {!Path} path
- * @param {number} columns
+ * @param {!Array<*>} columns
+ * @param {function(string): number} columnOf
  * @return {!Map<string, number>}
  */
-function assignRows(path, columns) {
+function assignRows(path, columns, columnOf) {
   const before = Map.groupBy(path.steps, (e) => e.to);
   const after = Map.groupBy(path.steps, (e) => e.from);
   const depth = new Map();
   const measure = (id) => {
     if (!depth.has(id)) {
-      depth.set(
-        id,
-        Math.max(-1, ...(before.get(id) ?? []).map((e) => measure(e.from))) + 1,
+      // 帯の中だけの深さ。前の帯のものは、もう上にある
+      const near = (before.get(id) ?? []).filter(
+        (e) => path.stops.get(e.from).band === path.stops.get(id).band,
       );
+      depth.set(id, Math.max(-1, ...near.map((e) => measure(e.from))) + 1);
     }
     return depth.get(id);
   };
   [...path.stops.keys()].forEach(measure);
+  const levels = Map.groupBy(
+    path.stops.values(),
+    (s) => s.band * 1000 + depth.get(s.id),
+  );
   const rowOf = new Map();
   let row = 0;
-  const deepest = Math.max(0, ...depth.values());
-  for (let level = 0; level <= deepest; level++) {
-    const here = [...path.stops.values()].filter(
-      (s) => depth.get(s.id) === level,
-    );
-    // 行き先が同じものを隣に置く。手を付ける順に、近い先へ進むものを後の段にして線を短くする
-    const nearest = (s) =>
-      Math.min(99, ...(after.get(s.id) ?? []).map((e) => depth.get(e.to)));
-    here.sort(
-      (a, b) =>
-        +a.isGoal - +b.isGoal ||
-        nearest(b) - nearest(a) ||
-        (after.get(a.id)?.[0].to ?? '').localeCompare(
-          after.get(b.id)?.[0].to ?? '',
-        ) ||
-        +!!a.more.length - +!!b.more.length,
-    );
-    for (let i = 0; i < here.length; i += columns) {
-      here.slice(i, i + columns).forEach((s) => rowOf.set(s.id, row));
-      row++;
-    }
+  for (const level of [...levels.keys()].sort((a, b) => a - b)) {
+    let used = 1;
+    columns.forEach((column, index) => {
+      const here = levels
+        .get(level)
+        .filter((s) => columnOf(s.id) === index)
+        .sort(
+          (a, b) =>
+            +a.isGoal - +b.isGoal ||
+            (after.get(a.id)?.[0].to ?? '').localeCompare(
+              after.get(b.id)?.[0].to ?? '',
+            ) ||
+            +!!a.more.length - +!!b.more.length,
+        );
+      let place = 0;
+      for (const stop of here) {
+        // 行き先は大きく見せるので、1段を1つで使う
+        if (stop.isGoal && place % column.slots) {
+          place += column.slots - (place % column.slots);
+        }
+        rowOf.set(stop.id, row + Math.floor(place / column.slots));
+        used = Math.max(used, Math.floor(place / column.slots) + 1);
+        place += stop.isGoal ? column.slots : 1;
+      }
+    });
+    row += used;
   }
   return rowOf;
 }
 /**
- * 線の交差が少なくなるように、段の中の並びを決める。
+ * 線の交差が少なくなるように、段の中の並びを決める。列の順は変えない。
  * @param {!Array<!Array<string>>} rows 並べ替えて返す。
  * @param {!Array<!Array<string>>} pairs
+ * @param {function(string): number} columnOf
  * @return {number} 残った交差の数。
  */
-function orderRows(rows, pairs) {
+function orderRows(rows, pairs, columnOf) {
   const count = () => {
     const places = new Map(rows.flatMap((r) => r.map((id, i) => [id, i])));
     const rowOf = new Map(rows.flatMap((r, i) => r.map((id) => [id, i])));
@@ -495,6 +627,7 @@ function orderRows(rows, pairs) {
     });
     return total;
   };
+  rows.forEach((row) => row.sort((a, b) => columnOf(a) - columnOf(b)));
   let best = rows.map((r) => [...r]);
   let fewest = count();
   for (let turn = 0; turn < 12 && fewest; turn++) {
@@ -513,7 +646,9 @@ function orderRows(rows, pairs) {
           : places.get(id);
       };
       const weights = new Map(rows[rowIndex].map((id) => [id, weight(id)]));
-      rows[rowIndex].sort((a, b) => weights.get(a) - weights.get(b));
+      rows[rowIndex].sort(
+        (a, b) => columnOf(a) - columnOf(b) || weights.get(a) - weights.get(b),
+      );
     }
     const now = count();
     if (now < fewest) {
@@ -527,87 +662,45 @@ function orderRows(rows, pairs) {
   return fewest;
 }
 /**
- * 段ごとに、横の位置と高さを決める。前後の点の真上か真下に寄せて、道をまっすぐにする。
+ * 段ごとに、横の位置と高さを決める。自分の札は左端にそろえ、道をまっすぐにする。
  * @param {!Path} path
- * @param {!Array<!Array<string>>} rows
- * @param {!Array<!Array<string>>} pairs
- * @param {number} width
- * @param {number} columns
+ * @param {*} plan 段、帯、線、列。
  * @param {function(!Stop, number): number} measure
- * @return {!Map<string, {x: number, y: number, w: number, h: number}>}
+ * @return {{spots: !Map<string, *>, bands: !Array<*>}}
  */
-function placeRows(path, rows, pairs, width, columns, measure) {
+function placeRows(path, {rows, bandOf, columns, columnOf}, measure) {
   const spots = new Map();
   const isLane = (id) => !path.stops.has(id);
   for (const row of rows) {
-    const lanes = row.filter(isLane).length;
-    const cards = row.length - lanes;
-    const room = width - lanes * LANE_WIDTH - (row.length - 1) * COLUMN_GAP;
-    const cardWidth = Math.min(260, room / Math.max(1, cards));
-    let x = 0;
-    for (const id of row) {
-      const isWide = path.stops.get(id)?.isGoal;
-      const own = isLane(id)
-        ? LANE_WIDTH
-        : isWide
-          ? Math.min(420, room / cards)
-          : cardWidth;
-      spots.set(id, {x, y: 0, w: own, h: 0});
-      x += own + COLUMN_GAP;
-    }
-    const spare = (width - x + COLUMN_GAP) / 2;
-    row.forEach((id) => (spots.get(id).x += spare));
-  }
-  for (let turn = 0; turn < 8; turn++) {
-    const order = turn % 2 ? rows : rows.toReversed();
-    for (const row of order) {
-      const wanted = row.map((id) => {
-        const near = pairs.flatMap(([a, b]) =>
-          a === id ? [b] : b === id ? [a] : [],
+    columns.forEach((column, index) => {
+      const here = row.filter((id) => columnOf(id) === index);
+      const lanes = here.filter(isLane);
+      const cards = here.filter((id) => !isLane(id));
+      const room =
+        column.w -
+        lanes.length * (LANE_WIDTH + LANE_GAP) -
+        (cards.length - 1) * COLUMN_GAP;
+      let x = column.x;
+      for (const id of cards) {
+        const own = Math.min(
+          path.stops.get(id).isGoal ? 420 : 260,
+          room / cards.length,
         );
-        const spot = spots.get(id);
-        return near.length
-          ? near.reduce((t, k) => t + spots.get(k).x + spots.get(k).w / 2, 0) /
-              near.length -
-              spot.w / 2
-          : spot.x;
-      });
-      // 重ならない所まで左から押し、はみ出す分を右から戻す
-      let edge = 0;
-      row.forEach((id, i) => {
-        const spot = spots.get(id);
-        spot.x = Math.max(edge, wanted[i]);
-        edge = spot.x + spot.w + COLUMN_GAP;
-      });
-      edge = width;
-      row.toReversed().forEach((id) => {
-        const spot = spots.get(id);
-        spot.x = Math.min(spot.x, edge - spot.w);
-        edge = spot.x - COLUMN_GAP;
-      });
-    }
-  }
-  // いちばん長い道の札は、空いている限り同じ縦の線にそろえる
-  const onMain = new Set(
-    path.steps.filter((e) => e.isMain).flatMap((e) => [e.from, e.to]),
-  );
-  const middles = [...onMain].map(
-    (id) => spots.get(id).x + spots.get(id).w / 2,
-  );
-  for (const row of rows) {
-    row.forEach((id, place) => {
-      if (!onMain.has(id)) {
-        return;
+        spots.set(id, {x, y: 0, w: own, h: 0});
+        x += own + COLUMN_GAP;
       }
-      const spot = spots.get(id);
-      const before = spots.get(row[place - 1]);
-      const after = spots.get(row[place + 1]);
-      const low = before ? before.x + before.w + COLUMN_GAP : 0;
-      const high = (after ? after.x - COLUMN_GAP : width) - spot.w;
-      spot.x = Math.max(low, Math.min(high, Math.min(...middles) - spot.w / 2));
+      // 通り道は札の右にまとめ、列の右端から並べる
+      lanes.toReversed().forEach((id, i) => {
+        spots.set(id, {
+          x: column.x + column.w - (i + 1) * (LANE_WIDTH + LANE_GAP) + LANE_GAP,
+          y: 0,
+          w: LANE_WIDTH,
+          h: 0,
+        });
+      });
     });
   }
-  // 同じ行き先へ向かう通り道は、間が空いている限り同じ縦の線にそろえる
+  // 広い画面では、通り道を札の近くへ寄せて、遠回りを減らす
   const runs = Map.groupBy(
     rows.flatMap((row) =>
       row.filter(isLane).map((id) => ({id, row, place: row.indexOf(id)})),
@@ -617,34 +710,34 @@ function placeRows(path, rows, pairs, width, columns, measure) {
   for (const run of runs.values()) {
     const low = Math.max(
       0,
-      ...run.map(({row, place}) => {
-        const near = spots.get(row[place - 1]);
-        return near ? near.x + near.w + COLUMN_GAP / 2 : 0;
-      }),
+      ...run.map(({row}) =>
+        Math.max(
+          0,
+          ...row
+            .filter((id) => !isLane(id) && columnOf(id) === 0)
+            .map((id) => spots.get(id).x + spots.get(id).w + LANE_GAP),
+        ),
+      ),
     );
-    const high = Math.min(
-      width - LANE_WIDTH,
-      ...run.map(({row, place}) => {
-        const near = spots.get(row[place + 1]);
-        return near ? near.x - LANE_WIDTH - COLUMN_GAP / 2 : width;
-      }),
+    const now = Math.max(...run.map(({id}) => spots.get(id).x));
+    const shift = Math.max(
+      low,
+      Math.min(...run.map(({id}) => spots.get(id).x)),
     );
-    if (low <= high) {
-      const middle =
-        run.reduce((sum, {id}) => sum + spots.get(id).x, 0) / run.length;
-      run.forEach(({id}) => {
-        spots.get(id).x = Math.max(low, Math.min(high, middle));
-      });
-    }
+    run.forEach(({id}) => {
+      spots.get(id).x = Math.min(now, shift);
+    });
   }
-  // 見出しの左端とそろえる
-  const edge = Math.min(...[...spots.values()].map((spot) => spot.x));
-  spots.forEach((spot) => {
-    spot.x -= edge;
-  });
+  const bands = [];
   let y = 0;
-  for (const row of rows) {
+  rows.forEach((row, index) => {
+    if (!index || bandOf[index] !== bandOf[index - 1]) {
+      const [days, name] = BANDS[bandOf[index]];
+      bands.push({index: bandOf[index], name, days, y});
+      y += BAND_HEIGHT;
+    }
     const tall = Math.max(
+      44,
       ...row.map((id) =>
         isLane(id) ? 0 : measure(path.stops.get(id), spots.get(id).w),
       ),
@@ -653,8 +746,8 @@ function placeRows(path, rows, pairs, width, columns, measure) {
       Object.assign(spots.get(id), {y, h: tall});
     }
     y += tall + ROW_GAP;
-  }
-  return spots;
+  });
+  return {spots, bands};
 }
 /**
  * 線を出し入れする横の位置を決める。上下の札が重なる幅があれば、まっすぐ下ろす。
