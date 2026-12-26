@@ -1188,3 +1188,60 @@ test('実例: 考えたことをメモに書ける。最後の出来事や放置
     false,
   );
 });
+test('Museの変更は、種類によらず全部気づけて、1つずつ前に戻せる', () => {
+  const book = createBook(
+    [['a', {by: {day: TEST_DAY}}], ['b'], ['c'], ['gone']],
+    [['b', 'c']],
+  );
+  const base = book.s.seq;
+  const isSeen = (e) => e.seq <= base;
+  book.put([
+    {kind: 'by', item: 'a', data: {day: daysAgo(-2)}},
+    {kind: 'note', item: 'a', data: {text: '書いた'}},
+    {kind: 'size', item: 'a', data: {days: [1, 3]}},
+    {kind: 'type', item: 'c', data: {kind: 'wait', who: '甲さん'}},
+    {kind: 'unlink', item: 'b', data: {to: 'c'}},
+    {kind: 'drop', item: 'gone', data: {}},
+  ]);
+  const news = core.listNews(book.s, isSeen);
+  assert.deepEqual(news.map((x) => `${x.item} ${x.slot}`).sort(), [
+    'a by',
+    'a note',
+    'a size',
+    'b next',
+    'c state',
+    'gone gone',
+  ]);
+  for (const x of news) {
+    book.put([{kind: 'void', item: x.item, data: {ids: x.ids}}], screen);
+  }
+  assert.deepEqual(core.listNews(book.s, isSeen), []);
+  assert.equal(find(book, 'a').by, TEST_DAY);
+  assert.ok(find(book, 'gone'));
+});
+test('本人がチャットで言ったことを積んだだけなら、知らせは控える。元の言葉がなければ知らせる', () => {
+  const book = createBook([['a'], ['b']]);
+  const base = book.s.seq;
+  for (const [item, quote] of [
+    ['a', 'aは終わった'],
+    ['b', undefined],
+  ]) {
+    book.put([{kind: 'done', item, data: {}}], {
+      certainty: 'said',
+      source: {type: 'chat', ref: '試験', ...(quote ? {quote} : {})},
+    });
+  }
+  assert.deepEqual(
+    core.listNews(book.s, (e) => e.seq <= base).map((x) => x.quiet),
+    [true, false],
+  );
+});
+test('引用と日付が違って見える時は、画面でなくMuseに読み直してもらう', () => {
+  const gap = (quote, day) =>
+    core.findQuoteGap({kind: 'by', data: {day}, source: {quote}});
+  assert.equal(gap('28日でお願いします', '2026-12-26'), '28日');
+  assert.equal(gap('28日でお願いします', '2026-12-28'), '');
+  for (const quote of ['10日ほどかかる', '来週の金曜', '26〜28日', '3日前に']) {
+    assert.equal(gap(quote, '2026-12-20'), '', quote);
+  }
+});

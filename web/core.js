@@ -2338,3 +2338,245 @@ export function findUndoTarget(state, who) {
     batch: last.batch,
   };
 }
+
+/**
+ * 本人がまだ見ていない、Museの変更1つ。ids を打ち消すと from に戻る。
+ * quiet は、本人がチャットで言ったことを積んだだけなので、知らせなくてよいもの。
+ * @typedef {{
+ *   item: string,
+ *   title: string,
+ *   slot: string,
+ *   label: string,
+ *   from: string,
+ *   to: string,
+ *   last: !LedgerEvent,
+ *   ids: !Array<string>,
+ *   quiet: boolean,
+ * }} News
+ */
+/**
+ * 変わったかどうかを比べる所ごとの、名前と、人に見せる値。
+ * @type {!Object<string, !Array<*>>}
+ */
+const NEWS_SLOTS = {
+  gone: ['やめた', (s, n) => (n.gone ? 'やめた' : 'ある')],
+  state: [
+    '進み',
+    (s, n) =>
+      `${n.done ? `終わり${n.kind === 'task' || n.kind === 'wait' ? '' : `・${ITEM_TYPE_LABELS[n.kind]}`}${n.result && `（${n.result}）`}` : n.kind === 'wait' ? `${n.who || '相手'}の返事待ち` : n.kind === 'task' ? 'まだ' : ITEM_TYPE_LABELS[n.kind]}`,
+  ],
+  by: ['締切', (s, n) => (n.by ? formatDateTime(n.by) : 'なし')],
+  when: [
+    '日',
+    (s, n) =>
+      n.on.length
+        ? formatDates(n.on)
+        : n.maybe.length
+          ? `候補 ${n.maybe.map(formatDateRange).join('か')}`
+          : 'なし',
+  ],
+  until: [
+    '待つ日',
+    (s, n) =>
+      n.until
+        ? `${n.until.day && formatDateTime(n.until.day)}${n.until.then && ` 来なければ${n.until.then}`}`
+        : 'なし',
+  ],
+  owner: ['担当', (s, n) => n.owner || 'なし'],
+  title: ['名前', (s, n) => n.title],
+  in: ['入れ先', (s, n) => s.byId.get(n.in)?.title ?? '外'],
+  next: [
+    '次にやること',
+    (s, n) =>
+      s.links
+        .filter((l) => l.from === n.id)
+        .map(
+          (l) => `${s.byId.get(l.to)?.title}${l.when && `（${l.when}場合）`}`,
+        )
+        .sort()
+        .join('、') || 'なし',
+  ],
+  note: ['メモ', (s, n) => n.note || 'なし'],
+  weekly: [
+    '毎週の時間',
+    (s, n) => (n.weekly ? formatWeekly(n.weekly) : 'なし'),
+  ],
+  size: [
+    '所要の幅',
+    (s, n) => (n.size ? `${n.size[0]}〜${n.size[1]}日` : 'なし'),
+  ],
+  top: ['最優先', (s, n) => (n.top ? '印あり' : 'なし')],
+  did: ['今日やった', (s, n) => n.did || 'なし'],
+};
+/**
+ * 出来事が変える所。進みと種類、線の先は1つにまとめる。
+ * @param {!LedgerEvent} e
+ * @return {string}
+ */
+const getNewsSlot = (e) => {
+  const slot = getSlot(e) ?? '';
+  return slot === 'type' ? 'state' : slot.startsWith('link:') ? 'next' : slot;
+};
+/**
+ * 引用に書かれた日と、積んだ日が違う時だけ、引用の日を返す。
+ * 「28日まで」「28日でお願いします」のように、日を1つだけ、言い切った文しか読まない。あとは黙る。
+ * @param {!LedgerEvent} event
+ * @param {!Array<!LedgerEvent>=} siblings 同じ引用で一度に積んだもの。
+ * @return {string}
+ */
+export function findQuoteGap(event, siblings = [event]) {
+  const read = (e) =>
+    ['by', 'on', 'until'].includes(e.kind)
+      ? [e.data.day, ...(e.data.days ?? [])]
+          .filter(Boolean)
+          .map((d) => [+d.slice(5, 7), +d.slice(8, 10)])
+      : [];
+  const text = (event.source.quote ?? '')
+    .normalize('NFKC')
+    .replace(
+      /\([月火水木金土日]\)|\d{1,2}:\d{2}|\d{1,2}時(?:\d{1,2}分|半)?/g,
+      '',
+    );
+  const dates = [
+    ...text.matchAll(
+      /(?<![\d./第中])(?:(\d{1,2})(?:月|\/))?(\d{1,2})(?:日|(?<=\/\d{1,2}))(?!\d)/g,
+    ),
+  ];
+  if (
+    !read(event).length ||
+    dates.length !== 1 ||
+    /[今明昨翌前後毎]|曜|週|先月|件|以|延|変|だめ|ダメ|無理|不|ない|なく|NG|終わ|から|より|[~〜–—]/.test(
+      text,
+    )
+  ) {
+    return '';
+  }
+  const [all, month, day] = dates[0];
+  const rest = text.slice(dates[0].index + all.length).trim();
+  if (
+    !/^(?:まで(?!.*(?:まし|した))|締切|〆|必着|が締切|です|でお願い|でよろしく|でいかが|に(?:決ま|来|集合|開|行|お願い|会議)|会議|集合|$)/.test(
+      rest,
+    ) ||
+    +day < 1 ||
+    +day > 31 ||
+    +(month ?? 1) > 12
+  ) {
+    return '';
+  }
+  return siblings
+    .flatMap(read)
+    .some(([m, d]) => d === +day && (!month || m === +month))
+    ? ''
+    : month
+      ? `${+month}/${+day}`
+      : `${+day}日`;
+}
+/**
+ * 本人がまだ見ていないMuseの変更を、項目と所ごとに返す。
+ * 出来事の種類を数えず、見る前と今の状態を比べる。だから種類が増えても漏れない。
+ * @param {!State} state
+ * @param {function(!LedgerEvent): boolean} isSeen
+ * @return {!Array<!News>}
+ */
+export function listNews(state, isSeen) {
+  const fresh = state.all.filter(
+    (e) =>
+      e.source.type !== 'screen' &&
+      e.source.type !== 'import' &&
+      e.certainty !== 'guess' &&
+      !isSeen(e),
+  );
+  if (!fresh.length) {
+    return [];
+  }
+  const ids = new Set(fresh.map((e) => e.id));
+  const past = buildState(state.all.filter((e) => !ids.has(e.id)));
+  const byEvent = new Map(state.all.map((e) => [e.id, e]));
+  const causes = new Map();
+  const add = (e, by) => {
+    const k = `${e.item}/${getNewsSlot(e)}`;
+    causes.set(k, [...(causes.get(k) ?? []), by]);
+  };
+  for (const event of fresh) {
+    if (state.dead.has(event.id)) {
+      continue;
+    }
+    if (event.kind === 'void') {
+      for (const id of event.data.ids) {
+        const t = byEvent.get(id);
+        if (t && !ids.has(id)) {
+          add(t, event);
+        }
+      }
+    } else if (event.kind === 'settle') {
+      const t = byEvent.get(event.data.of);
+      if (t) {
+        add(t, event);
+      }
+    } else {
+      add(event, event);
+    }
+  }
+  // 見せる言葉が同じでも、中身が違えば変わったとみなす
+  /** @type {!Object<string, function(*, *): string>} */
+  const raw = {
+    in: (s, n) => n.in ?? '',
+    next: (s, n) =>
+      s.links
+        .filter((l) => l.from === n.id)
+        .map((l) => l.to + l.when)
+        .sort()
+        .join(),
+    state: (s, n) =>
+      [n.done, n.result, n.kind, n.kind === 'wait' && n.who].join(),
+  };
+  const causesMake = new Set(
+    fresh.filter((e) => e.kind === 'make').map((e) => e.item),
+  );
+  const out = [];
+  for (const id of new Set([...past.byId.keys(), ...state.byId.keys()])) {
+    // やめた項目は状態から外れるので、「ない」ことを「やめた」と読む
+    const [was, now] = [past, state].map(
+      (s, i) =>
+        s.byId.get(id) ?? {...(i ? past : state).byId.get(id), gone: true},
+    );
+    // Museが新しく作ったものは「変えた」ではない
+    if (causesMake.has(id)) {
+      continue;
+    }
+    for (const [slot, [label, read]] of Object.entries(NEWS_SLOTS)) {
+      if ((now.gone || was.gone) && slot !== 'gone') {
+        continue;
+      }
+      const [from, to] = [read(past, was), read(state, now)];
+      const same = raw[slot] ?? read;
+      if (same(past, was) === same(state, now)) {
+        continue;
+      }
+      const reasons = causes.get(`${now.id}/${slot}`) ?? [];
+      const last = reasons.at(-1);
+      if (!last) {
+        continue;
+      }
+      const mine = reasons.every(
+        (e) =>
+          e.certainty === 'said' &&
+          e.source.type === 'chat' &&
+          (e.by === 'Muse' || isMe(state.me, e.by)) &&
+          !!e.source.quote,
+      );
+      out.push({
+        item: now.id,
+        title: now.title,
+        slot,
+        label,
+        from,
+        to,
+        last,
+        ids: reasons.map((e) => e.id),
+        quiet: mine,
+      });
+    }
+  }
+  return out;
+}

@@ -943,6 +943,21 @@ function listHints(state, events) {
   return out.length ? ['気づいたこと', ...truncateList(out, 12)] : [];
 }
 /**
+ * 引用と日付が違って見える所を、Museに読み直してもらう文。人の画面には出さない。
+ * 文の意味までは読めず、間違うことがあるため。
+ * @param {!core.State} state
+ * @param {!Array<!core.LedgerEvent>} events
+ * @return {!Array<string>}
+ */
+const listQuoteGaps = (state, events) =>
+  events
+    .map((e) => ({e, gap: core.findQuoteGap(e, events)}))
+    .filter(({gap}) => gap)
+    .map(
+      ({e, gap}) =>
+        `読み直してください: 「${core.findItem(state, e.item)?.title ?? '項目'}」の引用は${gap}、積んだのは「${say(state, e)}」。違っていれば直し、合っていればそのままで構いません。`,
+    );
+/**
  * Museの変更を確かめて、積む出来事を作る。保存は呼び出し側がする。
  * @param {!Array<!core.LedgerEvent>} events
  * @param {!core.State} state
@@ -1064,6 +1079,7 @@ export function change(events, state, request, now = Date.now()) {
       ? ['状態が変わる項目', ...truncateList(moved, 30)]
       : ['状態が変わる項目はありません。']),
     ...listHints(nextState, got.events),
+    ...listQuoteGaps(nextState, got.events),
     `seen ${request.try ? state.seq : nextState.seq}`,
   ].join('\n');
   return {ok: true, text, save: request.try ? null : got.events};

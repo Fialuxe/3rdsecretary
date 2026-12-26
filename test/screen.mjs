@@ -387,7 +387,7 @@ try {
     },
   );
   await check(
-    '30日と締切までの1枚が開き、名前を1度押すと担当が揃い、ほかの人の番は分かれる',
+    '30日と締切までの1枚が開き、名前を設定に書くと担当が揃い、ほかの人の番は分かれる',
     async () => {
       const dayAfter = (n) => core.addDays(core.getToday(), n);
       await muse([
@@ -405,7 +405,15 @@ try {
         return /遠い締切/.test(await page.textContent('#world'));
       }, '届かない');
       await page.click('[data-tab=todo]');
-      await page.click('[data-action="me:Taro"]');
+      assert.ok(
+        !/あなたの名前/.test(await page.textContent('#page')),
+        '最初の画面で名前を聞かない',
+      );
+      await page.click('#settings-button');
+      await page.click('details[data-fold=name] summary');
+      await page.fill('#my-aliases', 'Taro');
+      await page.locator('#my-aliases').blur();
+      await page.click('#panel-close');
       await until(
         async () =>
           (await saved()).nodes.find((n) => n.title === '遠い締切').owner ===
@@ -641,7 +649,7 @@ try {
       );
       assert.ok(
         await inView(
-          '.three-columns h3, .three-columns section > .item-row, .three-columns section > .highlight',
+          '.three-columns h3, .three-columns section > .item-row, .three-columns .check-row, .three-columns section > .highlight',
         ),
         'はみ出す',
       );
@@ -649,7 +657,7 @@ try {
         await page
           .locator('.three-columns section')
           .first()
-          .locator(':scope > .item-row')
+          .locator(':scope > .check-row')
           .count(),
         3,
       );
@@ -803,6 +811,211 @@ try {
       );
       await snap(page, 'help');
       await page.click('#panel-close');
+    },
+  );
+  const phone = await open({viewport: {width: 360, height: 640}});
+  /** 今日の欄の行。終えた行には ✓ が付く。 */
+  const rows = () =>
+    phone.evaluate(() =>
+      [
+        ...document.querySelectorAll(
+          '.three-columns section:first-child .check-row',
+        ),
+      ].map(
+        (e) =>
+          (e.classList.contains('is-done') ? '✓' : '') +
+          e.querySelector('.item-row span').textContent,
+      ),
+    );
+  const arrive = async (events, extra) => {
+    await muse(events, extra);
+    await phone.evaluate(() => dispatchEvent(new Event('online')));
+    await wait(600);
+  };
+  const day = (n) => core.addDays(core.getToday(), n);
+  const isPanelOpen = () => phone.isVisible('#panel.is-open');
+  await phone.goto(`${baseUrl}/#key=${KEY}`);
+  await phone.waitForSelector('.check-row');
+  await wait(500);
+  await check(
+    'ためた時: 前の日付のものが溜まっても、今日の約束と今日の締切が先に出て、責める言葉がない',
+    async () => {
+      await arrive([
+        ...Array.from({length: 6}, (_, i) => [
+          {
+            what: 'make',
+            item: `late${i}`,
+            title: `前のこと${i}`,
+            owner: '本人',
+          },
+          {what: 'by', item: `late${i}`, day: day(-20 + i)},
+        ]).flat(),
+        {what: 'make', item: 'talk', title: '面談', owner: '本人'},
+        {what: 'on', item: 'talk', days: [`${day(0)}T00:01-23:59`]},
+      ]);
+      const now = await rows();
+      assert.equal(now[0], '面談');
+      assert.ok(!now.some((x) => /前のこと/.test(x)), now.join());
+      const text = await phone.innerText('#page');
+      assert.ok(!/過ぎている/.test(text));
+      assert.match(text, /ほかに今できること/);
+      assert.ok(
+        await phone.evaluate(() => {
+          const end = document.querySelector('nav').getBoundingClientRect().top;
+          return [...document.querySelectorAll('.three-columns h3')].every(
+            (e) => e.getBoundingClientRect().bottom <= end,
+          );
+        }),
+        '幅360、高さ640で、3つの見出しが見えない',
+      );
+    },
+  );
+  await check(
+    '一覧の丸を1度押すと終わる。行はずれず、続けて押しても取り消されず、戻せる。終わったものは後で見られる',
+    async () => {
+      const before = await rows();
+      const mark = phone.locator('.check').nth(1);
+      await mark.click();
+      await mark.click();
+      await wait(200);
+      const after = await rows();
+      assert.deepEqual(after.slice(0, 3), [
+        before[0],
+        `✓${before[1]}`,
+        before[2],
+      ]);
+      assert.equal(after.length, 4);
+      assert.match(await phone.innerText('#page'), /今日終わったもの \d+件/);
+      await wait(700);
+      await mark.click();
+      await wait(200);
+      assert.equal((await rows())[1], before[1]);
+    },
+  );
+  await check(
+    'Museが変えたことが行に出て、開くと前と今が見え、戻せる。見た後は消える',
+    async () => {
+      await arrive([{what: 'by', item: 't1', day: day(1)}], {
+        source: {type: 'mail', ref: '試験', quote: '明日で'},
+      });
+      await phone.click('#page summary >> text=ほかに今できること');
+      const row = phone
+        .locator('#page .item-row', {hasText: '資料1を直す'})
+        .first();
+      assert.match(await row.innerText(), /Museが「.+」から変えた/);
+      await row.click();
+      assert.match(await phone.innerText('#panel-body'), /→.*「明日で」/s);
+      await phone.click('#panel-body >> text=前に戻す');
+      await until(
+        async () =>
+          (await saved()).nodes.find((n) => n.title === '資料1を直す').by ===
+          day(0),
+        '戻らない',
+      );
+      await phone.click('#panel-close');
+      await arrive([{what: 'by', item: 't2', day: day(1)}]);
+      const other = phone
+        .locator('#page .item-row', {hasText: '資料2を直す'})
+        .first();
+      await other.click();
+      await phone.goBack();
+      await wait(200);
+      assert.ok(!/Museが/.test(await other.innerText()));
+    },
+  );
+  await check(
+    'Museが片付けて消えたものは上に出る。本人が言ったことなら出ない',
+    async () => {
+      await arrive([{what: 'done', item: 't3'}], {
+        certainty: 'said',
+        source: {type: 'chat', ref: '試験', quote: '資料3終わった'},
+      });
+      assert.equal(await phone.locator('#news-button').count(), 0);
+      await arrive([{what: 'drop', item: 't4'}]);
+      assert.match(await phone.innerText('#news-button'), /1件/);
+      await phone.click('#news-button');
+      await phone.click('text=まだ残す');
+      await until(
+        async () =>
+          (await saved()).nodes.some((n) => n.title === '資料4を直す'),
+        '残らない',
+      );
+      await phone.click('#panel-close');
+      assert.equal(await phone.locator('#news-button').count(), 0);
+    },
+  );
+  await check('戻るボタンは1段ずつ戻り、途中でアプリの外へ出ない', async () => {
+    await phone.click('[data-tab=project]');
+    await phone.click('.card >> text=学会の発表');
+    await phone.click('#page [data-item]');
+    assert.ok(await isPanelOpen());
+    const seen = [];
+    for (let i = 0; i < 3; i++) {
+      await phone.goBack();
+      await wait(200);
+      seen.push(
+        `${await phone.evaluate(() => document.body.dataset.tab)} ${await phone.locator('.three-columns').count()} ${await isPanelOpen()}`,
+      );
+    }
+    assert.deepEqual(seen, [
+      'project 1 false',
+      'project 0 false',
+      'todo 1 false',
+    ]);
+  });
+  await check(
+    '今日は無理な時は「明日にする」、始められない時は「小さく分ける」、思いつきが多い時は「続けて追加」',
+    async () => {
+      const first = phone.locator('.check-row .item-row >> text=とても長い');
+      const title = await first.first().textContent();
+      await first.first().click();
+      await phone.click('text=明日にする');
+      await until(
+        async () =>
+          (await saved()).nodes.find((n) => n.title === title).by === day(1),
+        '延びない',
+      );
+      await phone.click('#toast button');
+      await wait(300);
+      await phone.locator('.check-row .item-row >> text=面談').click();
+      await phone.click('text=小さく分ける');
+      await phone.keyboard.type('最初の一歩');
+      await phone.click('#add-form .primary');
+      await phone.click('#add-button');
+      for (const x of ['思いつき1', '思いつき2']) {
+        await phone.keyboard.type(x);
+        await phone.click('[name=more]');
+      }
+      await until(async () => {
+        const {nodes} = await saved();
+        return (
+          nodes.find((n) => n.title === '最初の一歩')?.in ===
+            nodes.find((n) => n.title === '面談').id &&
+          nodes.some((n) => n.title === '思いつき2')
+        );
+      }, '入らない');
+      await phone.click('#panel-close');
+    },
+  );
+  await check(
+    'どこにあるか忘れた時は探せる。引っぱらなくても、次にやることと入れ先を選べる',
+    async () => {
+      await phone.click('[data-tab=project]');
+      await phone.fill('#find', '面談');
+      await phone.click('#found .item-row');
+      await phone.click('details[data-fold=edit] summary');
+      await phone.selectOption('#item-next', {label: '思いつき1'});
+      await wait(200);
+      await phone.selectOption('#item-parent', {label: '学会の発表'});
+      await until(async () => {
+        const {nodes, links} = await saved();
+        const get = (title) => nodes.find((n) => n.title === title);
+        return (
+          links.some((l) => l.from === get('面談').id) &&
+          get('面談').in === get('学会の発表').id
+        );
+      }, 'つながらない');
+      await phone.click('#panel-close');
     },
   );
   await check('幅360でも横にはみ出さず、画面に誤りは出ていない', async () => {

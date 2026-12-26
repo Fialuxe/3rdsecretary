@@ -12,7 +12,7 @@
   --box: light-dark(#edf1fb, #181e36);
   --box2: light-dark(#dfe6f7, #222a49);
   --rest: light-dark(#fff, #262e4d);
-  --line: light-dark(#8d99bd, #6875a3);
+  --line: light-dark(#75819f, #6875a3);
   --wait: light-dark(#8a2f7e, #f0a3e4);
   --gold: light-dark(#f2b705, #f2b705);
   --old: light-dark(#d9d6cf, #4a4a4d);
@@ -66,7 +66,7 @@ input:focus-visible,
 select:focus-visible,
 textarea:focus-visible,
 [tabindex]:focus-visible {
-  outline: 3px solid var(--gold);
+  outline: 3px solid var(--ai);
   outline-offset: 2px;
 }
 textarea {
@@ -418,7 +418,7 @@ main {
 }
 .node.is-selected,
 .box.is-selected {
-  outline: 3px solid var(--gold);
+  outline: 3px solid var(--ai);
   outline-offset: 3px;
 }
 .node.is-drop-target,
@@ -848,5 +848,77 @@ pre {
   }
   nav {
     grid-template-columns: repeat(5, 130px);
+  }
+}
+
+header button:focus-visible {
+  outline-color: #fff;
+}
+.news-slot {
+  margin-left: auto;
+}
+.news-slot button {
+  padding: 0 10px;
+}
+.item-row small:has(em) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.item-row small em {
+  margin-left: 1em;
+  font-style: normal;
+  font-weight: 700;
+  color: var(--ai);
+}
+.check-row {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--box2);
+}
+.check-row .item-row {
+  flex: 1;
+  border-bottom: 0;
+}
+.check {
+  flex: none;
+  width: 48px;
+  margin-left: -12px;
+  border: 0;
+  background: none;
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+.check i {
+  width: 24px;
+  height: 24px;
+  border: 2px solid var(--line);
+  border-radius: 50%;
+  font-style: normal;
+  font-size: 14px;
+  line-height: 20px;
+  text-align: center;
+}
+.is-done .check i {
+  background: var(--fill);
+  border-color: var(--fill);
+  color: var(--on);
+}
+.is-done span {
+  text-decoration: line-through;
+  color: var(--soft);
+}
+@media (max-width: 859px) and (max-height: 700px) {
+  .page {
+    padding-top: 4px;
+  }
+  .three-columns h3 {
+    margin-top: 8px;
+  }
+  .three-columns .item-row span {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }

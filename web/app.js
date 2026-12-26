@@ -61,6 +61,14 @@ let isNaming = false;
 let needsRedraw = false;
 let hasFitted = false;
 const openFolds = new Set();
+/** @type {!Array<!core.News>} 本人がまだ見ていない、Museの変更。 */
+let news = [];
+/** 終えた行をその場に残しておく間の、行の並び。 */
+let held = null;
+let lastListed = [];
+let lastFinish = {id: '', at: 0};
+/** 「小さく分ける」で、中に足す先の項目。 */
+let insideId = null;
 const getCurrentDay = () => core.getToday();
 
 /* ---------- 積む ---------- */
@@ -473,6 +481,8 @@ function centerOn(id) {
 function refresh() {
   state = core.buildState(store.events);
   view = core.buildView(state, getCurrentDay());
+  news = core.listNews(state, isSeen);
+  renderNewsButton();
   if (
     selectedId &&
     !selectedId.includes('|') &&
@@ -997,6 +1007,7 @@ function openPanel(name, id) {
     selectedId = id;
   }
   panel = name;
+  keepGuard();
   drawMap();
   renderPanel();
   getElement('panel-body').scrollTop = 0;
@@ -1014,11 +1025,50 @@ function openPanel(name, id) {
  */
 function closePanel() {
   panel = null;
+  insideId = null;
   selectedId = null;
   getElement('panel').classList.remove('is-open');
+  markShown();
   drawMap();
 }
 getElement('panel-close').onclick = closePanel;
+getElement('news-slot').onclick = (e) =>
+  e.target.closest('button') && openPanel('news');
+/* 戻るボタン。深さは数えない。見張りの履歴を1つだけ置き、戻されるたびに1段だけ上がって、見張りへ帰る */
+let isGoingBack = false;
+const isHome = () => !panel && currentTab === 'todo';
+/** 「わたし」から離れたら、見張りを1つ置く。 */
+function keepGuard() {
+  if (!isGoingBack && !isHome() && !history.state?.guard) {
+    history.pushState({guard: true}, '');
+  }
+}
+/** 1段だけ上がる。 */
+function goUp() {
+  if (panel) {
+    closePanel();
+  } else if (projectId) {
+    switchTab('project', core.findItem(state, projectId)?.in ?? null);
+  } else {
+    switchTab('todo');
+  }
+}
+addEventListener('popstate', (event) => {
+  if (event.state?.guard) {
+    return;
+  }
+  if (isHome()) {
+    history.back();
+    return;
+  }
+  isGoingBack = true;
+  goUp();
+  isGoingBack = false;
+  if (!isHome()) {
+    history.forward();
+  }
+});
+
 let planDays = 7;
 let planOffset = 0;
 /**
@@ -1028,6 +1078,10 @@ let planOffset = 0;
  */
 function switchTab(nextTab, id = null) {
   currentTab = nextTab;
+  if (nextTab !== 'todo') {
+    keepGuard();
+  }
+  held = null;
   projectId = id;
   planOffset = 0;
   if (panel) {
@@ -1078,14 +1132,142 @@ const formatHappened = (e) =>
  */
 const renderButton = (a, t, cls = '') =>
   `<button data-action="${escapeHtml(a)}" class="${cls}">${escapeHtml(t)}</button>`;
+const DOUBLE_TAP_MS = 700;
+const ROW_SLOTS = ['by', 'when', 'state', 'owner', 'until', 'title'];
 /**
  * 押すと項目が開く行を作る。
  * @param {!core.Node} n
  * @param {string} sub
  * @return {string}
  */
-const renderItemRow = (n, sub) =>
-  `<button class="item-row" data-item="${escapeHtml(n.id)}"><span>${escapeHtml(n.title)}</span><small>${escapeHtml(sub)}</small></button>`;
+const renderItemRow = (n, sub) => {
+  const x = news.find(
+    (y) => y.item === n.id && ROW_SLOTS.includes(y.slot) && !y.quiet,
+  );
+  const note = !x
+    ? ''
+    : `<em>${escapeHtml(x.from === 'なし' ? `Museが${x.label}を付けた` : x.slot === 'title' ? 'Museが名前を変えた' : `Museが「${x.from}」から変えた`)}</em>`;
+  return `<button class="item-row" data-item="${escapeHtml(n.id)}"><span>${escapeHtml(n.title)}</span><small>${escapeHtml(sub)}${note}</small></button>`;
+};
+// 見たものは、番号でなく出来事そのもので覚える。送る前の仮の番号と混ざらない
+const seen = localStore.get('seen') ?? {base: null, ids: []};
+const isSeen = (e) =>
+  seen.base === null || e.seq <= seen.base || seen.ids.includes(e.id);
+const shown = new Set();
+/** 目に入ったものだけを、見たことにする。 */
+function markShown() {
+  if (!shown.size) {
+    return;
+  }
+  seen.ids = [...new Set([...seen.ids, ...shown])];
+  shown.clear();
+  localStore.set('seen', seen);
+  news = core.listNews(state, isSeen);
+  renderNewsButton();
+  renderPage();
+}
+/** 全部送れて届いた時にだけ、番号で区切り直す。覚えるものが増え続けない。 */
+function settleSeen() {
+  const isAllSeen = !shown.size && !news.some((x) => !x.quiet);
+  if (seen.base === null || (isAllSeen && seen.ids.length)) {
+    seen.base = state.seq;
+    seen.ids = [];
+    localStore.set('seen', seen);
+  }
+}
+/**
+ * Museが終わりにしたか、やめたもの。一覧から消えて、行に印を付けられないもの。
+ * @return {!Array<!core.News>}
+ */
+const getVanished = () =>
+  news.filter(
+    (x) =>
+      !x.quiet &&
+      (x.slot === 'gone' || (x.slot === 'state' && x.to.startsWith('終わり'))),
+  );
+/** 消えたものがある時だけ、上の帯に件数を出す。 */
+function renderNewsButton() {
+  const n = getVanished().length;
+  const html = n
+    ? `<button id="news-button">Museが${n}件片付けた</button>`
+    : '';
+  if (getElement('news-slot').innerHTML !== html) {
+    getElement('news-slot').innerHTML = html;
+  }
+}
+/**
+ * Museが片付けたものの画面を作る。
+ * @return {!Array<string>} 題とHTML。
+ */
+function renderVanished() {
+  const vanished = getVanished();
+  return [
+    'Museが片付けたもの',
+    vanished.length
+      ? vanished
+          .map((x) => {
+            x.ids.forEach((id) => shown.add(id));
+            return `<div class="highlight"><b>${escapeHtml(x.title)}</b>${escapeHtml(x.to)}${x.last.source.quote ? `<p class="muted">「${escapeHtml(x.last.source.quote)}」</p>` : ''}<div class="button-row">${renderButton(`back:${x.ids.join(',')}`, 'まだ残す')}</div></div>`;
+          })
+          .join('')
+      : '<p class="muted">ありません</p>',
+  ];
+}
+/**
+ * 日付の言い方。今日の時刻つきの予定は、あとどれだけかを言う。過ぎた日付は、責めずに日付だけ言う。
+ * @param {*} x
+ * @return {string}
+ */
+function describeDue(x) {
+  const own = x.due?.node === x.node;
+  if (x.due?.left < 0 && own) {
+    return `${core.formatMonthDay(x.due.date)}の分${x.node.top ? '、最優先の印' : ''}`;
+  }
+  const time = x.due?.left === 0 && own && x.due.date.slice(11, 16);
+  if (!time) {
+    return x.why;
+  }
+  const [hour, minute] = time.split(':').map(Number);
+  const now = core.getTimestamp().slice(11, 16).split(':').map(Number);
+  const rest = hour * 60 + minute - now[0] * 60 - now[1];
+  return `今日 ${x.due.date.slice(11)}${rest > 0 ? `　あと${rest >= 60 ? `${Math.floor(rest / 60)}時間` : ''}${rest % 60 ? `${rest % 60}分` : ''}` : ''}`;
+}
+setInterval(() => {
+  if (
+    !document.hidden &&
+    !panel &&
+    !naming &&
+    !document.activeElement?.matches('input')
+  ) {
+    renderPage();
+  }
+}, 60000);
+/**
+ * 終えた行。もう一度丸を押すと戻る。
+ * @param {!core.Node} n
+ * @return {string}
+ */
+const renderDoneRow = (n) =>
+  `<div class="check-row is-done"><button class="check" data-action="unfinish:${escapeHtml(n.id)}" aria-label="「${escapeHtml(n.title)}」をまだ終わっていないに戻す"><i>✓</i></button><button class="item-row" data-item="${escapeHtml(n.id)}"><span>${escapeHtml(n.title)}</span><small>終わった</small></button></div>`;
+/**
+ * 左の丸を1度押すと終わる行。分かれ目や待ちは「終わった」の意味が違うので、丸を付けない。
+ * @param {!core.Node} n
+ * @param {string} sub
+ * @return {string}
+ */
+const renderCheckRow = (n, sub) =>
+  n.kind === 'task' && !core.getDecisionOptions(state, n).length
+    ? `<div class="check-row"><button class="check" data-action="finish:${escapeHtml(n.id)}" aria-label="「${escapeHtml(n.title)}」を終わりにする"><i></i></button>${renderItemRow(n, sub)}</div>`
+    : renderItemRow(n, sub);
+/**
+ * Museが変えた所を、前と今で見せる。
+ * @param {!core.News} x
+ * @return {string}
+ */
+const renderChange = (x) => {
+  x.ids.forEach((id) => shown.add(id));
+  return `<div class="highlight"><span class="muted">Museが変えた・${x.label}</span><b>${escapeHtml(x.from)} → ${escapeHtml(x.to)}</b>${x.last.source.quote ? `「${escapeHtml(x.last.source.quote)}」` : ''}<div class="button-row">${renderButton(`back:${x.ids.join(',')}`, '前に戻す')}</div></div>`;
+};
 /**
  * 横の紙の中身を描く。
  */
@@ -1098,6 +1280,7 @@ function renderPanel() {
     add: renderAddForm,
     set: renderSettings,
     help: renderHelp,
+    news: renderVanished,
   }[panel]();
   getElement('panel-title').textContent = type;
   getElement('panel-body').innerHTML = height;
@@ -1138,12 +1321,21 @@ function renderItem() {
               : [
                   renderButton('done', '終わった', 'primary'),
                   renderButton('ask', '相手に渡した'),
+                  ...(node.by && node.by.slice(0, 10) <= view.day
+                    ? [renderButton('tomorrow', '明日にする')]
+                    : []),
+                  renderButton('add-inside', '小さく分ける'),
                 ];
   const guesses = view.asks.filter((e) => e.item === selectedId);
   const [firstMaybe] = node.maybe;
   return [
     node.title,
-    `${guesses.map((e) => `<div class="highlight"><span class="muted">Museの推測。まだ反映していません</span><b>${escapeHtml(core.describeEvent(state, e))}</b>${escapeHtml(e.source.ref)}<div class="button-row">${renderButton(`yes:${e.id}`, 'そう', 'primary')}${renderButton(`no:${e.id}`, '違う')}</div></div>`).join('')}
+    `${news
+      .filter((x) => x.item === node.id)
+      .map(renderChange)
+      .join(
+        '',
+      )}${guesses.map((e) => `<div class="highlight"><span class="muted">Museの推測。まだ反映していません</span><b>${escapeHtml(core.describeEvent(state, e))}</b>${escapeHtml(e.source.ref)}<div class="button-row">${renderButton(`yes:${e.id}`, 'そう', 'primary')}${renderButton(`no:${e.id}`, '違う')}</div></div>`).join('')}
   <div class="button-row">${acts.join('')}</div>
   <p>${core.STATUS_LABELS[status]}${node.kind === 'block' ? `。効く範囲は${escapeHtml(core.getBlockScope(state, node).name)}` : `。担当は${escapeHtml(core.getAssignee(state, node).text || '未定')}${core.getAssignee(state, node).from ? `（「${escapeHtml(core.getAssignee(state, node).from.title)}」から）` : ''}`}${status === 'wait' ? `。${escapeHtml(node.who || '相手は未記入')}を${core.countWaitingDays(state, node, view.day)}日${node.until ? `。${node.until.day ? `${core.formatDateTime(node.until.day)}まで待つ` : ''}${node.until.then ? `。来なければ「${escapeHtml(node.until.then)}」` : ''}` : ''}` : ''}${
     status === 'rest'
@@ -1171,6 +1363,29 @@ function renderItem() {
     .join(
       '',
     )}</select></label><label>待つ相手<input id="item-counterpart" value="${escapeHtml(node.who)}"></label>
+  <label>中に入れる先<select id="item-parent"><option value="">（外）</option>${state.nodes
+    .filter(
+      (n) =>
+        n.id !== node.id &&
+        !core.getDescendants(state, node.id).some((k) => k.id === n.id),
+    )
+    .map(
+      (n) =>
+        `<option value="${escapeHtml(n.id)}" ${n.id === node.in ? 'selected' : ''}>${escapeHtml(n.title)}</option>`,
+    )
+    .join('')}</select></label>
+  <label>この次にやること<select id="item-next"><option value="">選ぶ</option>${state.nodes
+    .filter(
+      (n) =>
+        n.id !== node.id &&
+        !state.links.some((l) => l.from === node.id && l.to === n.id) &&
+        !core.findCycle(state, {kind: 'link', item: node.id, data: {to: n.id}}),
+    )
+    .map(
+      (n) =>
+        `<option value="${escapeHtml(n.id)}">${escapeHtml(n.title)}</option>`,
+    )
+    .join('')}</select></label>
   <label>締切<input id="due-date" type="date" value="${node.by.slice(0, 10)}"></label><label>締切の時刻<input id="due-time" type="time" value="${node.by.slice(11)}"></label>
   <label>${node.kind === 'block' ? '使えない日' : '決まった日'}<input id="fixed-date" type="date" value="${node.on[0]?.slice(0, 10) ?? ''}"></label><label>その時刻<input id="fixed-time" value="${node.on[0]?.slice(11) ?? ''}" placeholder="16:00-17:00"></label>
   ${node.kind === 'wait' ? `<label>いつまで待つか<input id="wait-until" type="date" value="${node.until?.day.slice(0, 10) ?? ''}"></label><label>来なければ<input id="wait-fallback" value="${escapeHtml(node.until?.then)}" maxlength="80"></label>` : ''}${node.kind === 'block' ? `<label>毎週の曜日<input id="weekly-days" value="${node.weekly ? node.weekly.week.map((i) => '日月火水木金土'[i]).join('') : ''}" placeholder="土"></label><label>毎週の時刻<input id="weekly-time" value="${node.weekly?.from ? node.weekly.from + (node.weekly.to && `-${node.weekly.to}`) : ''}" placeholder="10:00-12:00"></label>` : ''}
@@ -1237,13 +1452,20 @@ function rememberFolds(element) {
  * 今の画面（地図のほか）を描く。
  */
 function renderPage() {
+  if (document.activeElement?.id === 'find') {
+    return;
+  }
   if (currentTab === 'map') {
     return;
   }
-  const [t, h] = {todo: renderTodo, project: renderProject, plan: renderPlan}[
-    currentTab
-  ]();
-  getElement('page').innerHTML = `${t && `<h2>${t}</h2>`}${h}`;
+  const [title, body] = {
+    todo: renderTodo,
+    project: renderProject,
+    plan: renderPlan,
+  }[currentTab]();
+  const find = currentTab === 'project' && !projectId;
+  getElement('page').innerHTML =
+    `${title && `<h2>${title}</h2>`}${find ? `<label>探す<input id="find" type="search" value="${escapeHtml(query)}" placeholder="名前、人、メモ"></label><div id="found">${query ? renderFound() : ''}</div><div id="browse" ${query ? 'hidden' : ''}>${body}</div>` : body}`;
   rememberFolds(getElement('page'));
 }
 /**
@@ -1269,7 +1491,7 @@ function collectDecisions(summary) {
   const week = projectId
     ? {decide: []}
     : core.buildFrame(state, view.day, 7, view);
-  const out = projectId ? [] : [renderNameQuestion()].filter(Boolean);
+  const out = [];
   for (const fork of summary.forks) {
     out.push(
       ...once(
@@ -1302,14 +1524,55 @@ function collectDecisions(summary) {
  */
 function renderThreeColumns(summary) {
   const due = (x) => x.due && x.due.left <= 0;
-  const today = summary.now.filter(due);
+  // 今日のことを先に出す。過ぎたものは新しい順で、空いた所にだけ入れる。溜まっても、今日の約束が隠れない
+  const past = summary.now
+    .filter((x) => x.due?.left < 0)
+    .sort((x, y) => !!y.node.top - !!x.node.top || y.due.left - x.due.left);
+  const today = [
+    ...summary.now
+      .filter((x) => x.due?.left === 0)
+      .sort((x, y) =>
+        (x.due.date.slice(11) || '99').localeCompare(
+          y.due.date.slice(11) || '99',
+        ),
+      ),
+    ...past,
+  ];
   const next = summary.now.filter((x) => !due(x));
   const row = (x) =>
     renderItemRow(x.node, x.why === '日付も印もない' ? '日付なし' : x.why);
+  // 終えた行は動かさず、次のやることを下に足す。押す所がずれて、別の項目を終わらせないため
+  const isMain = !projectId;
+  const kept =
+    isMain && held ? held.filter((id) => core.findItem(state, id)) : [];
+  const openKept = kept.filter((id) =>
+    today.some((x) => x.node.id === id),
+  ).length;
+  const more = today
+    .filter((x) => !kept.includes(x.node.id))
+    .slice(0, Math.max(0, 3 - openKept))
+    .map((x) => x.node.id);
+  const listed = [...kept, ...more];
+  if (isMain && held) {
+    held = listed;
+  }
+  lastListed = listed;
+  const todayRows = listed
+    .map((id) => {
+      const n = core.findItem(state, id);
+      const x = today.find((y) => y.node.id === id);
+      return n.done
+        ? renderDoneRow(n)
+        : x
+          ? renderCheckRow(n, describeDue(x))
+          : renderItemRow(n, '今日ではなくなった');
+    })
+    .join('');
   const rest = [
-    ...(today.length ? today.slice(3) : []),
+    ...today.filter((x) => !listed.includes(x.node.id) && !(x.due.left < 0)),
     ...next.slice(today.length ? 0 : 3),
   ];
+  const older = past.filter((x) => !listed.includes(x.node.id));
   const what = collectDecisions(summary);
   const late = summary.waits.map((x) =>
     renderItemRow(
@@ -1317,9 +1580,9 @@ function renderThreeColumns(summary) {
       `${x.who} ${x.days}日${x.node.until?.day ? `。${core.formatDateTime(x.node.until.day)}まで待つ` : ''}`,
     ),
   );
-  return `<div class="three-columns"><section><h3>今日やること</h3>${today.length ? today.slice(0, 3).map(row).join('') : `<p class="muted">${summary.now.length ? '今日が期限のものはありません。次に近いもの' : 'ありません'}</p>${next.slice(0, 3).map(row).join('')}`}${rest.length ? renderFold('now', `ほかに今できること ${rest.length}件`, renderByTime(rest, row)) : ''}</section>
+  return `<div class="three-columns"><section><h3>今日やること</h3>${today.length || held ? todayRows : `<p class="muted">${summary.now.length ? '今日が期限のものはありません。次に近いもの' : 'ありません'}</p>${next.slice(0, 3).map(row).join('')}`}${rest.length + older.length ? renderFold('now', `ほかに今できること ${rest.length + older.length}件`, renderByTime(rest, row) + (older.length ? `<h4>前の日付</h4>${older.map((x) => renderItemRow(x.node, describeDue(x))).join('')}` : '')) : ''}</section>
   <section><h3>待っていること</h3>${renderShortList('wait', late, 2, 'ありません')}</section>
-  <section><h3>決めること</h3>${renderShortList('decide', what, what[0]?.startsWith('<div') ? 1 : 2, 'ありません')}</section></div>`;
+  <section><h3>決めること</h3>${renderShortList('decide', what, what.slice(0, 2).some((x) => x.startsWith('<div')) ? 1 : 2, 'ありません')}</section></div>`;
 }
 /**
  * 近い順の見出しに分けて並べる。
@@ -1341,10 +1604,24 @@ const renderByTime = (xs, row) =>
  * 「わたし」の画面を作る。
  * @return {!Array<string>} 題とHTML。
  */
+/**
+ * 今日終わったものの欄を作る。
+ * @return {string}
+ */
+function renderFinished() {
+  const xs = state.nodes.filter((n) => n.done && n.doneAt === view.day);
+  return xs.length
+    ? renderFold(
+        'finished',
+        `今日終わったもの ${xs.length}件`,
+        xs.map((n) => renderItemRow(n, '終わった')).join(''),
+      )
+    : '';
+}
 function renderTodo() {
   return [
     '',
-    `${renderThreeColumns(view)}${view.theirs.length ? renderFold('theirs', `ほかの人の番 ${view.theirs.length}件`, view.theirs.map(renderTheirs).join('')) : ''}${view.unset.length ? renderFold('unset', `担当が決まっていない ${view.unset.length}件`, view.unset.map((x) => renderItemRow(x.node, x.why)).join('')) : ''}`,
+    `${renderThreeColumns(view)}${view.theirs.length ? renderFold('theirs', `ほかの人の番 ${view.theirs.length}件`, view.theirs.map(renderTheirs).join('')) : ''}${view.unset.length ? renderFold('unset', `担当が決まっていない ${view.unset.length}件`, view.unset.map((x) => renderItemRow(x.node, x.why)).join('')) : ''}${renderFinished()}`,
   ];
 }
 /**
@@ -1370,6 +1647,43 @@ const renderCard = (n) => {
  * 「プロジェクト」の画面を作る。中にまとまりがあれば、同じ形のまま1段ずつ入っていける。
  * @return {!Array<string>} 題とHTML。
  */
+let query = '';
+/**
+ * 名前、人、メモで探した結果を作る。
+ * @return {string}
+ */
+const renderFound = () => {
+  const wanted = query.normalize('NFKC').toLowerCase();
+  const found = state.nodes.filter((n) =>
+    `${n.title} ${n.who} ${n.owner} ${n.note}`
+      .normalize('NFKC')
+      .toLowerCase()
+      .includes(wanted),
+  );
+  return found.length
+    ? found
+        .slice(0, 30)
+        .map((n) =>
+          renderItemRow(
+            n,
+            [
+              core.findItem(state, n.in)?.title,
+              core.STATUS_LABELS[view.statuses.get(n.id)],
+            ]
+              .filter(Boolean)
+              .join('・'),
+          ),
+        )
+        .join('')
+    : '<p class="muted">ありません</p>';
+};
+getElement('page').addEventListener('input', (e) => {
+  if (e.target.id === 'find') {
+    query = e.target.value.trim();
+    getElement('found').innerHTML = query ? renderFound() : '';
+    getElement('browse').hidden = !!query;
+  }
+});
 function renderProject() {
   const node = projectId && core.findItem(state, projectId);
   if (projectId && !node) {
@@ -1519,39 +1833,23 @@ function renderTimeline(frame, start, wide) {
   return `<h3>日付のあるもの ${frame.bars.length}件</h3><div class="timeline">${ticks.map((d) => `<span class="timeline-tick" style="left:${toPercent(d)}%">${core.formatMonthDay(d)}</span>`).join('')}${blockedDays.map((d) => `<span class="blocked-day" style="left:${toPercent(d)}%;width:${100 / wide}%"></span>`).join('')}${frame.bars.map((x) => `<button class="timeline-bar ${x.soft ? 'muted' : ''} ${x.who.side === 'theirs' ? 'is-theirs' : ''}" data-item="${escapeHtml(x.node.id)}">${escapeHtml(x.node.title)}<small>${x.left > 300 ? `${x.to.slice(0, 4)}/` : ''}${core.formatDateTime(x.to)}${x.soft ? 'の候補' : x.node.by ? 'まで' : ''}。${x.left < 0 ? `${-x.left}日過ぎ` : `あと${x.left}日`}${x.by.size ? `、使える日${x.free}日` : ''}${x.who.side === 'theirs' ? `。${escapeHtml(x.who.text)}` : x.who.side === 'unset' ? '。担当未定' : ''}</small><i style="--a:${toPercent(x.from)}%;--b:${Math.min(100, toPercent(x.to) + 100 / wide)}%"></i></button>`).join('')}</div>${frame.beyond ? `<p class="muted">この先の締切が、ほかに${frame.beyond}件。</p>` : ''}`;
 }
 /**
- * 担当に出てくる名前のどれが本人かを、1度だけ押して決める欄を作る。
- * @return {string}
- */
-function renderNameQuestion() {
-  const names = state.me.set
-    ? []
-    : [
-        ...new Set(
-          state.nodes
-            .flatMap((n) => core.splitOwners(n.owner))
-            .filter((o) => o !== '本人' && o !== '未定'),
-        ),
-      ];
-  return names.length
-    ? `<div class="highlight"><b>この中に、あなたの名前はありますか</b>決めるまで、全員をほかの人として扱います。<div class="button-row">${names
-        .slice(0, 6)
-        .map((x) => renderButton(`me:${x}`, x))
-        .join('')}${renderButton('me:', 'ない')}</div></div>`
-    : '';
-}
-/**
  * 追加の画面を作る。
  * @return {!Array<string>} 題とHTML。
  */
 function renderAddForm() {
+  const inside = insideId && core.findItem(state, insideId);
   const draft = localStore.get('add') ?? {};
   const spots = state.nodes.filter(
     (n) => core.getChildren(state, n.id).length && !core.isClosed(state, n),
   );
-  const placeId = draft.in ?? (currentTab === 'project' ? projectId : '') ?? '';
+  if (inside && !spots.includes(inside)) {
+    spots.push(inside);
+  }
+  const placeId =
+    inside?.id ?? draft.in ?? (currentTab === 'project' ? projectId : '') ?? '';
   return [
-    '追加',
-    `<form id="add-form"><label>何をする？<input id="add-name" value="${escapeHtml(draft.name)}" maxlength="80" placeholder="例: 申請書を送る" autocomplete="off" enterkeyhint="done" required></label><div class="button-row"><button class="primary">追加する</button></div>
+    inside ? '小さく分ける' : '追加',
+    `<form id="add-form">${inside ? `<p>「${escapeHtml(inside.title)}」の、最初の小さい一歩</p>` : ''}<label>何をする？<input id="add-name" value="${escapeHtml(draft.name)}" maxlength="80" placeholder="例: 申請書を送る" autocomplete="off" enterkeyhint="done" required></label><div class="button-row"><button class="primary">追加する</button><button name="more" value="1">続けて追加</button></div>
   <label>いつまで（なくてもよい）<input id="add-due" type="date" value="${escapeHtml(draft.by)}"></label><label>どのプロジェクト（なくてもよい）<select id="add-place"><option value="">入れない</option>${spots
     .map(
       (n) =>
@@ -1684,8 +1982,46 @@ for (const id of ['panel-body', 'page']) {
     }
     if (['done', 'reopen', 'did', 'reply', 'check'].includes(actionName)) {
       recordSelected(actionName);
+    } else if (actionName === 'tomorrow') {
+      recordSelected('by', {
+        day: core.addDays(view.day, 1) + node.by.slice(10),
+      });
+      const said = getElement('toast').firstChild.textContent;
+      closePanel();
+      showToast(said, ['戻す', undoLast]);
+    } else if (actionName === 'add-inside') {
+      insideId = selectedId;
+      openPanel('add');
+      getElement('add-name').focus();
+    } else if (actionName === 'finish') {
+      held = [...lastListed];
+      lastFinish = {id: argument, at: performance.now()};
+      record([{kind: 'done', item: argument, data: {}}]);
+    } else if (actionName === 'unfinish') {
+      // 続けて2度押しただけなら、取り消さない
+      if (
+        lastFinish.id === argument &&
+        performance.now() - lastFinish.at < DOUBLE_TAP_MS
+      ) {
+        return;
+      }
+      record([{kind: 'reopen', item: argument, data: {}}]);
+    } else if (actionName === 'back') {
+      const id = state.all.find((e) => e.id === argument.split(',')[0]).item;
+      if (
+        record([{kind: 'void', item: id, data: {ids: argument.split(',')}}])
+      ) {
+        const v = store.events.at(-1).id;
+        showToast('前の形に戻しました。', [
+          '取り消す',
+          () => record([{kind: 'void', item: id, data: {ids: [v]}}]),
+        ]);
+      }
     } else if (actionName === 'ask') {
       if (!getElement('item-counterpart').value.trim()) {
+        // たたんだ中にある欄なので、開いてから指す
+        openFolds.add('edit');
+        renderPanel();
         getElement('item-counterpart').focus();
         showToast('待つ相手を書いてから、もう一度押してください。');
       } else {
@@ -1704,10 +2040,6 @@ for (const id of ['panel-body', 'page']) {
     } else if (actionName === 'shift') {
       planOffset = +argument ? planOffset + +argument : 0;
       renderPage();
-    } else if (actionName === 'me') {
-      record([
-        {kind: 'me', data: {show: '本人', names: argument ? [argument] : []}},
-      ]);
     } else if (actionName === 'yes') {
       record([
         {
@@ -1837,7 +2169,13 @@ getElement('panel-body').addEventListener('submit', (event) => {
       ])
     ) {
       localStore.set('add', null);
-      closePanel();
+      if (event.submitter?.name === 'more') {
+        getElement('add-name').value = '';
+        getElement('add-due').value = '';
+        getElement('add-name').focus();
+      } else {
+        closePanel();
+      }
       showToast(`「${title}」を追加しました。`, ['戻す', undoLast]);
     }
     return;
@@ -1868,6 +2206,13 @@ getElement('panel-body').addEventListener('change', (event) => {
     record([{kind, item: selectedId, data}]);
   if (inputId === 'item-note' && recordSelected('note', {text: value})) {
     localStore.set(`note:${selectedId}`, null);
+  }
+  if (inputId === 'item-parent') {
+    clearPlace(selectedId);
+    recordSelected('move', {in: value || null});
+  }
+  if (inputId === 'item-next' && value) {
+    recordSelected('link', {to: value});
   }
   if (inputId === 'item-name' && value) {
     recordSelected('name', {title: value});
@@ -1996,6 +2341,11 @@ addEventListener('resize', () => {
   }
 });
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    held = null;
+    return;
+  }
+  renderPage();
   if (!document.hidden && view.day !== getCurrentDay()) {
     refresh();
   }
@@ -2050,7 +2400,10 @@ const server = connectServer({
       showToast(message);
     }
   },
-  synced: (isEmpty) => welcome.resume(isEmpty),
+  synced: (isEmpty) => {
+    settleSeen();
+    welcome.resume(isEmpty);
+  },
   state(text) {
     getElement('connection-status').textContent = text;
   },
