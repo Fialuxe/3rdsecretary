@@ -9,6 +9,7 @@ import {
   findPerson,
   groupByPerson,
   layoutPeople,
+  listLikely,
 } from '../web/people.js';
 import {look, change, undo} from '../worker/muse.js';
 import {
@@ -1487,13 +1488,43 @@ test('人の地図: 置いた所、待つ相手、担当者、題の名前の順
   );
   const map = groupByPerson(state, core.buildView(state, TEST_DAY), ['丙さん']);
   assert.deepEqual(
-    map.places.map((p) => [p.name, p.mine, p.theirs]),
+    map.places.map((p) => [p.name, p.items.map((n) => n.id), p.theirs.length]),
     [
-      ['甲さん', 1, 1],
-      ['乙山', 1, 1],
-      ['さくら', 1, 1],
-      ['丙さん', 0, 0],
+      ['甲さん', ['w', 'p'], 1],
+      // 乙山がやるだけの「会場」は、地図に出さない
+      ['乙山', ['t1'], 1],
+      ['さくら', ['h', 't3'], 1],
+      ['丙さん', [], 0],
     ],
+  );
+  const event = (id, kind, item, data, certainty = 'said') => ({
+    ...book[0],
+    id,
+    seq: 90,
+    kind,
+    item,
+    data,
+    certainty,
+  });
+  const linked = core.buildState([
+    ...book,
+    event('l1', 'link', 'o', {to: 't4'}),
+    event('l2', 'link', 'p', {to: 'o'}),
+    event('g1', 'by', 'o', {day: TEST_DAY}, 'guess'),
+  ]);
+  const place = groupByPerson(
+    linked,
+    core.buildView(linked, TEST_DAY),
+  ).places.find((x) => x.name === '乙山');
+  // わたしのタスクが待っていれば、出す
+  assert.deepEqual(
+    place.items.map((n) => n.id),
+    ['o', 't1'],
+  );
+  const likely = listLikely(linked, place);
+  assert.deepEqual(
+    [likely.next.map((n) => n.id), likely.guesses.map((e) => e.id)],
+    [['o'], ['g1']],
   );
   assert.equal(map.mine.items.length, 3);
 });
@@ -1506,7 +1537,8 @@ test('人の地図: 置いた所は動かさず、まだのものは空いた所
   const all = [...places, mine];
   const lay = (opened, people = {}, tasks = {}) =>
     layoutPeople(all, {
-      width: 360,
+      width: 340,
+      height: 400,
       opened: new Set(opened),
       isPlaced: (id) => !!tasks[id],
       findPersonSpot: (name) => people[name] ?? null,

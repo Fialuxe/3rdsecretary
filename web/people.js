@@ -6,8 +6,8 @@
 import * as core from './core.js';
 
 /**
- * 1人と、その近くにあるタスク。name が空の時は、だれの近くでもないもの。
- * @typedef {{name: string, items: !Array<!core.Node>, mine: number, theirs: number}} Place
+ * 1人と、わたしとの間にあるタスク。theirs は、その人の側にあるもの全部。name が空の時は、わたしだけのもの。
+ * @typedef {{name: string, items: !Array<!core.Node>, theirs: !Array<!core.Node>}} Place
  */
 
 /** 名前の後ろに付く呼び方。付けても付けなくても、同じ人とみなす。 */
@@ -113,12 +113,41 @@ export function listOtherPeople(state, node, person) {
   );
 }
 /**
- * 人ごとに、近くにあるタスクを集める。日付の近い順に並べる。
+ * 相手の側にあるものかどうか。返事待ちと、担当がほかの人のもの。
+ * @param {!core.State} state
+ * @param {!core.Node} node
+ * @return {boolean}
+ */
+const isTheirs = (state, node) =>
+  node.kind === 'wait' || core.getAssignee(state, node).side === 'theirs';
+/**
+ * わたしの、まだ終わっていないものが、これを待っているかどうか。
+ * @param {!core.State} state
+ * @param {!core.Node} node
+ * @return {boolean}
+ */
+function isNeededByMe(state, node) {
+  const inside = new Set([
+    node.id,
+    ...core.getAncestors(state, node.id).map((p) => p.id),
+  ]);
+  return state.links.some((link) => {
+    const next = core.findItem(state, link.to);
+    return (
+      inside.has(link.from) &&
+      !core.isClosed(state, next) &&
+      core.getAssignee(state, next).side !== 'theirs'
+    );
+  });
+}
+/**
+ * 人ごとに、わたしとの間にあるタスクを集める。待っているもの、わたしがやるものの順。
+ * その人がやるだけのことは地図に出さず、theirs に分ける。
  * @param {!core.State} state
  * @param {!core.View} view
  * @param {!Array<string>=} added まだタスクのない、足したばかりの人。
  * @return {{places: !Array<!Place>, mine: !Place, idle: !Array<string>}}
- *     mine は、だれの近くでもないもの。idle は、今はタスクのない人。
+ *     mine は、わたしだけのもの。idle は、わたしとの間に、今は何もない人。
  */
 export function groupByPerson(state, view, added = []) {
   const names = listNames(state);
@@ -139,24 +168,55 @@ export function groupByPerson(state, view, added = []) {
       core.findNearestDue(state, n, view.day)?.left ?? Infinity,
     ]),
   );
-  const near = Map.groupBy(open, (n) => findPerson(state, n, names));
+  const all = Map.groupBy(open, (n) => findPerson(state, n, names));
   const toPlace = (name) => {
-    const items = (near.get(name) ?? []).toSorted((a, b) => {
+    const sorted = (all.get(name) ?? []).toSorted((a, b) => {
       const [first, second] = [leftOf.get(a.id), leftOf.get(b.id)];
       return first === second ? 0 : first - second;
     });
-    const theirs = items.filter((n) =>
-      ['wait', 'theirs'].includes(view.statuses.get(n.id)),
-    ).length;
-    return {name, items, theirs, mine: items.length - theirs};
+    const waits = sorted.filter(
+      (n) =>
+        isTheirs(state, n) && (n.kind === 'wait' || isNeededByMe(state, n)),
+    );
+    return {
+      name,
+      items: [...waits, ...sorted.filter((n) => !isTheirs(state, n))],
+      theirs: sorted.filter((n) => isTheirs(state, n)),
+    };
+  };
+  const places = [...names, ...fresh].map(toPlace);
+  const isShown = (place) => place.items.length > 0 || isAdded(place.name);
+  return {
+    places: places.filter(isShown),
+    mine: toPlace(''),
+    idle: places.filter((p) => !isShown(p)).map((p) => p.name),
+  };
+}
+/**
+ * その人に起こりそうなこと。作り話はせず、記録にある推測と、前のものが終わると回ってくるものだけを返す。
+ * @param {!core.State} state
+ * @param {!Place} place
+ * @return {{next: !Array<!core.Node>, guesses: !Array<!core.LedgerEvent>}}
+ */
+export function listLikely(state, place) {
+  const isAbout = (event) => {
+    const node = core.findItem(state, event.item);
+    const {who, owner, title} = event.data;
+    return (
+      [who, owner].some(
+        (x) =>
+          x &&
+          core
+            .splitOwners(x)
+            .some((y) => toPersonKey(y) === toPersonKey(place.name)),
+      ) ||
+      mentions(title ?? '', place.name) ||
+      (!!node && findPerson(state, node) === place.name)
+    );
   };
   return {
-    places: [
-      ...names.filter((name) => near.has(name) || isAdded(name)),
-      ...fresh,
-    ].map(toPlace),
-    mine: toPlace(''),
-    idle: names.filter((name) => !near.has(name) && !isAdded(name)),
+    next: place.theirs.filter((n) => core.getBlockers(state, n).length > 0),
+    guesses: place.name ? state.guesses.filter(isAbout) : [],
   };
 }
 
@@ -165,9 +225,11 @@ export const CARD = {w: 168, h: 76};
 export const PERSON = {w: 140, h: 88};
 const GAP = 14;
 const ROW = CARD.h + GAP;
-const COLUMN = 2 * CARD.w + GAP;
+const COLUMN = CARD.w + 24;
 /** 自分で置いていない札を、1人の近くにいくつまで出すか。 */
-const SHOWN_NEAR = 8;
+const SHOWN_NEAR = 5;
+/** 人のかたまりと、次のかたまりの間。 */
+const CLUSTER_GAP = 40;
 /**
  * 置き場所を保存する時の番号を作る。名前は保存先の番号に使えないので、数字に直す。
  * @param {string} kind near は人、at は項目。
@@ -184,34 +246,92 @@ export function toSpotId(kind, text) {
   return `${kind}-${(first >>> 0).toString(36)}${(second >>> 0).toString(36)}`;
 }
 /**
- * 人のまわりの、札を置く候補を、近い順に出す。
- * @param {boolean} isBelow 下にだけ置くかどうか。
- * @param {boolean} isAlone 札が1枚だけかどうか。
+ * 札を置く候補を、近い順に出す。人の札はわたしのいる側へ、わたしだけの札は左右へ伸ばす。
+ * @param {string} name
+ * @param {number} toward わたしが下にいれば 1、上にいれば -1。
+ * @param {number} sides わたしの左右に、何列ずつ置くか。
  */
-function* listSlots(isBelow, isAlone) {
-  const low = PERSON.h / 2 + GAP;
-  if (isAlone) {
-    yield {x: -CARD.w / 2, y: low};
-  }
-  for (let row = 0; ; row++) {
-    const rows = [low + row * ROW];
-    if (!isBelow) {
-      rows.push(-low - CARD.h - row * ROW);
+function* listSlots(name, toward, sides) {
+  if (!name) {
+    const first = PERSON.w / 2 + GAP;
+    for (let row = 0; ; row++) {
+      for (const y of row ? [row * ROW, -row * ROW] : [0]) {
+        for (let side = 0; side < sides; side++) {
+          const x = first + side * COLUMN;
+          yield {x: -x - CARD.w, y: y - CARD.h / 2};
+          yield {x, y: y - CARD.h / 2};
+        }
+      }
     }
-    for (const y of rows) {
-      yield {x: -CARD.w - GAP / 2, y};
-      yield {x: GAP / 2, y};
+  }
+  const low = PERSON.h / 2 + GAP;
+  for (let row = 0; ; row++) {
+    const near = low + row * ROW;
+    yield {x: -CARD.w / 2, y: toward > 0 ? near : -near - CARD.h};
+    if (row >= SHOWN_NEAR) {
+      const far = low + (row - SHOWN_NEAR) * ROW;
+      yield {x: -CARD.w / 2, y: toward > 0 ? -far - CARD.h : far};
     }
   }
 }
 /**
+ * 初めの置き場所。わたしを真ん中に、人を上と下へ、画面にいちばん大きく収まる列の数で並べる。
+ * @param {!Array<{name: string, count: number}>} clusters わたしのほかの人と、札の数。
+ * @param {number} own わたしだけの札の数。
+ * @param {{width: number, height: number}} screen
+ * @return {{people: !Map<string, {x: number, y: number}>, sides: number}}
+ */
+function arrangePeople(clusters, own, screen) {
+  /** @type {*} */
+  let best = null;
+  for (let columns = 1; columns <= 9; columns++) {
+    const sides = columns >= 5 ? 2 : 1;
+    const half =
+      Math.max(PERSON.h, Math.ceil(own / (sides * 2)) * ROW) / 2 + CLUSTER_GAP;
+    const ends = new Map();
+    const people = new Map([['', {x: 0, y: 0}]]);
+    for (const {name, count} of clusters) {
+      // わたしに近い所から埋める
+      let spot = null;
+      for (let column = 0; column < columns; column++) {
+        const x = (column - (columns - 1) / 2) * COLUMN;
+        for (const side of [-1, 1]) {
+          const end = ends.get(`${column}${side}`) ?? half;
+          const cost = end + Math.abs(x) * 0.3;
+          if (!spot || cost < spot.cost) {
+            spot = {key: `${column}${side}`, x, side, end, cost};
+          }
+        }
+      }
+      const reach = spot.end + count * ROW + PERSON.h / 2;
+      people.set(name, {x: spot.x, y: spot.side * reach});
+      ends.set(spot.key, reach + PERSON.h / 2 + CLUSTER_GAP);
+    }
+    const top = Math.max(half, ...[...people.values()].map((p) => -p.y + 44));
+    const bottom = Math.max(half, ...[...people.values()].map((p) => p.y + 44));
+    const width = Math.max(
+      columns * COLUMN,
+      own ? PERSON.w + sides * 2 * COLUMN : PERSON.w,
+    );
+    const scale = Math.min(
+      screen.width / width,
+      screen.height / (top + bottom),
+    );
+    if (!best || scale > best.scale) {
+      best = {people, sides, scale};
+    }
+  }
+  return best;
+}
+/**
  * 人と札の置き場所を決める。本人が置いた所は動かさない。まだのものだけ、空いている所に入れる。
- * @param {!Array<!Place>} places 最後は、だれの近くでもないもの。
+ * @param {!Array<!Place>} places 最後は、わたしだけのもの。
  * @param {{
  *   width: number,
+ *   height: number,
  *   findPersonSpot: function(string): ?{x: number, y: number},
  *   findTaskSpot: function(string, string): ?{x: number, y: number},
- *   isPlaced: function(string): boolean,
+ *   isPlaced: function(string, string): boolean,
  *   opened: !Set<string>,
  * }} options 札の位置は、人の真ん中からの差。
  * @return {{
@@ -221,93 +341,106 @@ function* listSlots(isBelow, isAlone) {
  * }}
  */
 export function layoutPeople(places, options) {
+  const plans = places.map((place) => {
+    const {name, items} = place;
+    let room =
+      SHOWN_NEAR - items.filter((n) => options.isPlaced(n.id, name)).length;
+    const shown = items.filter(
+      (n) =>
+        options.opened.has(name) || options.isPlaced(n.id, name) || room-- > 0,
+    );
+    const hidden = items.length - shown.length;
+    return {name, shown, hidden, count: shown.length + (hidden ? 1 : 0)};
+  });
+  const own = plans.at(-1);
+  const first = arrangePeople(plans.slice(0, -1), own.count, options);
+  const isFirstTime = plans.every(({name}) => !options.findPersonSpot(name));
   const people = new Map();
   const tasks = new Map();
   const folds = new Map();
+  /** @type {!Array<*>} */
   const taken = [];
-  const take = (x, y, size) =>
-    taken.push({x, y, right: x + size.w, bottom: y + size.h});
-  const isFree = (x, y, size) =>
+  const isFree = (box) =>
     !taken.some(
-      (box) =>
-        x < box.right &&
-        x + size.w > box.x &&
-        y < box.bottom &&
-        y + size.h > box.y,
+      (other) =>
+        box.x < other.x + other.w &&
+        box.x + box.w > other.x &&
+        box.y < other.y + other.h &&
+        box.y + box.h > other.y,
     );
-  const takePerson = (name, spot) => {
-    people.set(name, {x: spot.x, y: spot.y});
-    take(spot.x - PERSON.w / 2, spot.y - PERSON.h / 2, PERSON);
+  const takePerson = (name, {x, y}) => {
+    people.set(name, {x, y});
+    taken.push({x: x - PERSON.w / 2, y: y - PERSON.h / 2, ...PERSON});
   };
-  const takeTask = (name, node, spot) => {
-    const {x, y} = people.get(name);
-    tasks.set(node.id, {x: x + spot.x, y: y + spot.y, name});
-    take(x + spot.x, y + spot.y, CARD);
-  };
-  const plans = places.map((place) => {
-    let room =
-      SHOWN_NEAR - place.items.filter((n) => options.isPlaced(n.id)).length;
-    const shown = place.items.filter(
-      (n) =>
-        options.opened.has(place.name) || options.isPlaced(n.id) || room-- > 0,
-    );
-    return {place, shown, hidden: place.items.length - shown.length};
-  });
-  const fixed = plans.filter(({place}) => options.findPersonSpot(place.name));
-  for (const {place} of fixed) {
-    takePerson(place.name, options.findPersonSpot(place.name));
+  for (const {name} of plans) {
+    const spot = isFirstTime
+      ? first.people.get(name)
+      : options.findPersonSpot(name);
+    if (spot) {
+      takePerson(name, spot);
+    }
   }
-  const fill = ({place, shown, hidden}) => {
-    const {name} = place;
-    const rest = shown.filter((node) => {
-      const spot = options.findTaskSpot(node.id, name);
-      if (spot) {
-        takeTask(name, node, spot);
+  const toBox = (name, spot) => ({
+    x: people.get(name).x + spot.x,
+    y: people.get(name).y + spot.y,
+    ...CARD,
+  });
+  const takeTask = (name, id, box) => {
+    tasks.set(id, {x: box.x, y: box.y, name});
+    taken.push(box);
+  };
+  // 本人が置いた札を先に全部押さえてから、残りを空いた所へ入れる
+  for (const {name, shown} of plans) {
+    for (const node of shown) {
+      if (people.has(name) && options.isPlaced(node.id, name)) {
+        takeTask(
+          name,
+          node.id,
+          toBox(name, options.findTaskSpot(node.id, name)),
+        );
       }
-      return !spot;
-    });
-    return () => {
-      const center = people.get(name);
-      const findSlot = () => {
-        for (const slot of listSlots(!name, place.items.length === 1)) {
-          if (isFree(center.x + slot.x, center.y + slot.y, CARD)) {
-            return slot;
-          }
+    }
+  }
+  for (const {name, shown} of plans) {
+    for (const node of shown) {
+      const spot = people.has(name) && options.findTaskSpot(node.id, name);
+      if (spot && !tasks.has(node.id) && isFree(toBox(name, spot))) {
+        takeTask(name, node.id, toBox(name, spot));
+      }
+    }
+  }
+  for (const {name, count} of plans) {
+    if (!people.has(name)) {
+      // 後から出てきた人は、わたしの近くの空いた所へ
+      const tall = PERSON.h + count * ROW;
+      const {x, y} = people.get('') ?? {x: 0, y: 0};
+      const box = {x: x - CARD.w / 2, y: y + 60, w: CARD.w, h: tall};
+      const shift = findFreeShift([box], taken);
+      const isAbove = box.y + shift.y + tall / 2 < y;
+      takePerson(name, {
+        x: x + shift.x,
+        y: box.y + shift.y + (isAbove ? PERSON.h / 2 : tall - PERSON.h / 2),
+      });
+    }
+  }
+  for (const {name, shown, hidden} of plans) {
+    const toward = people.get(name).y <= people.get('').y ? 1 : -1;
+    const findSlot = () => {
+      for (const slot of listSlots(name, toward, first.sides)) {
+        const box = toBox(name, slot);
+        if (isFree(box)) {
+          return box;
         }
-      };
-      for (const node of rest) {
-        takeTask(name, node, findSlot());
-      }
-      if (hidden) {
-        const slot = findSlot();
-        const spot = {x: center.x + slot.x, y: center.y + slot.y};
-        folds.set(name, {...spot, count: hidden});
-        take(spot.x, spot.y, CARD);
       }
     };
-  };
-  // 置いてある札を先に全部押さえてから、残りを空いた所へ入れる
-  fixed.map(fill).forEach((finish) => finish());
-  const columns = Math.max(1, Math.min(4, Math.floor(options.width / COLUMN)));
-  for (const plan of plans.filter((p) => !fixed.includes(p))) {
-    const rows = Math.ceil((plan.shown.length + (plan.hidden ? 1 : 0)) / 2);
-    const above = plan.place.name ? Math.floor(rows / 2) : 0;
-    const spots = Array.from({length: columns}, (_, index) => {
-      const x = index * (COLUMN + 40);
-      const bottom = Math.max(
-        -40,
-        ...taken
-          .filter((box) => box.x < x + COLUMN && box.right > x)
-          .map((box) => box.bottom),
-      );
-      return {x: x + COLUMN / 2, y: bottom + 40 + above * ROW + PERSON.h / 2};
-    });
-    const top = (spot) => spot.y - above * ROW;
-    takePerson(
-      plan.place.name,
-      spots.reduce((best, spot) => (top(spot) < top(best) ? spot : best)),
-    );
-    fill(plan)();
+    for (const node of shown.filter((n) => !tasks.has(n.id))) {
+      takeTask(name, node.id, findSlot());
+    }
+    if (hidden) {
+      const box = findSlot();
+      folds.set(name, {x: box.x, y: box.y, count: hidden});
+      taken.push(box);
+    }
   }
   return {people, tasks, folds};
 }

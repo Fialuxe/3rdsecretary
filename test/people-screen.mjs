@@ -37,6 +37,8 @@ try {
         make('room', '会場を押さえる', {owner: '乙山'}),
         {kind: 'by', item: 'room', data: {day: day(9)}},
         make('talk', '乙山と日程を決める'),
+        {kind: 'link', item: 'room', data: {to: 'talk'}},
+        make('list', '名簿を作る', {owner: '乙山'}),
         make('sign', '契約書の返事', {kind: 'wait', who: '丙川'}),
         make('book', '本を返す'),
         make('rent', '家賃を払う'),
@@ -73,19 +75,24 @@ try {
   const card = (page, id) => page.locator(`.node[data-node-id="${id}"]`);
   const person = (page, name) => page.locator(`.person[data-near="${name}"]`);
   const centerOf = async (locator) => {
-    await locator.waitFor();
-    // 探すのと測るのを1回で済ませる。間に描き直しが入ると、外れた札を測って 0 になる
-    const spot = await locator.evaluateAll(([element]) => {
-      const box = element.getBoundingClientRect();
-      return {x: box.x + box.width / 2, y: box.y + box.height / 2};
-    });
-    assert.ok(spot.x || spot.y, '外れた札を測った');
-    return spot;
+    // 描き直しと重なると、外れた札を測って 0 になるので、測り直す
+    for (let turn = 0; turn < 5; turn++) {
+      await locator.waitFor();
+      const spot = await locator.evaluateAll(([element]) => {
+        const box = element?.getBoundingClientRect();
+        return box && {x: box.x + box.width / 2, y: box.y + box.height / 2};
+      });
+      if (spot?.x || spot?.y) {
+        return spot;
+      }
+    }
+    throw new Error('測れない');
   };
   // 2つの差。地図を動かしても変わらない
   const gapOf = async (first, second) => {
     const [a, b] = [await centerOf(first), await centerOf(second)];
-    return [Math.round(b.x - a.x), Math.round(b.y - a.y)];
+    // -0 を 0 にそろえる
+    return [Math.round(b.x - a.x) + 0, Math.round(b.y - a.y) + 0];
   };
   const countOverlaps = (page) =>
     page.evaluate(() => {
@@ -114,7 +121,7 @@ try {
   // 長く押してから動かす
   const carry = async (from, to, shot) => {
     await touch('touchStart', from);
-    await phone.waitForSelector('.is-dragging');
+    await phone.waitForSelector('.person.is-dragging, .node.is-dragging');
     await touch('touchMove', {
       x: (from.x + to.x) / 2,
       y: (from.y + to.y) / 2,
@@ -127,22 +134,56 @@ try {
     await phone.waitForTimeout(80);
   };
   await check(
-    'だれが何に関わるか分からない時: 人が丸で出て、関わるタスクが近くに線でつながる。重ならない',
+    'だれが何に関わるか分からない時: わたしが真ん中で、待っているものは相手寄り、わたしの番はわたし寄りに出る。その人がやるだけのことは出さない',
     async () => {
       await snap(phone, 'people');
-      assert.deepEqual(await phone.locator('.person b').allTextContents(), [
-        '甲さん',
-        '乙山',
-        '丙川',
-        'わたし',
-      ]);
-      assert.deepEqual((await near(phone, '甲さん')).sort(), [
-        '下書きを読んでもらう',
-        '甲さんに図を送る',
-      ]);
-      assert.match(await card(phone, 'mail').innerText(), /あと3日/);
-      assert.match(await card(phone, 'read').innerText(), /返事待ち0日/);
-      assert.equal(await phone.locator('.near-line').count(), 14);
+      assert.deepEqual(
+        (await phone.locator('.person b').allTextContents()).sort(),
+        ['わたし', '丙川', '乙山', '甲さん'],
+      );
+      // 何も押さなくても、全員と全部の札が、最初の画面に入る
+      const board = await phone.locator('#board').boundingBox();
+      for (const box of await phone
+        .locator('.person, .node')
+        .evaluateAll((all) =>
+          all.map((e) => {
+            const {left, right, top, bottom} = e.getBoundingClientRect();
+            return {left, right, top, bottom};
+          }),
+        )) {
+        assert.ok(
+          box.left >= 0 &&
+            box.right <= 360 &&
+            box.top >= board.y &&
+            box.bottom <= board.y + board.height,
+          JSON.stringify(box),
+        );
+      }
+      const [self, them, wait, mine] = await Promise.all(
+        [
+          person(phone, ''),
+          person(phone, '甲さん'),
+          card(phone, 'read'),
+          card(phone, 'mail'),
+        ].map(centerOf),
+      );
+      const reach = (spot) => Math.hypot(spot.x - self.x, spot.y - self.y);
+      assert.ok(reach(mine) < reach(wait) && reach(wait) < reach(them));
+      assert.equal(await card(phone, 'list').count(), 0);
+      assert.match(
+        await card(phone, 'mail').innerText(),
+        /甲さんに図を送る\s+あと3日/,
+      );
+      // 場所や枠で分かることは書かない。読み上げには残す
+      assert.doesNotMatch(
+        await phone.innerText('#world'),
+        /返事待ち|相手の番|今はなし/,
+      );
+      assert.match(
+        await card(phone, 'read').getAttribute('aria-label'),
+        /甲さん。待ち/,
+      );
+      assert.ok(await phone.isVisible('#move-hint'));
       assert.equal(await countOverlaps(phone), 0);
       assert.ok(
         await phone.evaluate(
@@ -160,20 +201,26 @@ try {
       const before = await gapOf(person(phone, '甲さん'), mail);
       const other = await gapOf(person(phone, '乙山'), person(phone, '丙川'));
       const from = await centerOf(person(phone, '甲さん'));
-      await carry(from, {x: from.x + 100, y: from.y + 4});
+      await carry(from, {x: from.x - 60, y: from.y + 4});
       const now = await centerOf(person(phone, '甲さん'));
       assert.ok(
-        Math.hypot(now.x - from.x - 100, now.y - from.y - 4) < 3,
+        Math.hypot(now.x - from.x + 60, now.y - from.y - 4) < 3,
         JSON.stringify([from, now]),
       );
       assert.deepEqual(await gapOf(person(phone, '甲さん'), mail), before);
+      // 一度動かせたら、案内は消える。人も「戻す」で元の所へ戻る
+      assert.ok(!(await phone.isVisible('#move-hint')));
+      await phone.click('#toast button');
+      const back = await centerOf(person(phone, '甲さん'));
+      assert.ok(Math.hypot(back.x - from.x, back.y - from.y) < 2);
+      await carry(from, {x: from.x - 30, y: from.y + 4});
       assert.deepEqual(
         await gapOf(person(phone, '乙山'), person(phone, '丙川')),
         other,
       );
       // タスクだけを、同じ人の近くで動かす
       const start = await centerOf(mail);
-      await carry(start, {x: start.x - 30, y: start.y - 24});
+      await carry(start, {x: start.x - 24, y: start.y + 6});
       const placed = await gapOf(person(phone, '甲さん'), mail);
       assert.notDeepEqual(placed, before);
       assert.ok((await near(phone, '甲さん')).includes('甲さんに図を送る'));
@@ -207,7 +254,16 @@ try {
       await phone.click('#fit-button');
       const to = await centerOf(person(phone, '丙川'));
       const from = await centerOf(card(phone, 'room'));
+      const home = await gapOf(person(phone, '乙山'), card(phone, 'room'));
       await carry(from, {x: to.x + 30, y: to.y + 40}, 'people-lift');
+      await phone.click('#toast button');
+      await phone.waitForSelector('.node[data-near="乙山"][data-node-id=room]');
+      // 「戻す」で、相手だけでなく、場所も元に戻る
+      assert.deepEqual(
+        await gapOf(person(phone, '乙山'), card(phone, 'room')),
+        home,
+      );
+      await carry(from, {x: to.x + 30, y: to.y + 40});
       assert.deepEqual((await near(phone, '丙川')).sort(), [
         '会場を押さえる',
         '契約書の返事',
@@ -235,9 +291,28 @@ try {
     await phone.waitForSelector('.node[data-near="丙川"][data-node-id=talk]');
     await phone.click('#panel-close');
     // タスクがなくなっても、本人が外すまで、その人の場所は残る。題に名前があれば、点線が残る
-    assert.match(await person(phone, '乙山').textContent(), /今はなし/);
+    assert.equal(await person(phone, '乙山').count(), 1);
     assert.ok((await phone.locator('.near-line.is-other').count()) >= 1);
   });
+  await check(
+    '人のことを思い出す時: 人を押すと、抱えていることと、この先ありそうなことが分かれて出る',
+    async () => {
+      await person(phone, '乙山').press('Enter');
+      const text = await phone.innerText('#panel-body');
+      assert.match(text, /乙山が抱えている[\s\S]*名簿を作る/);
+      await snap(phone, 'people-person');
+      await phone.click('text=乙山が抱えていることを足す');
+      await phone.fill('#add-name', '鍵を受け取る');
+      await phone.press('#add-name', 'Enter');
+      await phone.waitForTimeout(300);
+      if (await phone.isVisible('#panel-close')) {
+        await phone.click('#panel-close');
+      }
+      await person(phone, '乙山').press('Enter');
+      assert.match(await phone.innerText('#panel-body'), /鍵を受け取る/);
+      await phone.click('#panel-close');
+    },
+  );
   await check(
     '新しい人が出てきた時: 名前を足すと、見えている所に出る。その人から足したタスクは近くに出る',
     async () => {
@@ -250,8 +325,11 @@ try {
         JSON.stringify(spot),
       );
       await phone.touchscreen.tap(spot.x, spot.y);
-      await phone.click('text=近くにタスクを足す');
-      assert.match(await phone.innerText('#panel-body'), /丁さんの近くに置く/);
+      await phone.click('text=わたしがやることを足す');
+      assert.match(
+        await phone.innerText('#panel-body'),
+        /丁さんのことで、わたしがやること/,
+      );
       await phone.fill('#add-name', 'お礼を書く');
       await phone.press('#add-name', 'Enter');
       await phone.waitForSelector('.node[data-near="丁さん"]');
@@ -267,7 +345,7 @@ try {
     await desktop.mouse.move(from.x, from.y);
     await desktop.mouse.down();
     await desktop.mouse.move(from.x + 20, from.y);
-    await desktop.mouse.move(to.x + 50, to.y + 50);
+    await desktop.mouse.move(to.x, to.y);
     await desktop.mouse.up();
     await desktop.waitForSelector('.node[data-near="乙山"][data-node-id=rent]');
     await desktop.click('#person-button');
