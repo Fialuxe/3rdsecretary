@@ -159,9 +159,10 @@ try {
       await row.click();
       const origin = await page.innerText('.origin');
       assert.match(origin, /メールを読んで、Museが書きました/);
+      assert.match(origin, /原文と同じかは、確かめていません/);
       assert.match(
-        origin,
-        /「会費」12\/20 甲さん。原文と同じかは、確かめていません/,
+        await page.textContent('#panel-body'),
+        /「会費」12\/20 甲さん/,
       );
       await page.locator('.origin').scrollIntoViewIfNeeded();
       await snap('origin');

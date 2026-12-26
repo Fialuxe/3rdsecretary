@@ -292,7 +292,7 @@ try {
       await wait(100);
       const text = await page.textContent('#panel-body');
       assert.match(text, /締切を12\/28にした/);
-      assert.match(text, /メール 試験のメール「日程」/);
+      assert.match(text, /メール[\s\S]*試験のメール「日程」/);
       assert.match(text, /照合はしていません/);
       await snap(page, 'item');
       await page.click('[data-action^="yes:"]');

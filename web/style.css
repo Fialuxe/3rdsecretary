@@ -1530,6 +1530,12 @@ main:has(aside.is-open) .minimap {
   height: 128px;
   overflow-y: auto;
 }
+/* 画面は下に付いているので、上へ伸ばせばボタンは動かない */
+.ask:has(details[open]) {
+  height: auto;
+  min-height: 128px;
+  max-height: 45vh;
+}
 .ask-buttons {
   display: grid;
   grid-auto-flow: column;
@@ -1585,4 +1591,8 @@ body:not([data-map='people']) .map-tools #person-button + #legend-button {
 }
 .ask h3 {
   margin-top: 0;
+}
+.source p {
+  margin: 0 0 6px;
+  overflow-wrap: anywhere;
 }

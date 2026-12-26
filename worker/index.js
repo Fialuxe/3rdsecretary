@@ -518,7 +518,7 @@ function createMcpServer(env) {
           ref: z
             .string()
             .describe(
-              '原文へ戻れる手がかり。どの相手との、いつの、何という話か',
+              '原文へ戻れる手がかり。だれとの、いつの話かだけを短く。中身や理由は書かない',
             ),
           quote: z.string().optional().describe('短い引用。1行'),
         }),

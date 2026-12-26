@@ -2311,7 +2311,28 @@ getElement('settings-button').onclick = () => openPanel('set');
  * @return {string}
  */
 const formatSource = (e) =>
-  `${escapeHtml(e.by)}・${core.CERTAINTY_LABELS[e.certainty]}・${e.source.type === 'screen' ? '画面操作' : `${core.SOURCE_LABELS[e.source.type] ?? ''} ${escapeHtml(e.source.ref)}`}`;
+  `${escapeHtml(e.by)}・${core.CERTAINTY_LABELS[e.certainty]}・${e.source.type === 'screen' ? '画面操作' : (core.SOURCE_LABELS[e.source.type] ?? '')}`;
+/**
+ * Museが書いた出典を、開いた時だけ、文ごとに分けて出す。長いまま1行に並べると読めない。
+ * @param {!core.LedgerEvent} event
+ * @return {string}
+ */
+function renderSource(event) {
+  if (event.source.type === 'screen') {
+    return '';
+  }
+  const {ref} = event.source;
+  const quote = event.source.quote ?? '';
+  const lines = ref
+    .split(/(?<=。)|\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  return renderFold(
+    `source-${event.id}`,
+    'Museの記録',
+    `<div class="source">${quote && !ref.includes(quote) ? `<p>「${escapeHtml(quote)}」</p>` : ''}${lines.map((line) => `<p>${escapeHtml(line)}</p>`).join('')}</div>`,
+  );
+}
 /**
  * 起きた日を「今日」か「12/28」の形にする。
  * @param {!core.LedgerEvent} e
@@ -2452,7 +2473,7 @@ function renderAsk() {
   const node = core.findItem(state, event.item);
   return [
     `${asking.at + 1} / ${asking.ids.length}`,
-    `<div class="ask"><h3>${escapeHtml(event.kind === 'make' ? event.data.title : node.title)}</h3><p class="ask-what">${escapeHtml(event.kind === 'make' ? 'これはありますか？' : `${core.describeEvent(state, event)}。合っていますか？`)}</p><p class="muted">${escapeHtml(event.source.ref)}${event.source.quote ? `「${escapeHtml(event.source.quote)}」` : ''}</p></div><div class="ask-buttons">${renderButton(`ask-yes:${event.id}`, 'そう', 'primary')}${renderButton(`ask-no:${event.id}`, '違う')}${renderButton('ask-later', 'あとで')}</div>`,
+    `<div class="ask"><h3>${escapeHtml(event.kind === 'make' ? event.data.title : node.title)}</h3><p class="ask-what">${escapeHtml(event.kind === 'make' ? 'これはありますか？' : `${core.describeEvent(state, event)}。合っていますか？`)}</p>${renderSource(event)}</div><div class="ask-buttons">${renderButton(`ask-yes:${event.id}`, 'そう', 'primary')}${renderButton(`ask-no:${event.id}`, '違う')}${renderButton('ask-later', 'あとで')}</div>`,
   ];
 }
 getElement('ask-slot').onclick = (e) =>
@@ -2595,7 +2616,7 @@ function renderItem() {
       .map(renderChange)
       .join(
         '',
-      )}${guesses.map((e) => `<div class="highlight"><span class="muted">Museの推測。まだ反映していません</span><b>${escapeHtml(core.describeEvent(state, e))}</b>${escapeHtml(e.source.ref)}<div class="button-row">${renderButton(`yes:${e.id}`, 'そう', 'primary')}${renderButton(`no:${e.id}`, '違う')}</div></div>`).join('')}
+      )}${guesses.map((e) => `<div class="highlight"><span class="muted">Museの推測。まだ反映していません</span><b>${escapeHtml(core.describeEvent(state, e))}</b>${renderSource(e)}<div class="button-row">${renderButton(`yes:${e.id}`, 'そう', 'primary')}${renderButton(`no:${e.id}`, '違う')}</div></div>`).join('')}
   <div class="button-row">${acts.join('')}</div>
   ${inner.length ? `<h3>中 ${inner.length}件</h3>${inner.map((n) => renderItemRow(n, describeItem(n))).join('')}<div class="button-row">${renderButton('enter', '地図で中へ')}</div>` : ''}
   <p>${isPlain ? '' : core.STATUS_LABELS[status]}${isPlain ? '' : node.kind === 'block' ? `。効く範囲は${escapeHtml(core.getBlockScope(state, node).name)}` : `。担当は${escapeHtml(core.getAssignee(state, node).text || '未定')}${core.getAssignee(state, node).from ? `（「${escapeHtml(core.getAssignee(state, node).from.title)}」から）` : ''}`}${status === 'wait' ? `。${escapeHtml(node.who || '相手は未記入')}を${core.countWaitingDays(state, node, view.day)}日${node.until ? `。${node.until.day ? `${core.formatDateTime(node.until.day)}まで待つ` : ''}${node.until.then ? `。来なければ「${escapeHtml(node.until.then)}」` : ''}` : ''}` : ''}${
@@ -2609,8 +2630,8 @@ function renderItem() {
       : ''
   }${due && due.node !== node ? `。この先に「${escapeHtml(due.node.title)}」（${core.formatDateTime(due.date)}）` : ''}${node.checked && node.checked !== event ? `。最後に確かめたのは${core.formatMonthDay(node.checked.happened)}（${formatSource(node.checked)}）` : ''}</p>${renderNearChoice(node)}
   <label>メモ<textarea id="item-note" rows="3" maxlength="5000" placeholder="考えたこと、気をつけること">${escapeHtml(localStore.get(`note:${node.id}`) ?? node.note)}</textarea></label><p id="note-state" class="muted" role="status">${localStore.get(`note:${node.id}`) !== null ? 'まだ保存していません。欄の外を押すと保存します。' : node.note ? '保存してあります。' : '欄の外を押すと保存します。'}</p>
-  <div class="highlight"><span class="muted">最後の出来事</span><b>${escapeHtml(core.describeEvent(state, event))}</b>${escapeHtml(formatHappened(event))}${idle ? `（${idle}日前）` : ''}・${formatSource(event)}${event.source.quote ? `<p class="muted">「${escapeHtml(event.source.quote)}」</p>` : ''}</div>
-  <p class="origin"><b>出どころ</b>${escapeHtml(core.describeOrigin(state, node))}${node.made.source.type === 'screen' ? '' : `<small>手がかり: ${escapeHtml(node.made.source.ref)}。原文と同じかは、確かめていません。</small>`}</p>
+  <div class="highlight"><span class="muted">最後の出来事</span><b>${escapeHtml(core.describeEvent(state, event))}</b>${escapeHtml(formatHappened(event))}${idle ? `（${idle}日前）` : ''}・${formatSource(event)}${renderSource(event)}</div>
+  <div class="origin"><b>出どころ</b>${escapeHtml(core.describeOrigin(state, node))}${node.made.source.type === 'screen' ? '' : `<small>原文と同じかは、確かめていません。</small>${node.made === event ? '' : renderSource(node.made)}`}</div>
   ${renderFold(
     'edit',
     '名前、日付、担当を変える',

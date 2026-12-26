@@ -428,6 +428,46 @@ try {
     },
   );
   await check(
+    '出典が長い時: 確かめる画面には、聞きたいことだけが出る。元の記録は、開くと文ごとに分かれ、同じ引用は2度出ない',
+    async () => {
+      const quote = '順番を整理して';
+      const made = await change(
+        [{what: 'make', title: '旅程を直す', owner: '本人'}],
+        {
+          certainty: 'guess',
+          source: {
+            type: 'chat',
+            ref: `甲野 2026-12-26 18:57 JST ${quote}。空き: 下見(12/28)→予約(1/3)、予約→出発(1/11)。担当と中身は未確認`,
+            quote,
+          },
+        },
+      );
+      assert.ok(made.ok, made.text);
+      await page.reload({waitUntil: 'domcontentloaded'});
+      await page.waitForSelector('#ask-button >> text=2件');
+      await page.click('#ask-button');
+      await page.click('.ask-buttons >> text=あとで');
+      assert.match(await page.innerText('.ask'), /旅程を直す/);
+      assert.doesNotMatch(await page.innerText('.ask'), /JST|空き|未確認/);
+      await snap('s-source');
+      const top = () =>
+        page.$eval('.ask-buttons', (e) => e.getBoundingClientRect().top);
+      const before = await top();
+      await page.click('.ask summary');
+      assert.ok(Math.abs((await top()) - before) < 2, 'ボタンが動いた');
+      assert.ok(
+        await page.$eval('.ask', (e) => e.scrollHeight <= e.clientHeight + 1),
+        '記録がボタンの下に隠れた',
+      );
+      const text = await page.innerText('.ask .source');
+      assert.equal(await page.locator('.ask .source p').count(), 3);
+      assert.equal(text.split(quote).length, 2);
+      await snap('s-source-open');
+      await page.click('.ask-buttons >> text=違う');
+      await close();
+    },
+  );
+  await check(
     '全体を見る: 締切、次にやること、項目と、つまむと1段ずつ寄る。文字は縮まない',
     async () => {
       await openItem('保険の更新');
