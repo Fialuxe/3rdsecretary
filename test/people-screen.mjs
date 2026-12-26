@@ -430,6 +430,31 @@ try {
     },
   );
   await check(
+    '相手から受け取る時: 開き直しても、相手は滝の下に出て、水は相手からわたしへ下りる',
+    async () => {
+      await add('take', [
+        make('video', '戊野の動画', {owner: '戊野'}),
+        make('take', '戊野から引き継ぎ'),
+        {kind: 'link', item: 'video', data: {to: 'take'}},
+        {kind: 'done', item: 'video'},
+      ]);
+      const page = await open({width: 390, height: 844});
+      const isAbove = async () => {
+        const [from, to] = [
+          await centerOf(person(page, '戊野')),
+          await centerOf(person(page, '')),
+        ];
+        return from.y < to.y;
+      };
+      await page.waitForSelector('.person[data-near="戊野"]:not(.is-dry)');
+      assert.ok(await isAbove(), '開いた時に下にいる');
+      await page.reload({waitUntil: 'domcontentloaded'});
+      await page.waitForSelector('.person[data-near="戊野"]:not(.is-dry)');
+      assert.ok(await isAbove(), '開き直すと下にいる');
+      await page.context().close();
+    },
+  );
+  await check(
     '名前の書き方が混ざった時: 1か所で決めると、どの画面からも前の書き方が消え、1回で戻せる',
     async () => {
       await add('names', [

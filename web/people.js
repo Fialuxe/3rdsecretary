@@ -253,8 +253,40 @@ export function listOtherPeople(state, node, person) {
  * @param {!core.Node} node
  * @return {boolean}
  */
-const isTheirs = (state, node) =>
+export const isTheirs = (state, node) =>
   node.kind === 'wait' || core.getAssignee(state, node).side === 'theirs';
+/**
+ * その人から、わたしが受け取る用事かどうか。渡すものなら、いいえ。
+ * 題の「〇〇から」「〇〇に」を先に見て、なければ前後のつながりで決める。
+ * @param {!core.State} state
+ * @param {!core.Node} node
+ * @param {string} name
+ * @return {boolean}
+ */
+export function isReceiving(state, node, name) {
+  if (!name || name === core.UNSET || isTheirs(state, node)) {
+    return false;
+  }
+  const text = node.title
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/./gu, (c) => VARIANTS[c] ?? c);
+  const key = toPersonKey(name).replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
+  const way = new RegExp(
+    `${key}(?:${NAME_ENDINGS.join('|')})?(から|に|へ)`,
+  ).exec(text)?.[1];
+  if (way) {
+    return way === 'から';
+  }
+  const isNear = (id) => {
+    const other = core.findItem(state, id);
+    return isTheirs(state, other) && findPerson(state, other) === name;
+  };
+  return (
+    state.links.some((link) => link.to === node.id && isNear(link.from)) &&
+    !state.links.some((link) => link.from === node.id && isNear(link.to))
+  );
+}
 /**
  * わたしの、まだ終わっていないものが、これを待っているかどうか。
  * @param {!core.State} state
@@ -589,14 +621,14 @@ export function layoutPeople(places, options) {
       }
     }
   }
-  for (const {name, count} of plans) {
+  for (const {name, count, isUp} of plans) {
     if (!people.has(name)) {
-      // 後から出てきた人は、わたしの近くの空いた所へ
+      // 後から出てきた人は、わたしの近くの空いた所へ。今その番の人は、滝の側から探す
       const tall = PERSON.h + count * ROW;
       const {x, y} = people.get('') ?? {x: 0, y: 0};
       const box = {
         x: x - CARD.w / 2,
-        y: y + 60,
+        y: isUp ? y - 60 - tall : y + 60,
         w: CARD.w,
         h: tall,
       };

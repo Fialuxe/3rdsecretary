@@ -30,6 +30,7 @@ import {
   findPerson,
   findSamePerson,
   groupByPerson,
+  isReceiving,
   layoutPeople,
   listNames,
   listLikely,
@@ -285,6 +286,15 @@ const getAppearance = (n) => {
   return {status: st, old};
 };
 /**
+ * 担当を入れ物から受け継いでいる時に、どの入れ物からかを書く。
+ * @param {!core.Node} node
+ * @return {string}
+ */
+const formatOwnerFrom = (node) => {
+  const {from} = core.getAssignee(state, node);
+  return from ? `（担当は「${from.title}」から）` : '';
+};
+/**
  * 項目に添える短い説明を作る。
  * @param {!core.Node} node
  * @return {string}
@@ -314,7 +324,7 @@ function describeItem(node) {
           : status === 'done' && node.result
             ? `${node.result}に決まった`
             : status === 'theirs'
-              ? `${core.getAssignee(state, node).text}の番`
+              ? `${core.getAssignee(state, node).text}の番${formatOwnerFrom(node)}`
               : status === 'unset'
                 ? core.UNSET
                 : core.STATUS_LABELS[status],
@@ -1123,7 +1133,7 @@ function renderGate() {
         : [
             who ? `${escapeHtml(who)}の番です` : '担当が決まっていません',
             renderButton('done', '終わったと聞いた'),
-            after,
+            `${formatOwnerFrom(node) && `<p class="muted">${escapeHtml(formatOwnerFrom(node).slice(1, -1))}</p>`}${after}`,
           ],
     none: () => [
       waiting.length
@@ -2256,6 +2266,16 @@ let personNames = new Map();
 let autoSpots = localStore.get('near-spots') ?? {};
 /** 人の画面を開いたところか。番が変わっていたら、この時だけ並べ直す。 */
 let isArriving = true;
+/** 開いてからこの間は、後から届いた変更も、開いた時のものとして並べ直す。触ったら、もう動かさない。 */
+const ARRIVAL_MS = 3000;
+let arrivalTimer = 0;
+getElement('board').addEventListener(
+  'pointerdown',
+  () => {
+    isArriving = false;
+  },
+  true,
+);
 const toAutoId = (id) => (isClose ? `close-${id}` : id);
 /**
  * タスクがなくても地図に残す人。足した人と、置き場所を決めた人。
@@ -2291,7 +2311,10 @@ function computePeople() {
       place.name !== core.UNSET &&
         place.items.some((node) => {
           const gate = getGate(state, view, node);
-          return gate === 'other';
+          return (
+            gate === 'other' ||
+            (isYours(gate) && isReceiving(state, node, place.name))
+          );
         }),
     ]),
   );
@@ -2307,8 +2330,12 @@ function computePeople() {
     .map(({name}) => name)
     .toSorted()
     .join('\n');
-  if (isArriving) {
-    isArriving = false;
+  // 中身が届く前の空の画面では、まだ開いたことにしない
+  if (isArriving && state.nodes.length) {
+    arrivalTimer ||= setTimeout(() => {
+      isArriving = false;
+      arrivalTimer = 0;
+    }, ARRIVAL_MS);
     const isOwn = all.some(
       ({name}) => store.places[toSpotId('near', toPersonKey(name))],
     );

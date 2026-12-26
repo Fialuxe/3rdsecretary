@@ -148,6 +148,69 @@ test('水は、用事の名前の上を通らない', () => {
   }
 });
 
+/**
+ * 甲野の動画→甲野から引き継ぎ→動画を判断。引き継ぎの担当だけを変えて試す。
+ * @param {string} owner
+ * @param {boolean} isMade 動画が終わっているか。
+ * @param {string=} title
+ */
+const readHandover = (owner, isMade, title = '甲野から引き継ぎ') => {
+  const book = createBook(
+    [
+      ['video', {own: '甲野', ...(isMade ? {done: true} : {})}],
+      ['take', {own: owner, name: {title}}],
+      ['judge'],
+    ],
+    [
+      ['video', 'take'],
+      ['take', 'judge'],
+    ],
+  );
+  const state = book.s;
+  const view = core.buildView(state, TEST_DAY);
+  const {places, mine} = groupByPerson(state, view);
+  const arranged = arrangeHandovers(
+    state,
+    view,
+    [...places, mine],
+    () => false,
+  );
+  return listHandovers(state, view, {
+    people: new Map([...places, mine].map(({name}) => [name, true])),
+    tasks: new Map(
+      arranged.places.flatMap(({name, items}) =>
+        items.map((node) => [node.id, {name}]),
+      ),
+    ),
+    pairs: arranged.pairs,
+  }).map(({from, to, isWet}) => `${from}${isWet ? '=' : '-'}${to}`);
+};
+test('相手から受け取る用事は、相手からわたしへ流れる。だれの担当でも、前が終わった後でも、逆に見せない', () => {
+  for (const owner of ['本人', '甲野', '未定']) {
+    for (const isMade of [false, true]) {
+      const edges = readHandover(owner, isMade);
+      assert.ok(
+        !edges.some((edge) => /[-=]@甲野$/.test(edge)),
+        `${owner} ${isMade}: 相手へ流れている ${edges}`,
+      );
+    }
+  }
+  assert.ok(readHandover('本人', true).includes('@甲野=take'));
+  assert.ok(readHandover('本人', true).includes('take-@'));
+  // 相手に渡す用事は、今までどおり相手へ
+  const give = createBook([['give', {name: {title: '甲野に台本を送る'}}]]).s;
+  assert.deepEqual(
+    listHandovers(give, core.buildView(give, TEST_DAY), {
+      people: new Map([
+        ['甲野', true],
+        ['', true],
+      ]),
+      tasks: new Map([['give', {name: '甲野'}]]),
+      pairs: new Map(),
+    }).map(({from, to}) => `${from}>${to}`),
+    ['@>give', 'give>@甲野'],
+  );
+});
 test('担当未定の用事は、だれの水も来ない「担当未定」の池に、全部集まる', () => {
   const book = createBook(
     [

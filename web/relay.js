@@ -6,7 +6,7 @@
 
 import * as core from './core.js';
 import {round} from './ground.js';
-import {findPerson, listNames} from './people.js';
+import {findPerson, isReceiving, isTheirs, listNames} from './people.js';
 import {getGate, isYours} from './river.js';
 import {CLIFF} from './surface.js';
 
@@ -102,7 +102,7 @@ export function arrangeHandovers(state, view, places, isPlaced) {
       }
       add(node);
       const holder = findHolder(state, view, node);
-      if (holder === '') {
+      if (holder === '' || isReceiving(state, node, place.name)) {
         continue;
       }
       const partner = holder === null ? findLead(node) : findFollower(node);
@@ -162,6 +162,18 @@ export function listHandovers(state, view, {people, tasks, pairs}) {
     if (name === core.UNSET) {
       // だれの番でもないので、水は来ない
       add(`@${name}`, id);
+      continue;
+    }
+    const isTheirOwn = holder === null && !pairs.has(id) && !partners.has(id);
+    if (
+      isReceiving(state, node, name) ||
+      (name && isTheirOwn && isTheirs(state, node))
+    ) {
+      // 相手から、わたしへ。相手の手の中だけで進むものも同じ。前の用事から続くなら、池からは引かない
+      if (!partners.has(id)) {
+        add(`@${name}`, id, holder === '');
+      }
+      add(id, '@');
       continue;
     }
     const partner = pairs.get(id);
