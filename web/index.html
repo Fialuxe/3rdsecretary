@@ -40,6 +40,7 @@ main{flex:1;display:flex;position:relative;overflow:hidden}
 .n.ready{background:var(--fill);color:var(--on);border-color:var(--fill)}
 .n.wait{border:3px solid var(--wait);padding:7px 10px}.n.wait small{color:var(--wait);font-weight:700}
 .n.habit{background:var(--teal);border-color:transparent}
+.n.theirs,.n.unset{background:var(--box);border-color:var(--ai);border-style:dotted;border-width:2px}
 .n.block{border-style:dashed;background:var(--box2)}
 .n.wish{border-color:transparent;background:none;color:var(--soft)}
 .n.done,.n.off{background:none;border-color:transparent;color:var(--soft)}.n.done b,.n.off b{text-decoration:line-through}
@@ -74,6 +75,12 @@ aside.on{display:flex}
 .book .dead span{text-decoration:line-through;color:var(--soft)}.book button{min-height:36px;font-size:13px;padding:0 8px;border:0;color:var(--ai)}
 .pick{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--box2);border-radius:0;padding:9px 0;line-height:1.4}
 .slot{display:grid;grid-template-columns:92px minmax(0,1fr);border-bottom:1px solid var(--box2)}.slot time{padding-top:9px;font-size:14px;font-weight:700;font-variant-numeric:tabular-nums}.slot .pick{border-bottom:0}.hit2{background:var(--box);border-left:4px solid var(--wait);padding:6px 10px}
+.scale{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}.scale button{padding:0 2px;font-size:14px}
+.axis{position:relative;margin:8px 0;padding-top:24px}.axis .tick{position:absolute;top:0;bottom:0;border-left:1px solid var(--box2);font-size:12px;color:var(--soft);padding-left:3px;white-space:nowrap}
+.axis .no{position:absolute;top:24px;bottom:0;background:repeating-linear-gradient(45deg,var(--box2) 0 5px,transparent 5px 10px);opacity:.8}
+.bar{position:relative;display:block;width:100%;text-align:left;border:0;background:none;border-radius:0;padding:5px 0 7px;min-height:44px;line-height:1.3;font-size:15px}
+.bar small{display:block;font-weight:400;font-size:13px;color:var(--soft)}.bar i{display:block;position:relative;height:9px;margin-top:4px}.bar i::before{content:'';position:absolute;left:var(--a);width:max(6px,calc(var(--b) - var(--a)));height:9px;border-radius:5px;background:var(--fill)}
+.bar.soft i::before{background:none;border:2px dashed var(--line)}.bar.side i::before{background:var(--wait)}
 .pick small{display:block;font-weight:400;color:var(--soft);font-size:14px}
 label{display:block;font-weight:700;font-size:14px;margin:10px 0}label input,label select{margin-top:4px;font-weight:400}
 .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 10px}

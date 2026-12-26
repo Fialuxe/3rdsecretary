@@ -8,6 +8,7 @@
     "test:worker": "node test/worker.mjs",
     "test:screen": "node test/screen.mjs",
     "setup": "node scripts/setup.mjs",
+    "requests": "node scripts/requests.mjs",
     "deploy": "wrangler deploy"
   },
   "dependencies": {

@@ -10,5 +10,5 @@ export async function boot(port) {
   };
   const stop = () => { try { process.kill(-dev.pid); } catch { /* もう終わっている */ } };
   await start(KEY);
-  return { at, KEY, stop, restart: async key => { const gone = new Promise(r => dev.on('exit', r)); stop(); await gone; await new Promise(r => setTimeout(r, 800)); return start(key); } };
+  return { at, KEY, dir, stop, restart: async key => { const gone = new Promise(r => dev.on('exit', r)); stop(); await gone; await new Promise(r => setTimeout(r, 800)); return start(key); } };
 }

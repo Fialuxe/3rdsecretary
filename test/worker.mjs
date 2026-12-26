@@ -2,10 +2,11 @@
 import assert from 'node:assert/strict';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { spawnSync } from 'node:child_process';
 import * as C from '../web/core.js';
 import { fromAiro, fromMap, toEvents } from '../scripts/convert.js';
 import { boot } from './boot.mjs';
-const { at, KEY, stop, restart } = await boot(8787), bearer = { authorization: `Bearer ${KEY}`, 'content-type': 'application/json' }, T = C.today();
+const { at, KEY, dir, stop, restart } = await boot(8787), bearer = { authorization: `Bearer ${KEY}`, 'content-type': 'application/json' }, T = C.today();
 const ok = async (name, fn) => { try { await fn(); console.log('ok  ', name); } catch (e) { process.exitCode = 1; console.log('NG  ', name, '\n', e.stack); } };
 const api = async (path, body, headers = bearer) => { const r = await fetch(`${at}/api${path}`, { method: body ? 'POST' : 'GET', headers, body: body && JSON.stringify(body) }); return { status: r.status, ...(await r.json()) }; };
 const connect = async opt => { const c = new Client({ name: 'muse-test', version: '1' }); await c.connect(new StreamableHTTPClientTransport(new URL(`${at}/mcp`), opt)); return c; };
@@ -24,10 +25,10 @@ try {
     assert.equal((await api('/import', { ...body, dry: true })).ok, true); assert.equal((await api('/state')).seq, 0); assert.equal((await api('/import', body)).ok, true); assert.equal((await api('/import', body)).ok, false);
     const s = await api('/state'); assert.equal(s.events.length, r.events.length); assert.deepEqual(s.layout, [{ item: 'g-v', x: 10, y: 20 }]);
   });
-  await ok('鍵をそのまま使ってつながり、道具は3つ', async () => {
+  await ok('鍵をそのまま使ってつながり、道具は4つ', async () => {
     c = await connect({ requestInit: { headers: { authorization: `Bearer ${KEY}` } } }); assert.match(c.getInstructions(), /決めるのは本人/);
-    assert.deepEqual((await c.listTools()).tools.map(t => t.name), ['look', 'change', 'undo']); const t = (await call(c, 'look')).text; assert.match(t, /乙さん 8日 待つもの/); assert.ok(!/甲さん \d+日 返事/.test(t));
-    const r = await fetch(`${at}/mcp`, { method: 'POST', headers: { ...bearer, accept: 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) }); assert.equal((await r.json()).result.tools.length, 3);
+    assert.deepEqual((await c.listTools()).tools.map(t => t.name), ['look', 'change', 'undo', 'request']); const t = (await call(c, 'look')).text; assert.match(t, /乙さん 8日 待つもの/); assert.ok(!/甲さん \d+日 返事/.test(t));
+    const r = await fetch(`${at}/mcp`, { method: 'POST', headers: { ...bearer, accept: 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) }); assert.equal((await r.json()).result.tools.length, 4);
   });
   await ok('Museが積み、試し、戻す', async () => {
     const events = [{ what: 'make', item: 'a', title: '決める' }, { what: 'make', item: 'b', title: '行く' }, { what: 'link', item: 'a', to: 'b' }, { what: 'maybe', item: 'b', spans: ['2027-12-28..'] }];
@@ -54,6 +55,10 @@ try {
   await ok('続きだけを読める。配置は出来事にならない', async () => {
     const s = await api('/state'); await api('/layout', { items: { k1: { x: 5, y: 6 }, 'bad id': { x: 1, y: 1 }, k2: { x: 'a', y: 1 } } }); const t = await api(`/state?after=${s.seq}&moved=${s.moved}`); assert.deepEqual([t.events, t.layout], [[], [{ item: 'k1', x: 5, y: 6 }]]);
     assert.equal((await api('/state?after=99999')).reset, true); await api('/recall', { id: 'recall-1', ms: 5 }); assert.equal((await api('/recall')).list.length, 1);
+  });
+  await ok('Museが要望を出すと、作る側が読め、返事がMuseに届く。同じ要望は増えず、項目にも入らない', async () => {
+    const seq = (await api('/state')).seq, r = { title: '月で見たい', text: '今日と7日しかない。\n「時間規模で見れない」' }, a = await call(c, 'request', r), id = /［([\w-]+)］/.exec(a.text)[1]; assert.equal(a.error, false); assert.match((await call(c, 'request', r)).text, /もう届いています/); assert.equal((await call(c, 'request', { title: 'だけ' })).error, true); assert.equal((await api('/state')).seq, seq);
+    const run = (...x) => { const p = spawnSync('node', ['scripts/requests.mjs', ...x], { encoding: 'utf8', env: { ...process.env, REQUESTS_LOCAL: dir } }); return p.stdout + p.stderr; }; assert.match(run(), /題: 月で見たい\n今日と7日しかない。\n「時間規模/); assert.match(run('answer', id, 'done', '30日の枠を足した'), /返事を書きました/); assert.match((await call(c, 'request')).text, /月で見たい.*直した.*30日の枠を足した/); assert.match(run(), /ありません/);
   });
   await ok('Museはリンクだけでつながり、リンクを作り直すと前のは切れて、記録は残る', async () => {
     const via = async key => { const m = new Client({ name: 'link', version: '1' }); await m.connect(new StreamableHTTPClientTransport(new URL(`${at}/m/${key}`))); return m; };

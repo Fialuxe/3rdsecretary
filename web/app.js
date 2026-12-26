@@ -56,11 +56,11 @@ function layout() {
   return abs;
 }
 const shown = id => { let n = C.find(S, id); while (n && !L.has(n.id)) n = C.find(S, n.in); return n?.id; };
-const hue = n => { const st = V.st.get(n.id), old = ['ready', 'wait'].includes(st) && C.idle(n, V.day) >= C.LIMIT.stale; return { st, old }; };
+const hue = n => { const st = V.st.get(n.id), old = ['ready', 'theirs', 'unset', 'wait'].includes(st) && C.idle(n, V.day) >= C.LIMIT.stale; return { st, old }; };
 function caption(n) {
   const { st, old } = hue(n), kids = C.inside(S, n.id), out = [];
   if (kids.length) { const all = C.below(S, n.id); return `中に${all.length}件、今できる${all.filter(k => V.st.get(k.id) === 'ready').length}件`; }
-  out.push(st === 'wait' ? `${n.who || '相手'} ${C.waited(S, n, V.day)}日` : st === 'habit' ? (n.did === V.day ? '今日やった' : '習慣') : st === 'block' ? [n.on.length && C.daysText(n.on), n.weekly && C.weeklyText(n.weekly)].filter(Boolean).join('、') || C.STATE.block : st === 'done' && n.result ? `${n.result}に決まった` : C.STATE[st]);
+  out.push(st === 'wait' ? `${n.who || '相手'} ${C.waited(S, n, V.day)}日` : st === 'habit' ? (n.did === V.day ? '今日やった' : '習慣') : st === 'block' ? [n.on.length && C.daysText(n.on), n.weekly && C.weeklyText(n.weekly)].filter(Boolean).join('、') || C.STATE.block : st === 'done' && n.result ? `${n.result}に決まった`  : st === 'theirs' ? `${C.charge(S, n).text}の番` : st === 'unset' ? '担当未定' : C.STATE[st]);
   if (n.on.length && st !== 'done' && st !== 'block') out.push(C.daysText(n.on)); else if (n.by && st !== 'done') out.push(`${C.wt(n.by)}まで`); else if (n.maybe.length && st !== 'done') out.push('候補あり');
   if (old) out.push(`${C.idle(n, V.day)}日前`);
   return out.join('・');
@@ -198,7 +198,7 @@ $('newname').onkeydown = e => { if (e.key === 'Escape') finish(false); };
 function open(p, id) { $('toast').style.display = 'none'; if (p === 'item' || p === 'link') sel = id; panel = p; draw(); show(); $('body').scrollTop = 0; if (p === 'item') { const q = L.get(id), y = q && q.y * cam.z + cam.y; if (innerWidth < 860 && y > $('board').clientHeight * .22) { cam.y -= y - $('board').clientHeight * .08; move(); } } }
 function shut() { panel = null; sel = null; $('side').classList.remove('on'); draw(); }
 $('close').onclick = shut;
-let span = 1; $('b-day').onclick = () => open('day');
+let span = 1, shift = 0; $('b-day').onclick = () => { shift = 0; open('day'); };
 $('b-list').onclick = () => { if (!recalled) recall = { t: Date.now() }; open(recalled ? 'list' : 'recall'); };
 $('b-out').onclick = () => open('out'); $('b-undo').onclick = undo;
 const src = e => `${esc(e.by)}・${C.SURE[e.certainty]}・${e.source.type === 'screen' ? '画面操作' : `${C.SOURCE[e.source.type] ?? ''} ${esc(e.source.ref)}`}`;
@@ -213,7 +213,7 @@ function item() {
   const acts = st === 'done' ? [btn('reopen', 'まだ終わっていない')] : n.kind === 'habit' ? [n.did === V.day ? '' : btn('did', '今日やった', 'main')] : n.kind === 'wish' || n.kind === 'block' ? [] : o.length ? o.map(x => btn(`decide:${x}`, `「${x}」に決まった`, 'main')) : n.kind === 'wait' ? [btn('reply', '返事が来た', 'main'), btn('done', 'もう待たない')] : [btn('done', '終わった', 'main'), btn('ask', '相手に渡した')];
   const g = V.asks.filter(e => e.item === sel), [m] = n.maybe;
   return [n.title, `<div class="last"><span class="soft">最後の出来事</span><b>${esc(C.say(S, l))}</b>${esc(when(l))}${idle ? `（${idle}日前）` : ''}・${src(l)}${['chat', 'mail', 'calendar'].includes(l.source.type) ? '<p class="soft">出典はMuseが書いたもので、照合はしていません。</p>' : ''}${l.source.quote ? `<p class="soft">「${esc(l.source.quote)}」</p>` : ''}</div>
-  <p>${C.STATE[st]}${st === 'wait' ? `。${esc(n.who || '相手は未記入')}を${C.waited(S, n, V.day)}日${n.until ? `。${n.until.day ? `${C.wt(n.until.day)}まで待つ` : ''}${n.until.then ? `。来なければ「${esc(n.until.then)}」` : ''}` : ''}` : ''}${st === 'rest' ? (C.blockers(S, n).length ? `。先に${C.blockers(S, n).map(b => `「${esc(b.title)}」`).join('')}` : '。決まった日はまだ来ていない') : ''}${d && d.node !== n ? `。この先に「${esc(d.node.title)}」（${C.wt(d.date)}）` : ''}${n.checked && n.checked !== l ? `。最後に確かめたのは${C.md(n.checked.happened)}（${src(n.checked)}）` : ''}</p>
+  <p>${C.STATE[st]}${n.kind === 'block' ? `。効く範囲は${esc(C.reach(S, n).name)}` : `。担当は${esc(C.charge(S, n).text || '未定')}${C.charge(S, n).from ? `（「${esc(C.charge(S, n).from.title)}」から）` : ''}`}${st === 'wait' ? `。${esc(n.who || '相手は未記入')}を${C.waited(S, n, V.day)}日${n.until ? `。${n.until.day ? `${C.wt(n.until.day)}まで待つ` : ''}${n.until.then ? `。来なければ「${esc(n.until.then)}」` : ''}` : ''}` : ''}${st === 'rest' ? (C.blockers(S, n).length ? `。先に${C.blockers(S, n).map(b => `「${esc(b.title)}」`).join('')}` : '。決まった日はまだ来ていない') : ''}${d && d.node !== n ? `。この先に「${esc(d.node.title)}」（${C.wt(d.date)}）` : ''}${n.checked && n.checked !== l ? `。最後に確かめたのは${C.md(n.checked.happened)}（${src(n.checked)}）` : ''}</p>
   ${g.map(e => `<div class="last"><span class="soft">Museの推測。まだ反映していません</span><b>${esc(C.say(S, e))}</b>${esc(e.source.ref)}<div class="row">${btn(`yes:${e.id}`, 'そう', 'main')}${btn(`no:${e.id}`, '違う')}</div></div>`).join('')}
   <div class="row">${acts.join('')}${btn('check', '今もこのまま')}</div>
   <label>別の日に起きたなら、その日<input id="f-when" type="date" max="${V.day}"></label>
@@ -225,7 +225,7 @@ function item() {
   <label>${n.kind === 'block' ? '使えない日' : '決まった日'}<input id="f-on" type="date" value="${n.on[0]?.slice(0, 10) ?? ''}"></label><label>その時刻<input id="f-ont" value="${n.on[0]?.slice(11) ?? ''}" placeholder="16:00-17:00"></label>
   ${n.kind === 'wait' ? `<label>いつまで待つか<input id="f-ud" type="date" value="${n.until?.day.slice(0, 10) ?? ''}"></label><label>来なければ<input id="f-ut" value="${esc(n.until?.then)}" maxlength="80"></label>` : ''}${n.kind === 'block' ? `<label>毎週の曜日<input id="f-wd" value="${n.weekly ? n.weekly.week.map(i => '日月火水木金土'[i]).join('') : ''}" placeholder="土"></label><label>毎週の時刻<input id="f-wt" value="${n.weekly?.from ? n.weekly.from + (n.weekly.to && `-${n.weekly.to}`) : ''}" placeholder="10:00-12:00"></label>` : ''}
   <label>候補のはじめ<input id="f-ma" type="date" value="${m?.[0] ?? ''}"></label><label>候補のおわり<input id="f-mb" type="date" value="${m?.[1] ?? ''}"></label>
-  <label>担当者<input id="f-owner" value="${esc(n.owner)}"></label><label>所要の幅（日）<input id="f-size" placeholder="2-5" value="${n.size ? n.size.join('-') : ''}"></label></div>
+  <label>担当者<input id="f-owner" value="${esc(n.owner)}" placeholder="${esc(C.charge(S, n).text || '本人、未定、名前')}"></label><label>所要の幅（日）<input id="f-size" placeholder="2-5" value="${n.size ? n.size.join('-') : ''}"></label></div>
   ${n.on.length > 1 ? `<p class="soft">日は${esc(C.daysText(n.on))}。上の欄で書き換えると1つになります。</p>` : ''}${n.maybe.length > 1 ? `<p class="soft">候補は${esc(n.maybe.map(C.spanText).join('か'))}。上の欄で書き換えると1つになります。</p>` : ''}
   <div class="row">${btn('top', n.top ? '最優先の印を外す' : '最優先の印を付ける')}${sp.shut[n.id] ? btn('unfold', '中を開く') : ''}${n.in ? btn('outside', '外に出す') : ''}${btn('drop', 'やめる')}</div>`];
 }
@@ -234,18 +234,37 @@ function link() {
   return ['順番', `<p>「${esc(C.find(S, a).title)}」が終わったら「${esc(C.find(S, b).title)}」</p><label>この道に進む条件<input id="f-cond" value="${esc(l.when)}" placeholder="続ける" maxlength="40"></label><div class="row">${btn('cond:続ける', '続ける')}${btn('cond:抜ける', '抜ける')}${btn('cond:', '条件なし')}${btn('unlink', '線を外す')}</div><p class="soft">同じ項目から、条件の違う線を2本引くと分かれ道になります。</p>`];
 }
 const guess = e => (e.kind === 'make' ? `<div class="last"><span class="soft">Museの推測。まだ項目になっていません</span><b>${esc(e.data.title)}</b>${esc(e.source.ref)}<div class="row">${btn(`yes:${e.id}`, 'そう', 'main')}${btn(`no:${e.id}`, '違う')}</div></div>` : pick(C.find(S, e.item), `推測: ${C.say(S, e)}`));
-const plus = n => `${n.owner ? `。担当 ${n.owner}` : ''}${n.until ? `。${n.until.day ? `${C.wt(n.until.day)}まで待つ` : ''}${n.until.then ? `。来なければ「${n.until.then}」` : ''}` : ''}`;
+const plus = n => `${C.charge(S, n).text ? `。担当 ${C.charge(S, n).text}` : ''}${n.until ? `。${n.until.day ? `${C.wt(n.until.day)}まで待つ` : ''}${n.until.then ? `。来なければ「${n.until.then}」` : ''}` : ''}`;
 // 今日か、今日から7日の枠。全体の一覧とは別に、その中で重なるもの、待つもの、決めることだけを見せる
 function dayPage() {
-  const f = C.frame(S, V.day, span, V), sec = (t, xs) => (xs.length ? `<h3>${t}</h3>${xs.join('')}` : ''), what = { on: '予定', by: '締切', block: '使えない時間' }, name = d => `${C.md(d)}（${'日月火水木金土'[new Date(d).getUTCDay()]}）`;
-  const body = `${f.days.map(d => sec(name(d.date), [...d.rows.map(r => `<div class="slot"><time>${esc(r.time || '時刻なし')}</time>${pick(r.n, what[r.what])}</div>`), ...d.over.map(([a, b]) => `<p class="hit2">重なり: ${esc(a.title)}と${esc(b.title)}</p>`)])).join('')}
-  ${sec('待ち', f.waits.map(w => pick(w.n, `${w.who} ${w.days}日${plus(w.n)}`)))}${sec('決めること', f.decide.map(x => pick(x.n, x.text)))}${sec('この枠に締切がかかっていて、今できること', f.work.map(x => pick(x.n, x.why)))}`;
-  return [span > 1 ? '今日から7日' : `今日 ${name(V.day)}`, `<div class="row">${[[1, '今日'], [7, '7日']].map(([n, t]) => `<button data-a="span:${n}" class="${n === span ? 'main' : ''}" aria-pressed="${n === span}">${t}</button>`).join('')}</div>${body.trim() || '<p>この枠にかかるものはありません。</p>'}<p class="soft">枠の外に、待ち${f.rest.waits}件、確かめること${f.rest.asks}件。</p>`];
+  const wide = span || C.horizon(S, V.day), start = C.addDays(V.day, shift * wide), f = C.frame(S, start, wide, V), sec = (t, xs) => (xs.length ? `<h3>${t}</h3>${xs.join('')}` : ''), what = { on: '予定', by: '締切', block: '使えない時間' }, name = d => `${C.md(d)}（${'日月火水木金土'[new Date(d).getUTCDay()]}）`;
+  const who = n => { const c = C.charge(S, n); return c.side === 'theirs' ? `・${c.text}` : c.side === 'unset' && n.kind !== 'block' ? '・担当未定' : ''; };
+  const body = `${meName()}${wide > 14 ? axis(f, start, wide) : f.days.map(d => sec(name(d.date), [...d.rows.map(r => `<div class="slot"><time>${esc(r.time || '時刻なし')}</time>${pick(r.n, what[r.what] + who(r.n))}</div>`), ...(d.mins ? [`<p class="soft">予定は合わせて${Math.floor(d.mins / 60) ? `${Math.floor(d.mins / 60)}時間` : ''}${d.mins % 60 ? `${d.mins % 60}分` : ''}</p>`] : []), ...d.over.map(([a, b]) => `<p class="hit2">重なり: ${esc(a.title)}と${esc(b.title)}</p>`)])).join('')}
+  ${sec('使えない時間が効くところ', V.limits.filter(l => l.hits.some(h => C.dayOf(h.to) >= f.day && C.dayOf(h.to) <= f.last)).map(limit))}
+  ${sec('待ち', f.waits.map(w => pick(w.n, `${w.who} ${w.days}日${plus(w.n)}`)))}${sec('決めること', f.decide.map(x => pick(x.n, x.text)))}${sec('この枠に締切がかかっていて、今できること', f.work.map(x => pick(x.n, x.why)))}${sec('ほかの人の番', f.theirs.map(theirs))}${sec('担当が決まっていない', f.unset.map(x => pick(x.n, x.why)))}`;
+  const title = wide === 1 ? `${shift ? '' : '今日 '}${name(start)}` : `${C.md(start)}〜${wide > 300 ? `${f.last.slice(0, 4)}/` : ''}${C.md(f.last)}`;
+  return [title, `<div class="scale">${[[1, '1日'], [7, '7日'], [30, '30日'], [0, '締切まで']].map(([n, t]) => `<button data-a="span:${n}" class="${n === span ? 'main' : ''}" aria-pressed="${n === span}">${t}</button>`).join('')}</div>${span ? `<div class="row">${btn('shift:-1', '前へ')}${btn('shift:1', '次へ')}${shift ? btn('shift:0', '今日へ') : ''}</div>` : ''}${body.trim() || '<p>この枠にかかるものはありません。</p>'}<p class="soft">枠の外に、待ち${f.rest.waits}件、確かめること${f.rest.asks}件。</p>`];
+}
+const theirs = x => pick(x.n, `${x.who}。${x.why}${x.next.length ? `。終わると「${x.next.map(n => n.title).join('」「')}」へ` : ''}`);
+const limit = l => pick(l.n, `${caption(l.n)}。効く範囲は${l.scope}${l.hits.map(x => `。「${x.n.title}」は${C.wt(x.to)}まで使える日が${x.free}/${x.all}日`).join('')}`);
+// 長さが見える1枚。棒は、始められる日から締切まで。斜線は、全部に効く使えない日
+function axis(f, start, wide) {
+  const at = d => Math.max(0, Math.min(100, C.gap(start, C.dayOf(d)) / wide * 100)), ticks = []; let last = -99;
+  for (let i = 0; i < wide; i++) { const d = C.addDays(start, i); if ((wide > 60 ? d.endsWith('-01') : new Date(d).getUTCDay() === 1) && i - last > wide / 7) { ticks.push(d); last = i; } }
+  const no = Array.from({ length: wide }, (_, i) => C.addDays(start, i)).filter(d => V.blocks.some(b => C.reach(S, b).name === '全部' && (b.on.includes(d) || (b.weekly && !b.weekly.from && b.weekly.week.includes(new Date(d).getUTCDay())))));
+  if (!f.bars.length) return '';
+  return `<h3>日付のあるもの ${f.bars.length}件</h3><div class="axis">${ticks.map(d => `<span class="tick" style="left:${at(d)}%">${C.md(d)}</span>`).join('')}${no.map(d => `<span class="no" style="left:${at(d)}%;width:${100 / wide}%"></span>`).join('')}${f.bars.map(x => `<button class="bar ${x.soft ? 'soft' : ''} ${x.who.side === 'theirs' ? 'side' : ''}" data-go="${esc(x.n.id)}">${esc(x.n.title)}<small>${x.left > 300 ? `${x.to.slice(0, 4)}/` : ''}${C.wt(x.to)}${x.soft ? 'の候補' : x.n.by ? 'まで' : ''}。${x.left < 0 ? `${-x.left}日過ぎ` : `あと${x.left}日`}${x.by.size ? `、使える日${x.free}日` : ''}${x.who.side === 'theirs' ? `。${esc(x.who.text)}` : x.who.side === 'unset' ? '。担当未定' : ''}</small><i style="--a:${at(x.from)}%;--b:${Math.min(100, at(x.to) + 100 / wide)}%"></i></button>`).join('')}</div>${f.beyond ? `<p class="soft">この先の締切が、ほかに${f.beyond}件。</p>` : ''}`;
+}
+// 担当に出てくる名前のどれが本人かを、1度だけ押して決める
+function meName() {
+  const xs = S.me.set ? [] : [...new Set(S.nodes.flatMap(n => C.owners(n.owner)).filter(o => o !== '本人' && o !== '未定'))];
+  return xs.length ? `<div class="last"><b>この中に、あなたの名前はありますか</b>決めるまで、全員をほかの人として扱います。<div class="row">${xs.slice(0, 6).map(x => btn(`me:${x}`, x)).join('')}${btn('me:', 'ない')}</div></div>` : '';
 }
 function list() {
   const sec = (t, xs) => (xs.length ? `<h3>${t}</h3>${xs.join('')}` : ''), v = V;
   return ['一覧', `<p class="soft">並びは日付と印から決めた情報で、勧めではありません。</p>
-  ${sec(`今できること ${v.now.length}件`, v.now.slice(0, 8).map(x => pick(x.n, x.why)))}
+  ${meName()}${sec(`今できること ${v.now.length}件`, v.now.slice(0, 8).map(x => pick(x.n, x.why)))}
+  ${sec('ほかの人の番', v.theirs.map(theirs))}${sec('担当が決まっていない', v.unset.map(x => pick(x.n, x.why)))}
   ${sec('待ち', v.waits.map(x => pick(x.n, `${x.who} ${x.days}日${plus(x.n)}。最後は${C.say(S, x.n.last)}（${x.n.last.source.ref}）`)))}
   ${sec('確かめること', v.asks.map(guess))}
   ${sec('決まった予定が同じ日', v.clash.map(c => `<p><b>${C.md(c.date)}</b> ${esc(c.items.map(n => n.title).join('、'))}</p>`))}
@@ -253,7 +272,7 @@ function list() {
   ${sec('締切が同じ日', v.dues.map(c => `<p><b>${C.md(c.date)}</b> ${esc(c.items.map(n => n.title).join('、'))}</p>`))}
   ${sec('分かれ目', v.forks.map(f => pick(f.n, f.options.map(o => `${o.name}なら${o.to.join('、')}`).join('。'))))}
   ${sec('習慣', v.habits.map(h => pick(h.n, h.did ? '今日やった' : '今日はまだ')))}
-  ${sec('使えない時間', v.blocks.map(n => pick(n, caption(n))))}
+  ${sec('使えない時間', v.limits.map(limit))}
   ${sec('点検', v.found.filter(f => !/同じ日/.test(f.title)).slice(0, 12).map(f => pick(f.n, `${f.title}。${f.text}`)))}
   <div class="row">${btn('again', '思い出してから見る')}</div>`];
 }
@@ -272,6 +291,7 @@ function outPage() {
   return ['記録', `<p>全項目と全出来事を書き出せます。道具がなくても読めます。</p><div class="row">${btn('o-text', '文章で保存', 'main')}${btn('o-json', 'JSONで保存')}${btn('o-copy', '文章を写す')}</div>
   <div id="measure">${measured()}</div>
   <h3>出来事（新しい順）</h3><div class="book">${[...S.all].reverse().slice(0, 60).map(e => `<div class="${S.dead.has(e.id) ? 'dead' : ''}"><time>${C.md(e.happened)}</time><span>${esc(C.find(S, e.item)?.title ?? '')} ${esc(C.say(S, e))}<small>${src(e)}</small></span></div>`).join('')}</div>${S.all.length > 60 ? `<p class="soft">ほか${S.all.length - 60}件は、書き出しに入ります。</p>` : ''}
+  <h3>自分の名前</h3><div class="two"><label>見せる名前<input id="f-me" value="${esc(S.me.show)}" maxlength="20"></label><label>別の書き方<input id="f-names" value="${esc(S.me.names.join('、'))}" placeholder="、で区切る"></label></div><p class="soft">担当、題名、履歴に出る自分の名前が、見せる名前に揃います。原文は変わりません。</p>
   <h3>つなぐ</h3><p class="soft">リンクを知っている人は、中身を読んで変えられます。</p><div class="row">${btn('l-muse', 'Museに渡すリンクを写す')}${btn('l-screen', '別の端末で開くリンクを写す')}${btn('forget', 'この端末から消す')}</div>`];
 }
 // 思い出した答えの記録。道具が想起を弱めていないかを、自分で見るための数
@@ -295,7 +315,9 @@ $('body').addEventListener('click', e => {
   else if (k === 'ask') { if (!$('f-who').value.trim()) { $('f-who').focus(); toast('待つ相手を書いてから、もう一度押してください。'); } else one('ask', { who: $('f-who').value.trim() }); }
   else if (k === 'decide') one('decide', { result: x });
   else if (k === 'void') mine([{ kind: 'void', item: sel, data: { ids: [x] } }]);
-  else if (k === 'span') { span = +x; show(); }
+  else if (k === 'span') { span = +x; shift = 0; show(); }
+  else if (k === 'shift') { shift = +x ? shift + +x : 0; show(); }
+  else if (k === 'me') mine([{ kind: 'me', data: { show: '本人', names: x ? [x] : [] } }]);
   else if (k === 'yes') mine([{ kind: 'settle', item: S.guesses.find(g => g.id === x)?.item ?? sel, data: { of: x, ok: true } }]);
   else if (k === 'no') mine([{ kind: 'settle', item: S.guesses.find(g => g.id === x)?.item ?? sel, data: { of: x, ok: false } }]);
   else if (k === 'top') one('top', { yes: !n.top });
@@ -315,6 +337,7 @@ $('body').addEventListener('click', e => {
 $('body').addEventListener('submit', e => { e.preventDefault(); const k = $('f-key').value.trim(); if (k) { $('toast').style.display = 'none'; panel = null; $('side').classList.remove('on'); book.use(k); } });
 $('body').addEventListener('change', e => {
   const i = e.target.id, v = e.target.value.trim(); if (i === 'f-cond') { const [f, to] = sel.split('|'); return mine([{ kind: 'link', item: f, data: { to, when: v } }]); }
+  if (i === 'f-me' || i === 'f-names') return mine([{ kind: 'me', data: { show: $('f-me').value.trim() || '本人', names: C.owners($('f-names').value) } }]);
   if (panel !== 'item') return; const one = (kind, data) => mine([{ kind, item: sel, data }]);
   if (i === 'f-name' && v) one('name', { title: v });
   if (i === 'f-type') one('type', { kind: v, who: $('f-who').value.trim() });
