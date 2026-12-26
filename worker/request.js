@@ -15,5 +15,5 @@ export async function ask(kv, db, a) {
   if (old) { await save(old); return { ok: true, text: `同じ要望は、もう届いています［${old.id}］。増やしていません。` }; }
   if (all.size >= 500) return { ok: false, text: '出していません。要望が500件たまっています。本人に知らせてください。' };
   const at = jst(), r = { id: `${at.slice(0, 10).replaceAll('-', '')}-${print}`, at, kind: a.kind ?? 'want', title, text }; await db.keep(r); await save(r);
-  return { ok: true, text: `要望を出しました［${r.id}］。Claudeが1日1回読み、要るかを検討してから、直すか、理由を付けて断る。結果は、request を引数なしで呼ぶと読める。` };
+  return { ok: true, text: `要望を出しました［${r.id}］。Claudeが週1回（月曜の朝）に1件ずつ読み、要るかを検討してから、直すか、理由を付けて断る。結果は、request を引数なしで呼ぶと読める。` };
 }

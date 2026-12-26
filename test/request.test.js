@@ -34,3 +34,6 @@ test('関門: 鍵、保存、設定、関門そのもの、今ある試験の書
 test('本人が承認した時は、範囲と大きさの関門だけが開く。試験がない変更は承認があっても通らない', () => {
   const big = [{ path: 'worker/index.js', add: 300, del: 20 }, small[1]]; assert.deepEqual(gate(big, { failedBefore: true, approved: true }), []); assert.equal(gate([big[0]], { failedBefore: true, approved: true }).length, 1); assert.equal(gate(big, { failedBefore: false, approved: true }).length, 1);
 });
+test('要望を出した時の返事が、実際に見る回数（週1回）と合っている', async () => {
+  const { text } = await ask(lazy(), shelf(), one); assert.match(text, /週1回（月曜の朝）/); assert.doesNotMatch(text, /1日1回/);
+});
