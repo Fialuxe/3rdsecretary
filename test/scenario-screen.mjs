@@ -459,7 +459,10 @@ try {
       await page.click('.ask summary');
       assert.ok(Math.abs((await top()) - before) < 2, 'ボタンが動いた');
       assert.ok(
-        await page.$eval('.ask', (e) => e.scrollHeight <= e.clientHeight + 1),
+        await page.$eval('.ask', (e) => {
+          const line = e.querySelector('.source p').getBoundingClientRect();
+          return line.bottom <= e.getBoundingClientRect().bottom + 1;
+        }),
         '記録がボタンの下に隠れた',
       );
       const text = await page.innerText('.ask .source');
@@ -468,6 +471,119 @@ try {
       await snap('s-source-open');
       await page.click('.ask-buttons >> text=違う');
       await close();
+    },
+  );
+  await check(
+    '確かめることの入口と中身: 今日の画面から1回で着く。背景が読め、用事と行き先は1回で答えられ、結果が見え、理由を残せ、やめた続きから始まる',
+    async () => {
+      const today = core.getToday();
+      const got = await muse('add', {
+        items: [
+          {
+            title: '旅券を更新する',
+            guess: true,
+            for: '新しい旅券が手元にある',
+            by: core.addDays(today, 3),
+            why: [{day: today, text: '期限が切れると知らせが来た', by: '窓口'}],
+          },
+          {title: '新しい旅券が手元にある', goal: true, guess: true},
+          {title: '写真を撮り直す', guess: true},
+          {title: '印紙を買う', guess: true},
+        ],
+      });
+      assert.ok(got.ok, got.text);
+      await page.reload({waitUntil: 'domcontentloaded'});
+      await page.click('nav [data-tab=todo]');
+      // 電池を買うが、前から1件残っている
+      const entry = page.locator('.ask-entry');
+      await entry.filter({hasText: '確かめること 4件'}).waitFor();
+      assert.match(await entry.innerText(), /今日に/);
+      await snap('s-ask-entry');
+      await entry.click();
+      const title = () => page.innerText('#panel-title');
+      const card = () => page.innerText('.ask');
+      assert.equal(await title(), '1 / 4');
+      await page.click('.ask-buttons >> text=あとで');
+      assert.equal(await title(), '2 / 4');
+      assert.match(await card(), /期限が切れると知らせが来た/);
+      assert.match(await card(), /窓口/);
+      assert.match(await card(), /あと3日/);
+      assert.deepEqual(await page.locator('.ask-spot li').allInnerTexts(), [
+        '旅券を更新する',
+        '新しい旅券が手元にある',
+      ]);
+      await snap('s-ask-pair');
+      await page.click('.ask-more >> text=前へ');
+      assert.equal(await title(), '1 / 4');
+      await page.click('.ask-buttons >> text=あとで');
+      // やめて開き直しても、続きから
+      await close();
+      await page.reload({waitUntil: 'domcontentloaded'});
+      await entry.click();
+      assert.equal(await title(), '2 / 4');
+      await page.click('.ask-buttons >> text=そう');
+      assert.match(
+        await page.innerText('.ask-last'),
+        /「旅券を更新する」.*「新しい旅券が手元にある」と一緒に入れました/,
+      );
+      assert.equal(await title(), '3 / 4');
+      await snap('s-ask-after');
+      await until(
+        async () =>
+          !!(await find('旅券を更新する')) &&
+          !!(await find('新しい旅券が手元にある')),
+        '対で入らない',
+      );
+      await page.click('.ask-last >> text=戻す');
+      assert.equal(await title(), '2 / 4');
+      await page.click('.ask-buttons >> text=そう');
+      await page.click('.ask-buttons >> text=違う');
+      await page.fill('#ask-why', '去年の写真が使える');
+      await page.press('#ask-why', 'Enter');
+      assert.match(await page.innerText('.ask-last'), /理由を残しました/);
+      assert.equal(await title(), '4 / 4');
+      await page.click('.ask-buttons >> text=違う');
+      await close();
+      await page.waitForSelector('#ask-button >> text=1件');
+      await until(
+        async () =>
+          !(await find('写真を撮り直す')) && !!(await find('旅券を更新する')),
+        '答えが残らない',
+      );
+      const read = await muse('add', {
+        items: [{title: '写真を撮り直す', guess: true}],
+      });
+      assert.match(read.text, /去年の写真が使える/);
+      assert.ok((await muse('undo', {})).ok);
+    },
+  );
+  await check(
+    '確かめることをまとめて: 同じ記録から出たものは、並べて見て1回で答えられ、1回で戻せる',
+    async () => {
+      const titles = ['封筒を買う', '切手を買う', '宛名を書く'];
+      const made = await change(
+        titles.map((title) => ({what: 'make', title, owner: '本人'})),
+        {certainty: 'guess', source: {type: 'mail', ref: '同窓会の案内'}},
+      );
+      assert.ok(made.ok, made.text);
+      await page.reload({waitUntil: 'domcontentloaded'});
+      await page.click('#ask-button');
+      await page.click('.ask-buttons >> text=あとで');
+      await page.click('.ask-more >> text=同じ記録の3件');
+      assert.deepEqual(
+        await page.locator('.ask-list b').allInnerTexts(),
+        titles,
+      );
+      await snap('s-ask-group');
+      await page.click('.ask-buttons >> text=全部、そう');
+      assert.match(await page.innerText('.ask-last'), /3件を入れました/);
+      await until(async () => !!(await find('宛名を書く')), '入らない');
+      await page.click('.ask-last >> text=戻す');
+      await until(async () => !(await find('封筒を買う')), '戻らない');
+      await page.click('.ask-more >> text=同じ記録の3件');
+      await page.click('.ask-buttons >> text=全部違う');
+      await close();
+      await page.waitForSelector('#ask-button >> text=1件');
     },
   );
   await check(

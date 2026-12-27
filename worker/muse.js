@@ -443,8 +443,16 @@ function listSections(state, summary, scope) {
       'ask',
       '確かめること（推測。状態には入っていない）',
       summary.asks,
-      (e) =>
-        `${e.kind === 'make' ? '' : `${getTitle(state, e)}: `}${say(state, e)}（${formatSource(e)}）［推測 ${e.id}］`,
+      (e) => {
+        const {goal, parts} = core.readQuestion(state, e);
+        const together = [
+          goal && `対のゴール「${goal.data.title}」`,
+          ...parts.filter((x) => x.kind !== 'link').map((x) => say(state, x)),
+        ].filter(Boolean);
+        const isLone =
+          e.data.kind === 'goal' && !parts.some((x) => x.kind === 'link');
+        return `${e.kind === 'make' ? '' : `${getTitle(state, e)}: `}${say(state, e)}（${formatSource(e)}）［推測 ${e.id}］${together.length ? `。1回の答えで一緒に決まる: ${together.join('、')}` : ''}${isLone ? `。${LONE_GOAL_HINT}` : ''}`;
+      },
       10,
     ],
     [
@@ -552,6 +560,8 @@ const renderNameWarning = (state) => {
     : '';
 };
 /** 背景のない推測について、Museに伝える文。 */
+const LONE_GOAL_HINT =
+  '用事とつながっていない。本人に別々に2回答えさせないよう、change の link を certainty: guess で、用事からこのゴールへ引く';
 const WHY_HINT =
   '背景（why）がない。なぜ聞くのかが、本人に分からない。起きた事実を、日付と一緒に足す';
 /**
@@ -613,6 +623,19 @@ function resolveItem(state, reference) {
           : `「${reference}」が見つかりません。look の find で探してください。`,
       };
 }
+/**
+ * まだ本人が答えていない推測の項目を、番号か名前で探す。
+ * @param {!core.State} state
+ * @param {*} reference
+ * @return {!core.LedgerEvent|undefined}
+ */
+const findAsked = (state, reference) =>
+  core.findGuessedItem(state, reference) ??
+  state.guesses.find(
+    (e) =>
+      e.kind === 'make' &&
+      [e.id, e.data.title, e.data.as].includes(String(reference).trim()),
+  );
 
 /**
  * 今の状態を文章で返す。
@@ -893,7 +916,10 @@ function parseEvents(state, list) {
   const ref = (v) =>
     typeof made.get(v) === 'string'
       ? {id: made.get(v)}
-      : ((p) => (p.node ? {id: p.node.id} : p))(resolveItem(state, v));
+      : ((p) => {
+          const id = p.node?.id ?? findAsked(state, v)?.item;
+          return id ? {id} : p;
+        })(resolveItem(state, v));
   for (const [index, x] of list.entries()) {
     // 作る時に日付も書いてくることがある。黙って捨てずに、締切や決まった日として積む
     if (x.what === 'make' && /^\d{4}-\d/.test(x.by ?? '')) {
@@ -1005,6 +1031,9 @@ function parseEvents(state, list) {
     if (x.what === 'settle') {
       data.of = x.of;
       data.ok = x.ok;
+      if (x.ok === false && x.text) {
+        data.why = x.text;
+      }
       operation.item = state.guesses.find((e) => e.id === x.of)?.item ?? null;
     }
     if (x.what === 'void') {
@@ -1332,6 +1361,18 @@ export function add(events, state, request, now = Date.now()) {
         `- 「${title}」は、本人が${core.formatMonthDay(old.event.happened)}に消したものと同じ名前です。本人が今また言ったのでなければ undo してください。`,
       );
     }
+    const refused = state.all.findLast(
+      (e) =>
+        e.kind === 'settle' &&
+        !e.data.ok &&
+        !state.dead.has(e.id) &&
+        toTitleKey(makeOf(state, e.item) ?? '') === key,
+    );
+    if (refused) {
+      notes.push(
+        `- 「${title}」は、本人が${core.formatMonthDay(refused.happened)}に「違う」と答えたものと同じ名前です${refused.data.why ? `（理由: ${refused.data.why}）` : ''}。本人が今また言ったのでなければ undo してください。`,
+      );
+    }
     known.set(key, title);
     const written = String(x.who ?? '').trim();
     // 前からある人なら、書き方をそろえる。同じ人が2人に分かれない
@@ -1381,13 +1422,17 @@ export function add(events, state, request, now = Date.now()) {
         drafts.get(toTitleKey(name)) ?? {
           item: name,
           node: resolveItem(state, name).node,
+          isGuess: !resolveItem(state, name).node && !!findAsked(state, name),
         },
     );
-    // 本人がまだ答えていない項目には、つなげない
     if (start.isGuess || end.isGuess || isGuess) {
-      notes.push(
-        `- 「${from}」と「${to}」は、まだつないでいません。推測に本人が答えたら、change の link でつないでください。`,
-      );
+      // 推測どうしのつながりも推測として残す。項目への答えで、一緒に決まる
+      list.push({
+        what: 'link',
+        item: start.item,
+        to: end.item,
+        certainty: 'guess',
+      });
     } else if (
       !state.links.some(
         (l) => l.from === start.node?.id && l.to === end.node?.id,
@@ -1450,7 +1495,7 @@ export function add(events, state, request, now = Date.now()) {
       `足しました（${made.length}件）。違っていたら undo に batch: "${result.save[0].batch}"。`,
       ...lines,
       ...result.save
-        .filter((e) => e.kind === 'link')
+        .filter((e) => e.kind === 'link' && e.certainty !== 'guess')
         .map((e) => {
           const next = core.buildState([...events, ...result.save]);
           return `- つないだ: 「${getTitle(next, e)}」→「${find(next, e.data.to).title}」`;

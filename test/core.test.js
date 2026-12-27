@@ -2087,3 +2087,117 @@ test('背景: まだ書かれていない項目には、足した時の言葉を
     ['「傘が壊れたから買わないと」', '本人', false],
   );
 });
+test('確かめること: 用事とゴールの推測は対で1件になり、「そう」1回で、両方と締切とつながりが入る', () => {
+  const add1 = (state, items) => add(state.all, state, {items}, TEST_NOW);
+  const got = add1(core.buildState([]), [
+    {
+      title: '申請書を書く',
+      guess: true,
+      for: '申請が通っている',
+      by: '2027-01-20',
+    },
+    {title: '申請が通っている', goal: true, guess: true, by: '2027-02-10'},
+    {title: '傘を買う', guess: true},
+  ]);
+  assert.ok(got.ok, got.text);
+  const state = core.buildState(got.save);
+  const {asks} = core.buildView(state, TEST_DAY);
+  assert.deepEqual(
+    asks.map((e) => e.data.title),
+    ['申請書を書く', '傘を買う'],
+  );
+  assert.equal(
+    core.readQuestion(state, asks[0]).goal.data.title,
+    '申請が通っている',
+  );
+  // Museにも1件として見える
+  const seen = look(state, {}, TEST_NOW).text;
+  assert.match(seen, /申請書を書く.*対のゴール「申請が通っている」/);
+  const answer = (from, guessId, isYes, more = {}) =>
+    core.addEvents(
+      from.all,
+      [{kind: 'settle', item: null, data: {of: guessId, ok: isYes, ...more}}],
+      {
+        by: '本人',
+        certainty: 'said',
+        source: {type: 'screen', ref: '画面操作'},
+        happened: TEST_DAY,
+      },
+      {now: TEST_NOW, start: from},
+    );
+  const yes = answer(state, asks[0].id, true).state;
+  const find = (s, title) => s.nodes.find((n) => n.title === title);
+  const [task, goal] = ['申請書を書く', '申請が通っている'].map((t) =>
+    find(yes, t),
+  );
+  assert.deepEqual([task.by, goal.by], ['2027-01-20', '2027-02-10']);
+  assert.deepEqual(
+    core.listBefore(yes, goal).map((n) => n.id),
+    [task.id],
+  );
+  assert.equal(yes.guesses.length, 1);
+  // 違えば両方なくなる。理由は、答えた後から足せて、Museに伝わる
+  const denied = answer(state, asks[0].id, false).state;
+  assert.equal(denied.nodes.length, 0);
+  assert.equal(denied.guesses.length, 1);
+  const told = answer(denied, asks[0].id, false, {why: '別の人が出した'});
+  assert.ok(told.ok, told.message);
+  assert.equal(told.state.guesses.length, 1);
+  assert.match(
+    add1(told.state, [{title: '申請書を書く', guess: true}]).text,
+    /「違う」と答えた.*別の人が出した/,
+  );
+  // 用事だけ合っている時は、ゴールを先に違うと答える
+  const only = answer(
+    answer(state, core.readQuestion(state, asks[0]).goal.id, false).state,
+    asks[0].id,
+    true,
+  ).state;
+  assert.deepEqual(
+    only.nodes.map((n) => n.title),
+    ['申請書を書く'],
+  );
+});
+test('確かめること: 線のない古い推測も、一緒に積まれた用事1つとゴール1つなら対になる。Museは後からもつなげる', () => {
+  const guess = (from, events) =>
+    change(
+      from.all,
+      from,
+      {
+        events,
+        source: {type: 'chat', ref: '試験の会話'},
+        certainty: 'guess',
+        happened: TEST_DAY,
+        seen: from.seq,
+      },
+      TEST_NOW,
+    );
+  const make = (title, kind = 'task') => ({what: 'make', title, kind});
+  const pair = core.buildState(
+    guess(core.buildState([]), [
+      make('図を描く'),
+      make('図が揃っている', 'goal'),
+    ]).save,
+  );
+  assert.equal(core.buildView(pair, TEST_DAY).asks.length, 1);
+  assert.ok(core.readQuestion(pair, pair.guesses[0]).link);
+  // 3件一緒だと、どれとどれが対か決めつけない
+  const many = core.buildState(
+    guess(core.buildState([]), [
+      make('図を描く'),
+      make('表を作る'),
+      make('図が揃っている', 'goal'),
+    ]).save,
+  );
+  assert.equal(core.buildView(many, TEST_DAY).asks.length, 3);
+  assert.match(look(many, {}, TEST_NOW).text, /用事とつながっていない/);
+  const linked = guess(many, [
+    {what: 'link', item: '図を描く', to: '図が揃っている'},
+  ]);
+  assert.ok(linked.ok, linked.text);
+  const next = core.buildState([...many.all, ...linked.save]);
+  assert.deepEqual(
+    core.buildView(next, TEST_DAY).asks.map((e) => e.data.title),
+    ['図を描く', '表を作る'],
+  );
+});

@@ -3676,8 +3676,14 @@ function renderVanished() {
       : '<p class="muted">ありません</p>',
   ];
 }
-/** 確かめることを、1件ずつ見ている時の並びと、今の位置。 */
-let asking = {ids: [], at: 0, later: 0};
+/**
+ * 確かめることを、1件ずつ見ている時の並びと、今の位置。中断しても、この端末に残る。
+ * last は直前の答え、group はまとめて答える画面かどうか。
+ */
+let asking = {ids: [], at: 0, last: null, group: false};
+const findQuestion = (id) => view.asks.find((e) => e.id === id);
+const keepAsking = () =>
+  localStore.set('asking', {ids: asking.ids, at: asking.at});
 /** 確かめることの件数を、どの画面でも上に出す。 */
 function renderAskButton() {
   const count = view.asks.length;
@@ -3688,35 +3694,298 @@ function renderAskButton() {
     getElement('ask-slot').innerHTML = html;
   }
 }
-/** 確かめることを、初めの1件から出す。 */
+/**
+ * 問いに出てくる項目と日付を集める。
+ * @param {!core.LedgerEvent} event
+ */
+function readAsk(event) {
+  const question = core.readQuestion(state, event);
+  const all = [event, ...question.parts];
+  const ids = new Set(
+    [...all, question.goal].flatMap((e) => (e ? [e.item, e.data.to] : [])),
+  );
+  const dates = all
+    .flatMap((e) =>
+      e.kind === 'by' ? [e.data.day] : e.kind === 'on' ? e.data.days : [],
+    )
+    .filter(Boolean)
+    .sort();
+  const node = core.findItem(state, event.item);
+  const due = node && core.findNearestDue(state, node, view.day);
+  return {...question, ids, date: dates[0] ?? due?.date ?? ''};
+}
+/**
+ * 今日の画面の入口。件数と、今日やることに関わるかを1行で言う。
+ * @return {string} 確かめることがなければ空。
+ */
+function renderAskEntry() {
+  if (!view.asks.length) {
+    return '';
+  }
+  const today = new Set(sortByUrgency(view).today.map((x) => x.node.id));
+  const near = view.asks.filter((event) => {
+    const {ids, date} = readAsk(event);
+    return (
+      [...ids].some((id) => today.has(id)) ||
+      (date && date.slice(0, 10) === view.day)
+    );
+  }).length;
+  return `<button class="ask-entry" data-action="ask-open"><b>確かめること ${view.asks.length}件</b><small>${near ? `今日に関わるのは${near}件` : '今日には関わらない'}</small></button>`;
+}
+/** 確かめることを、前にやめた続きから出す。続きがなければ、初めの1件から。 */
 function startAsking() {
-  asking = {ids: view.asks.map((e) => e.id), at: 0, later: 0};
+  const open = view.asks.map((e) => e.id);
+  const kept = localStore.get('asking');
+  const goesOn = kept?.ids?.slice(kept.at).some((id) => open.includes(id));
+  asking = {
+    ids: goesOn
+      ? [...kept.ids, ...open.filter((id) => !kept.ids.includes(id))]
+      : open,
+    at: goesOn ? kept.at : 0,
+    last: null,
+    group: false,
+  };
   openPanel('ask');
+}
+/**
+ * まだ答えていない問いを、今の所から前か先へ探す。
+ * @param {number} step 1 か -1。
+ * @return {number} なければ -1。
+ */
+function findAskBeside(step) {
+  let at = asking.at + step;
+  while (at >= 0 && at < asking.ids.length && !findQuestion(asking.ids[at])) {
+    at += step;
+  }
+  return at < asking.ids.length ? at : -1;
+}
+/**
+ * 同じ記録から出た、同じ種類の問い。
+ * @param {!core.LedgerEvent} event
+ * @return {!Array<!core.LedgerEvent>}
+ */
+const listSameAsks = (event) =>
+  view.asks.filter(
+    (e) =>
+      e.kind === event.kind &&
+      e.source.type === event.source.type &&
+      e.source.ref === event.source.ref,
+  );
+const getAskTitle = (e) =>
+  e.kind === 'make'
+    ? core.unifyNames(state.names, e.data.title)
+    : core.getTitle(state, e.item);
+/**
+ * 「そう」と答えた時に、川のどこへ入るか。上が先にやること、下が行き先。
+ * @param {!core.LedgerEvent} event
+ * @return {{before: !Array<string>, after: string, goal: string}}
+ */
+function findAskSpot(event) {
+  const {goal, parts, link} = readAsk(event);
+  const {item} = event;
+  const wires = [
+    ...state.links,
+    ...parts
+      .filter((e) => e.kind === 'link')
+      .map((e) => ({from: e.item, to: e.data.to})),
+    ...(link ? [link] : []),
+    ...(event.kind === 'link' ? [{from: item, to: event.data.to}] : []),
+  ];
+  const nameOf = (id) =>
+    core.getTitle(state, id) ||
+    (core.findGuessedItem(state, id)?.data.title ?? '');
+  const into =
+    wires.find((l) => l.from === item && l.to !== goal?.item)?.to ??
+    (event.kind === 'make' ? event.data.in : null);
+  const lastId = goal?.item ?? river.pools.get(into ?? item)?.goal;
+  return {
+    before: [
+      ...new Set(wires.filter((l) => l.to === item).map((l) => nameOf(l.from))),
+    ].filter(Boolean),
+    after: into && into !== lastId ? nameOf(into) : '',
+    goal: lastId && lastId !== item ? nameOf(lastId) : '',
+  };
+}
+/**
+ * 川のどこへ入るかを、上から下への小さな流れで描く。
+ * @param {!core.LedgerEvent} event
+ * @return {string}
+ */
+function renderAskSpot(event) {
+  const {before, after, goal} = findAskSpot(event);
+  const row = (kind, text) =>
+    text ? `<li class="is-${kind}">${escapeHtml(text)}</li>` : '';
+  const isAlone = !before.length && !after && !goal;
+  const first =
+    before.length > 1
+      ? `${before[0]}、ほか${before.length - 1}件`
+      : (before[0] ?? '');
+  return `<ol class="ask-spot" aria-label="川のどこに入るか。上が先、下が行き先">${row('before', first)}${row('self', getAskTitle(event))}${row('after', after)}${row('goal', goal)}</ol>${isAlone && event.kind === 'make' ? `<p class="muted">${event.data.kind === 'goal' ? 'まだ、手前の用事がつながっていません。' : 'ほかとつながらない、1つの水たまりとして入ります。'}</p>` : ''}`;
+}
+/**
+ * 答えた結果を1行にする。
+ * @param {!core.LedgerEvent} event
+ * @param {boolean} isYes
+ * @return {string}
+ */
+function describeAnswer(event, isYes) {
+  const title = `「${getAskTitle(event)}」`;
+  if (event.kind !== 'make') {
+    return isYes
+      ? `${title}を直しました: ${core.describeEvent(state, event)}`
+      : `${title}は、今のままにしました。`;
+  }
+  const {goal} = core.readQuestion(state, event);
+  return isYes
+    ? `${title}を${goal ? `、行き先「${goal.data.title}」と一緒に` : ''}入れました。`
+    : `${title}${goal ? `と行き先「${goal.data.title}」` : ''}は入れません。`;
+}
+/** 直前の答え。何が起きたかを言い、理由を残すか、戻せる。 */
+function renderLastAnswer() {
+  const {last} = asking;
+  if (!last) {
+    return '';
+  }
+  return `<div class="ask-last" role="status"><p>${escapeHtml(last.text)}</p>${last.of ? '<form id="ask-why-form"><input id="ask-why" maxlength="200" autocomplete="off" enterkeyhint="done" aria-label="違う理由" placeholder="理由を残す（書かなくてもよい）"><button>残す</button></form>' : ''}${renderButton('ask-undo', '戻す')}</div>`;
+}
+/**
+ * 同じ記録から出たものを、1つの答えで済ませる画面。
+ * @param {!core.LedgerEvent} event
+ * @return {!Array<string>} 題とHTML。
+ */
+function renderAskGroup(event) {
+  const same = listSameAsks(event);
+  return [
+    `同じ記録の${same.length}件`,
+    `<div class="ask"><ul class="ask-list">${same
+      .map((e) => {
+        const {goal} = core.readQuestion(state, e);
+        const why = core.listBackground(state, e.item).at(-1)?.text;
+        return `<li><b>${escapeHtml(getAskTitle(e))}</b>${e.kind === 'make' ? '' : `<p>${escapeHtml(core.describeEvent(state, e))}</p>`}${goal ? `<p>行き先 ${escapeHtml(goal.data.title)}</p>` : ''}${why ? `<small>${escapeHtml(why)}</small>` : ''}</li>`;
+      })
+      .join(
+        '',
+      )}</ul>${renderSource(event)}</div><div class="ask-buttons">${renderButton('ask-all:1', '全部、そう', 'primary')}${renderButton('ask-all:', '全部違う')}${renderButton('ask-group:', '1件ずつ')}</div>`,
+  ];
 }
 /**
  * 確かめることを1件だけ出す画面を作る。
  * @return {!Array<string>} 題とHTML。
  */
 function renderAsk() {
-  const event = view.asks.find((e) => e.id === asking.ids[asking.at]);
+  let event = findQuestion(asking.ids[asking.at]);
   if (!event && asking.at < asking.ids.length) {
     // ほかの所で答えが済んだもの
-    asking.at++;
-    return renderAsk();
+    const next = findAskBeside(1);
+    asking.at = next < 0 ? asking.ids.length : next;
+    event = findQuestion(asking.ids[asking.at]);
   }
+  keepAsking();
   if (!event) {
     const left = view.asks.length;
     return [
       left ? 'ひと回りしました' : '全部終わりました',
-      `${left ? `<p>あとで見るもの ${left}件</p>` : ''}<div class="ask-buttons">${left ? renderButton('ask-open', 'もう一度見る') : ''}${renderButton('ask-close', '閉じる', 'primary')}</div>`,
+      `${renderLastAnswer()}${left ? `<p>あとで見るもの ${left}件</p>` : ''}<div class="ask-buttons">${left ? renderButton('ask-open', 'もう一度見る') : ''}${renderButton('ask-close', '閉じる', 'primary')}</div>`,
     ];
   }
-  const node = core.findItem(state, event.item);
+  if (asking.group) {
+    return renderAskGroup(event);
+  }
+  const {goal, parts, date} = readAsk(event);
+  const isMake = event.kind === 'make';
+  const days = date ? core.countDaysBetween(view.day, date.slice(0, 10)) : null;
+  const age = core.countDaysBetween(event.happened.slice(0, 10), view.day);
+  const same = listSameAsks(event).length;
+  const facts = [
+    `${formatHappened(event)}の推測${age >= 7 ? `（${age}日前）` : ''}`,
+    ...parts
+      .filter((e) => e.kind !== 'link' && e.item === event.item)
+      .map((e) =>
+        e.kind === 'by'
+          ? `${core.formatDateTime(e.data.day)}まで`
+          : core.formatDates(e.data.days),
+      ),
+    days !== null && days >= 0 && days <= 7
+      ? days
+        ? `あと${days}日`
+        : '今日'
+      : '',
+  ].filter(Boolean);
+  const what = !isMake
+    ? `${core.describeEvent(state, event)}。合っていますか？`
+    : goal
+      ? 'この用事と、その行き先は合っていますか？'
+      : event.data.kind === 'goal'
+        ? 'この行き先は合っていますか？'
+        : 'これはありますか？';
   return [
     `${asking.at + 1} / ${asking.ids.length}`,
-    `<div class="ask"><h3>${escapeHtml(event.kind === 'make' ? core.unifyNames(state.names, event.data.title) : node.title)}</h3><p class="ask-what">${escapeHtml(event.kind === 'make' ? 'これはありますか？' : `${core.describeEvent(state, event)}。合っていますか？`)}</p>${renderSource(event)}</div><div class="ask-buttons">${renderButton(`ask-yes:${event.id}`, 'そう', 'primary')}${renderButton(`ask-no:${event.id}`, '違う')}${renderButton('ask-later', 'あとで')}</div>`,
+    `${renderLastAnswer()}<div class="ask"><p class="ask-when">${escapeHtml(facts.join('・'))}</p><h3>${escapeHtml(getAskTitle(event))}</h3>${goal ? `<p class="ask-goal">行き先 <b>${escapeHtml(goal.data.title)}</b></p>` : ''}<p class="ask-what">${escapeHtml(what)}</p><section class="why"><h4>なぜ聞くのか</h4>${renderBackground(event.item) || '<p class="muted">背景は、まだ書かれていません。</p>'}${renderSource(event)}</section><h4>「そう」なら、川のここに入る</h4>${renderAskSpot(event)}</div><div class="ask-buttons">${renderButton(`ask-yes:${event.id}`, 'そう', 'primary')}${renderButton(`ask-no:${event.id}`, '違う')}${renderButton('ask-later', 'あとで')}</div><div class="ask-more"><button data-action="ask-back" ${findAskBeside(-1) < 0 ? 'disabled' : ''}>前へ</button>${goal ? renderButton(`ask-part:${event.id}`, '用事だけ、そう') : ''}${same > 1 ? renderButton('ask-group:1', `同じ記録の${same}件`) : ''}</div>`,
   ];
 }
+/**
+ * 問いに答え、次の1件へ進む。
+ * @param {!Array<!core.LedgerEvent>} events
+ * @param {boolean} isYes
+ * @param {string=} text 結果の言い方。なければ1件目から作る。
+ * @param {!Array<*>=} first 先に積む出来事。
+ */
+function answerAsks(events, isYes, text = '', first = []) {
+  const said = text || describeAnswer(events[0], isYes);
+  const from = asking.at;
+  const done = record([
+    ...first,
+    ...events.map((e) => ({
+      kind: 'settle',
+      item: e.item,
+      data: {of: e.id, ok: isYes},
+    })),
+  ]);
+  if (done) {
+    asking = {
+      ...asking,
+      group: false,
+      last: {
+        text: said,
+        ids: events.map((e) => e.id),
+        from,
+        of: !isYes && events.length === 1 ? events[0].id : '',
+      },
+    };
+  }
+  renderPanel();
+}
+/** 直前の答えを、理由ごと戻して、その問いへ帰る。 */
+function undoAnswer() {
+  const {ids, from} = asking.last;
+  const batches = new Set(
+    state.all
+      .filter(
+        (e) =>
+          e.kind === 'settle' &&
+          ids.includes(e.data.of) &&
+          !state.dead.has(e.id),
+      )
+      .map((e) => e.batch),
+  );
+  const events = state.all.filter(
+    (e) => batches.has(e.batch) && !state.dead.has(e.id),
+  );
+  if (record([{kind: 'void', data: {ids: events.map((e) => e.id)}}])) {
+    asking = {...asking, at: from, last: null};
+  }
+  renderPanel();
+}
+// 開いた記録が、下に留めたボタンの陰に隠れないようにする
+getElement('panel-body').addEventListener(
+  'toggle',
+  (event) => {
+    if (panel === 'ask' && event.target.open) {
+      event.target.scrollIntoView({block: 'start'});
+    }
+  },
+  true,
+);
 getElement('ask-slot').onclick = (e) =>
   e.target.closest('button') && startAsking();
 /**
@@ -4213,10 +4482,11 @@ function renderFinished() {
 }
 /**
  * 今日の日付と、見え方を変えるボタン。溢れた時に探さずに済むよう、いつも同じ一番上に置く。
+ * @param {string=} entry 下の段に置く、確かめることの入口。
  * @return {string}
  */
-const renderToday = () =>
-  `<div class="falls"><b>今日は ${core.formatMonthDay(view.day)}（${'日月火水木金土'[new Date(view.day).getUTCDay()]}）</b>${renderButton(`ease:${state.ease.on ? '' : 1}`, state.ease.on ? '全部見る' : '1つずつ見る')}</div>`;
+const renderToday = (entry = '') =>
+  `<div class="falls"><b>今日は ${core.formatMonthDay(view.day)}（${'日月火水木金土'[new Date(view.day).getUTCDay()]}）</b>${renderButton(`ease:${state.ease.on ? '' : 1}`, state.ease.on ? '全部見る' : '1つずつ見る')}${entry}</div>`;
 /**
  * 1件だけを見せる画面を作る。隠したものの数を言い、消えていないと分かるようにする。
  * @return {string}
@@ -4267,7 +4537,7 @@ function renderTodo() {
   }
   return [
     '',
-    `${renderToday()}${renderDraft()}${renderThreeColumns(view)}${view.theirs.length ? renderFold('theirs', `ほかの人の番 ${view.theirs.length}件`, view.theirs.map(renderTheirs).join('')) : ''}${view.unset.length ? renderFold('unset', `担当が決まっていない ${view.unset.length}件`, view.unset.map((x) => renderItemRow(x.node, x.why)).join('')) : ''}${renderFinished()}`,
+    `${renderToday(renderAskEntry())}${renderDraft()}${renderThreeColumns(view)}${view.theirs.length ? renderFold('theirs', `ほかの人の番 ${view.theirs.length}件`, view.theirs.map(renderTheirs).join('')) : ''}${view.unset.length ? renderFold('unset', `担当が決まっていない ${view.unset.length}件`, view.unset.map((x) => renderItemRow(x.node, x.why)).join('')) : ''}${renderFinished()}`,
   ];
 }
 /**
@@ -4955,22 +5225,43 @@ for (const id of ['panel-body', 'page', 'path', 'found', 'map-bar']) {
       closePanel();
     } else if (actionName === 'ask-later') {
       asking.at++;
+      asking.last = null;
+      renderPanel();
+    } else if (actionName === 'ask-back') {
+      asking.at = Math.max(0, findAskBeside(-1));
+      asking.last = null;
       renderPanel();
     } else if (actionName === 'ask-yes' || actionName === 'ask-no') {
-      const guess = state.guesses.find((g) => g.id === argument);
-      asking.at++;
-      if (
-        !record([
-          {
-            kind: 'settle',
-            item: guess?.item,
-            data: {of: argument, ok: actionName === 'ask-yes'},
-          },
-        ])
-      ) {
-        asking.at--;
+      const guess = findQuestion(argument);
+      if (guess) {
+        answerAsks([guess], actionName === 'ask-yes');
       }
+    } else if (actionName === 'ask-part') {
+      const guess = findQuestion(argument);
+      const goal = guess && core.readQuestion(state, guess).goal;
+      if (goal) {
+        answerAsks(
+          [guess],
+          true,
+          `「${getAskTitle(guess)}」だけを入れました。行き先は入れません。`,
+          [{kind: 'settle', item: goal.item, data: {of: goal.id, ok: false}}],
+        );
+      }
+    } else if (actionName === 'ask-group') {
+      asking.group = !!argument;
+      asking.last = null;
       renderPanel();
+    } else if (actionName === 'ask-all') {
+      const same = listSameAsks(findQuestion(asking.ids[asking.at]));
+      answerAsks(
+        same,
+        !!argument,
+        argument
+          ? `${same.length}件を入れました。`
+          : `${same.length}件とも、入れません。`,
+      );
+    } else if (actionName === 'ask-undo') {
+      undoAnswer();
     } else if (actionName === 'not-person') {
       notPeople.add(toPersonKey(argument));
       localStore.set('not-people', [...notPeople]);
@@ -5225,6 +5516,23 @@ getElement('panel-body').addEventListener('submit', (event) => {
       closePanel();
       centerOn(toSpotId('near', toPersonKey(name)));
     }
+    return;
+  }
+  if (event.target.id === 'ask-why-form') {
+    const why = getElement('ask-why').value.trim();
+    const askedId = asking.last.of;
+    const item = state.all.find((e) => e.id === askedId)?.item;
+    if (
+      why &&
+      record([{kind: 'settle', item, data: {of: askedId, ok: false, why}}])
+    ) {
+      asking.last = {
+        ...asking.last,
+        text: `理由を残しました: ${why}`,
+        of: '',
+      };
+    }
+    renderPanel();
     return;
   }
   if (event.target.id === 'why-form') {

@@ -676,11 +676,21 @@ export function buildState(events) {
     ),
     guesses: [],
   });
+  const isOpenGuess = (e) => e.certainty === 'guess' && !settled.has(e.id);
+  // まだ推測の項目に付いた、締切やつながりの推測もある
+  const known = new Set([
+    ...has,
+    ...live
+      .filter((e) => e.kind === 'make' && isOpenGuess(e))
+      .map((e) => e.item),
+  ]);
   state.guesses = live.filter(
     (event) =>
-      event.certainty === 'guess' &&
-      !settled.has(event.id) &&
-      (event.kind === 'make' ? !byId.has(event.item) : has.has(event.item)) &&
+      isOpenGuess(event) &&
+      (event.kind === 'make'
+        ? !byId.has(event.item)
+        : known.has(event.item) &&
+          (event.kind !== 'link' || known.has(event.data.to))) &&
       !real.some(
         (r) =>
           r.item === event.item &&
@@ -690,6 +700,80 @@ export function buildState(events) {
       ),
   );
   return state;
+}
+/**
+ * まだ答えていない、項目そのものの推測。
+ * @param {!State} state
+ * @param {?string} id
+ * @return {!LedgerEvent|undefined}
+ */
+export const findGuessedItem = (state, id) =>
+  state.guesses.find((e) => e.kind === 'make' && e.item === id);
+/**
+ * 1回の答えで一緒に決まる推測をまとめる。用事と、それが行き着くゴールは対で聞く。
+ * @param {!State} state
+ * @param {!LedgerEvent} event 聞くことの中心の推測。
+ * @return {{goal: (!LedgerEvent|undefined), parts: !Array<!LedgerEvent>, link: (?{from: string, to: string})}}
+ *     link は、台帳に線がなくても、対と読んだ時のつながり。
+ */
+export function readQuestion(state, event) {
+  if (event.kind !== 'make') {
+    return {goal: undefined, parts: [], link: null};
+  }
+  const isGoalGuess = (e) => e?.data.kind === 'goal';
+  const wires = state.guesses.filter((e) => e.kind === 'link');
+  let goal;
+  let link = null;
+  if (!isGoalGuess(event)) {
+    goal = wires
+      .filter((e) => e.item === event.item)
+      .map((e) => findGuessedItem(state, e.data.to))
+      .find(isGoalGuess);
+    // 線のない古い推測。一緒に積まれたのが用事1つとゴール1つだけなら、対と読む
+    const twins = state.all.filter(
+      (e) =>
+        e.batch === event.batch &&
+        e.kind === 'make' &&
+        e.certainty === 'guess' &&
+        !state.dead.has(e.id),
+    );
+    const other = twins.find((e) => e !== event);
+    if (
+      !goal &&
+      twins.length === 2 &&
+      isGoalGuess(other) &&
+      findGuessedItem(state, other.item) &&
+      !wires.some((e) => [event.item, other.item].includes(e.item)) &&
+      !wires.some((e) => e.data.to === other.item)
+    ) {
+      goal = other;
+      link = {from: event.item, to: other.item};
+    }
+  }
+  const own = new Set([event.item, ...(goal ? [goal.item] : [])]);
+  const canStand = (id) => own.has(id) || !!findItem(state, id);
+  const parts = state.guesses.filter(
+    (e) =>
+      e.kind !== 'make' &&
+      (own.has(e.item) || own.has(e.data.to)) &&
+      canStand(e.item) &&
+      (e.kind !== 'link' || canStand(e.data.to)),
+  );
+  return {goal, parts, link};
+}
+/**
+ * 本人に聞くこと。ほかの問いと一緒に決まる推測は、別に数えない。
+ * @param {!State} state
+ * @return {!Array<!LedgerEvent>}
+ */
+function listQuestions(state) {
+  const makes = state.guesses.filter((e) => e.kind === 'make');
+  const paired = new Set(makes.map((e) => readQuestion(state, e).goal));
+  return state.guesses.filter((e) =>
+    e.kind === 'make'
+      ? !paired.has(e)
+      : !findGuessedItem(state, e.item) && !findGuessedItem(state, e.data.to),
+  );
 }
 /**
  * 項目の題を返す。消した項目でも分かる。
@@ -1629,7 +1713,7 @@ export function buildView(state, day = getToday(), root = null) {
     habits,
     stale,
     found,
-    asks: state.guesses.filter(
+    asks: listQuestions(state).filter(
       (e) => !scope || scope.has(e.item) || scope.has(e.data.in),
     ),
     check: withStatus('check'),
@@ -2050,7 +2134,9 @@ function describeRaw(state, event) {
     case 'void':
       return `${data.ids.length}件を打ち消した`;
     case 'settle':
-      return data.ok ? '推測は合っていた' : '推測は違っていた';
+      return data.ok
+        ? '推測は合っていた'
+        : `推測は違っていた${data.why ? `。理由: ${data.why}` : ''}`;
     default:
       return EVENT_LABELS[event.kind] ?? event.kind;
   }
@@ -2186,8 +2272,11 @@ const DATA_CHECKS = {
     !(Array.isArray(d.ids) && d.ids.length > 0 && d.ids.every(isId)) &&
     '打ち消す出来事の番号がありません。',
   settle: (d) =>
-    !(isId(d.of) && typeof d.ok === 'boolean') &&
-    'どの推測か、合っていたかがありません。',
+    !(
+      isId(d.of) &&
+      typeof d.ok === 'boolean' &&
+      (d.why === undefined || (!d.ok && isLine(d.why, 200)))
+    ) && 'どの推測か、合っていたかがありません。',
 };
 /**
  * 積めない理由を返す。積めるなら空の文字。
@@ -2259,7 +2348,17 @@ function findProblem(state, operation, certainty, now) {
     return '推測に、推測では答えられません。';
   }
   if (operation.kind === 'settle') {
-    return state.guesses.some((e) => e.id === data.of)
+    // 「違う」の理由は、答えた後からも足せる
+    const isReason =
+      !!data.why &&
+      state.all.some(
+        (e) =>
+          e.kind === 'settle' &&
+          e.data.of === data.of &&
+          !e.data.ok &&
+          !state.dead.has(e.id),
+      );
+    return isReason || state.guesses.some((e) => e.id === data.of)
       ? ''
       : 'その推測は見つからないか、もう答えが出ています。';
   }
@@ -2274,12 +2373,20 @@ function findProblem(state, operation, certainty, now) {
           ? ''
           : '対象の項目が見つかりません。';
   }
+  const asked = node ? undefined : findGuessedItem(state, operation.item);
+  if (certainty === 'guess' && operation.kind === 'link') {
+    const end = findGuessedItem(state, data.to);
+    if ((node && end) || (asked && (end || findItem(state, data.to)))) {
+      return operation.item === data.to ? '自分にはつなげません。' : '';
+    }
+  }
+  // 推測の項目には、日付の推測を付けられる。項目への答えで一緒に決まる
+  if (asked && certainty === 'guess' && ['by', 'on'].includes(operation.kind)) {
+    return '';
+  }
   if (!node) {
-    const g = state.guesses.find(
-      (e) => e.kind === 'make' && e.item === operation.item,
-    );
-    return g
-      ? `「${g.data.title}」はまだ推測で、項目になっていません。本人に確かめて settle で答えてから積んでください。`
+    return asked
+      ? `「${asked.data.title}」はまだ推測で、項目になっていません。本人に確かめて settle で答えてから積んでください。`
       : '対象の項目が見つかりません。';
   }
   if (operation.kind === 'until' && node.kind !== 'wait') {
@@ -2320,6 +2427,59 @@ function findProblem(state, operation, certainty, now) {
   return '';
 }
 /**
+ * 1つの答えを、一緒に決まる推測まで広げる。用事とゴールを2回答えさせない。
+ * @param {!State} state
+ * @param {!LedgerEvent} guess
+ * @param {*} operation settle の出来事。
+ * @return {!Array<*>}
+ */
+function expandAnswer(state, guess, operation) {
+  const {goal, parts, link} = readQuestion(state, guess);
+  const answer = (e, ok) => ({
+    ...operation,
+    item: e.item,
+    data: e === guess ? operation.data : {of: e.id, ok},
+  });
+  if (!operation.data.ok) {
+    // ほかの用事もそのゴールへ向かうなら、ゴールはまだ聞く
+    const isShared = state.guesses.some(
+      (e) =>
+        e.kind === 'link' &&
+        e.data.to === goal?.item &&
+        e.item !== guess.item &&
+        !parts.includes(e),
+    );
+    return [guess, ...(goal && !isShared ? [goal] : [])].map((e) =>
+      answer(e, false),
+    );
+  }
+  const out = [];
+  let next = state;
+  const put = (asked, kind, item, data) => {
+    if (kind === 'link' && findCycle(next, {kind, item, data})) {
+      return asked ? [answer(asked, false)] : [];
+    }
+    const made = {...operation, kind, item, data};
+    next = buildState([
+      ...next.all,
+      {
+        ...made,
+        id: `next-${next.seq + 1}`,
+        seq: next.seq + 1,
+        batch: '',
+        recorded: '',
+        source: guess.source,
+        certainty: 'said',
+      },
+    ]);
+    return asked ? [made, answer(asked, true)] : [made];
+  };
+  for (const e of [guess, ...(goal ? [goal] : []), ...parts]) {
+    out.push(...put(e, e.kind, e.item, e.data));
+  }
+  return link ? [...out, ...put(null, 'link', link.from, {to: link.to})] : out;
+}
+/**
  * 1つの変更に、一緒に起きるはずの出来事を足す。
  * @param {!State} state
  * @param {*} operation
@@ -2335,11 +2495,12 @@ function expandOperation(state, operation, certainty) {
   if (certainty === 'guess') {
     return [operation];
   }
-  if (operation.kind === 'settle' && operation.data.ok) {
+  if (operation.kind === 'settle') {
     const g = state.guesses.find((e) => e.id === operation.data.of);
+    const of = state.all.find((e) => e.id === operation.data.of);
     return g
-      ? [more(g.kind, g.item, g.data), more('settle', g.item, operation.data)]
-      : [operation];
+      ? expandAnswer(state, g, operation)
+      : [{...operation, item: operation.item ?? of?.item ?? null}];
   }
   if (operation.kind === 'drop' && operation.data?.deep && node) {
     return [...getDescendants(state, node.id).reverse(), node].map((k) =>

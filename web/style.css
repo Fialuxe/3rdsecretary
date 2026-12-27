@@ -1586,15 +1586,159 @@ main:has(aside.is-open) .minimap {
   min-height: 24px;
 }
 /* 何件目でも、答えのボタンは同じ所に出す */
-.ask {
-  height: 128px;
-  overflow-y: auto;
+/* 1件ずつ確かめる。答えるボタンは下に留め、間の背景だけを送る。押す所は動かない */
+aside[data-kind='ask'] .panel-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  padding-bottom: 8px;
+  overflow: hidden;
 }
-/* 画面は下に付いているので、上へ伸ばせばボタンは動かない */
-.ask:has(details[open]) {
-  height: auto;
-  min-height: 128px;
-  max-height: 45vh;
+.ask {
+  flex: 1;
+  min-height: 0;
+  margin-bottom: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.ask h4 {
+  margin: 14px 0 4px;
+  color: var(--soft);
+  font-size: 13px;
+  font-weight: 700;
+}
+.ask-when {
+  margin: 0 0 2px;
+  color: var(--soft);
+  font-size: 13px;
+}
+.ask .ask-what,
+.ask-goal {
+  margin: 0;
+}
+.ask .background li {
+  font-size: 17px;
+}
+/* 川のどこに入るか。上が先、下が行き先 */
+.ask-spot {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ask-spot li {
+  position: relative;
+  padding: 5px 0 5px 30px;
+  overflow-wrap: anywhere;
+}
+.ask-spot li::before {
+  position: absolute;
+  top: 9px;
+  left: 5px;
+  z-index: 1;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--box2);
+  content: '';
+}
+.ask-spot li + li::after {
+  position: absolute;
+  top: calc(-100% + 18px);
+  bottom: calc(100% - 14px);
+  left: 10px;
+  width: 4px;
+  background: var(--box2);
+  content: '';
+}
+.ask-spot .is-self {
+  font-weight: 700;
+}
+.ask-spot .is-self::before {
+  background: var(--ai);
+}
+.ask-spot .is-goal {
+  font-weight: 700;
+}
+.ask-spot .is-goal::before {
+  left: 0;
+  width: 24px;
+}
+.ask-last {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 8px 8px 8px 14px;
+  border-radius: 14px;
+  background: var(--box);
+}
+.ask-last p {
+  flex: 1;
+  min-width: 60%;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.ask-last form {
+  display: flex;
+  flex: 1 1 100%;
+  gap: 8px;
+  order: 1;
+}
+.ask-last input {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.ask-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ask-list li {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.ask-list p {
+  margin: 2px 0;
+}
+.ask-list small {
+  color: var(--soft);
+}
+.ask-more {
+  display: flex;
+  gap: 4px;
+  height: 44px;
+  margin-top: 8px;
+}
+.ask-more button {
+  min-height: 44px;
+  padding: 0 10px;
+  background: none;
+  color: var(--ai);
+  font-size: 14px;
+  white-space: nowrap;
+}
+.ask-more button:disabled {
+  opacity: 0.4;
+}
+.falls:has(.ask-entry) {
+  row-gap: 3px;
+}
+.falls .ask-entry {
+  display: flex;
+  flex: 0 0 calc(100% - 36px);
+  align-items: baseline;
+  gap: 10px;
+  height: 44px;
+  margin-left: 36px;
+  border-radius: 14px;
+  line-height: 40px;
+  white-space: nowrap;
+}
+.ask-entry small {
+  color: var(--soft);
+  font-size: 13px;
 }
 .ask-buttons {
   display: grid;
@@ -1647,6 +1791,19 @@ body:not([data-map='people']) .map-tools #person-button + #legend-button {
 @media (width < 860px) {
   aside:is([data-kind='ask'], [data-kind='add']) {
     max-height: 96%;
+  }
+  aside[data-kind='ask'] {
+    height: 96%;
+  }
+}
+/* 広い画面では、ボタンを読む所の近くに置き、答えた結果はその下に出す */
+@media (width >= 860px) {
+  .ask {
+    flex: 0 0 clamp(220px, 100vh - 500px, 420px);
+  }
+  .ask-last {
+    order: 1;
+    margin: 12px 0 0;
   }
 }
 .ask h3 {
@@ -1972,6 +2129,8 @@ body:not([data-map='river']) .flow-note {
 /* 滝の帯。海の上に日付と操作、下に崖。下の端が、崖の足元 */
 .falls {
   display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
   align-items: flex-start;
   gap: 8px;
   height: 124px;
@@ -2122,6 +2281,10 @@ body:not([data-map='river']) .flow-note {
 @media (max-width: 859px) and (max-height: 700px) {
   .falls {
     height: 84px;
+  }
+  .falls:has(.ask-entry) {
+    row-gap: 0;
+    height: 92px;
   }
   /* 残りの件数は見出しの横へ。開くと、いつもの場所に戻る */
   .three-columns section {

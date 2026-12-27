@@ -365,7 +365,7 @@ const EVENT_SCHEMA = z.object({
     .string()
     .optional()
     .describe(
-      'why の文。起きた事実と、対処で決めたことだけ（例: カードの番号が変わった。対処のために新しい番号で登録し直す）。起きた日は happened に、だれの言葉かは by に書く',
+      'why の文。起きた事実と、対処で決めたことだけ（例: カードの番号が変わった。対処のために新しい番号で登録し直す）。起きた日は happened に、だれの言葉かは by に書く。settle で違っていた時は、本人が言った理由',
     ),
   kind: z
     .enum(['task', 'wait', 'goal', 'wish', 'habit', 'block'])
