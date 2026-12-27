@@ -323,7 +323,7 @@ export function groupByPerson(state, view, added = []) {
   const fresh = added.filter((name) => !findSamePerson(names, name));
   const open = state.nodes.filter(
     (n) =>
-      !['habit', 'wish', 'block'].includes(n.kind) &&
+      !['goal', 'habit', 'wish', 'block'].includes(n.kind) &&
       !core.isClosed(state, n) &&
       !core.getChildren(state, n.id).some((k) => !core.isClosed(state, k)),
   );

@@ -301,6 +301,11 @@ const formatOwnerFrom = (node) => {
  */
 function describeItem(node) {
   const {status: status, old} = getAppearance(node);
+  if (core.isGoal(node)) {
+    return status === 'done'
+      ? core.describeStatus(node, status)
+      : `${core.STATUS_LABELS.goal}・${describeGoalDay(node)}`;
+  }
   const kids = core.getChildren(state, node.id);
   const out = [];
   if (kids.length) {
@@ -391,7 +396,7 @@ function describeStop(stop) {
   if (stop.isGoal) {
     const due = core.findNearestDue(state, node, view.day);
     return {
-      over: '行き先',
+      over: core.isGoal(node) ? 'ゴール' : '行き先',
       title: node.title,
       sub:
         due && due.node === node
@@ -831,6 +836,15 @@ function describePool(pool) {
     return {title, sub: '', label: `${title}。押すと、分かれて出ます`};
   }
   const {node} = pool;
+  if (core.isGoal(node)) {
+    const sub = {open: 'たどり着いた', ask: 'Museが聞いている', off: ''};
+    const text = sub[pool.gate] ?? describeGoalDay(node);
+    return {
+      title: node.title,
+      sub: text,
+      label: `${node.title}。ゴール。${text || '通らない'}`,
+    };
+  }
   const due = core.findNearestDue(state, node, view.day);
   const when = due?.node === node ? core.formatMonthDay(due.date) : '';
   const who =
@@ -1135,22 +1149,38 @@ function renderGate() {
             renderButton('done', '終わったと聞いた'),
             `${formatOwnerFrom(node) && `<p class="muted">${escapeHtml(formatOwnerFrom(node).slice(1, -1))}</p>`}${after}`,
           ],
-    none: () => [
-      waiting.length
-        ? `先に${waiting
-            .slice(0, 3)
-            .map((b) => `「${escapeHtml(b.title)}」`)
-            .join('')}が開くと、水が来ます`
-        : view.statuses.get(node.id) === 'open'
-          ? '中の用事が終わると、水がたまります'
-          : '決まった日になると、水が来ます',
-      waiting[0]
-        ? renderButton(`gate-go:${waiting[0].id}`, '止まっている所へ')
-        : '',
-      '',
-    ],
+    none: () => {
+      if (core.isGoal(node)) {
+        const before = listOpenBefore(node);
+        return [
+          before.length
+            ? '手前の用事が全部終わると、たどり着きます'
+            : 'まだ、手前の用事がつながっていません',
+          before[0]
+            ? renderButton(`gate-go:${before[0].id}`, '手前の用事へ')
+            : '',
+          before.length
+            ? `<p class="gate-after">手前にあるのは、${listNames(before.map((n) => ({node: n})))}。</p>`
+            : '<p class="gate-after">用事の丸からここまで引くと、つながります。</p>',
+        ];
+      }
+      return [
+        waiting.length
+          ? `先に${waiting
+              .slice(0, 3)
+              .map((b) => `「${escapeHtml(b.title)}」`)
+              .join('')}が開くと、水が来ます`
+          : view.statuses.get(node.id) === 'open'
+            ? '中の用事が終わると、水がたまります'
+            : '決まった日になると、水が来ます',
+        waiting[0]
+          ? renderButton(`gate-go:${waiting[0].id}`, '止まっている所へ')
+          : '',
+        '',
+      ];
+    },
     open: () => [
-      '水が通りました',
+      core.isGoal(node) ? 'たどり着きました' : '水が通りました',
       listGates(river, state, view.day).length
         ? renderButton('gate-next', '次の水門へ', 'primary')
         : '',
@@ -1334,6 +1364,24 @@ function countWaitingBehind(id) {
   return flow.behind.get(id) ?? 0;
 }
 /**
+ * ゴールの、いつまでか。決まっていない時は、責めずに聞く。
+ * @param {!core.Node} node
+ * @return {string}
+ */
+const describeGoalDay = (node) =>
+  node.by
+    ? `${core.formatDateTime(node.by)}まで`
+    : node.on.length
+      ? core.formatDates(node.on)
+      : 'いつまで？';
+/**
+ * ゴールのすぐ手前で、まだ終わっていないもの。
+ * @param {!core.Node} node
+ * @return {!Array<!core.Node>}
+ */
+const listOpenBefore = (node) =>
+  core.listBefore(state, node).filter((n) => !core.isClosed(state, n));
+/**
  * 終えたことで、動けるようになったもの。
  * @param {string} id
  * @return {string}
@@ -1341,7 +1389,10 @@ function countWaitingBehind(id) {
 function describeOpened(id) {
   countWaitingBehind(id);
   const [next] = flow.river.pools.has(id) ? listOpenedBy(flow.river, id) : [];
-  return next?.node && next.gate !== 'none'
+  if (next?.node && core.isGoal(next.node) && next.gate === 'open') {
+    return `終わった。「${next.node.title}」にたどり着いた`;
+  }
+  return next?.node && next.gate !== 'none' && !core.isGoal(next.node)
     ? `終わった。「${next.node.title}」が動ける`
     : '終わった';
 }
@@ -3125,7 +3176,7 @@ function finishDig(found) {
     drawMap();
     return;
   }
-  const {title, day, isWait, who, hole} = found;
+  const {title, day, isWait, isGoal, who, hole} = found;
   const id = core.createId('k');
   const names = listNames(state);
   // ほかの水たまりに重ねて離しても、隠れない所へずらす
@@ -3143,8 +3194,8 @@ function finishDig(found) {
       data: {
         title,
         in: partner?.in ?? null,
-        kind: isWait ? 'wait' : 'task',
-        ...(who ? {who: findSamePerson(names, who) ?? who} : {}),
+        kind: isGoal ? 'goal' : isWait ? 'wait' : 'task',
+        ...(who && !isGoal ? {who: findSamePerson(names, who) ?? who} : {}),
       },
     },
     ...(day ? [{kind: 'by', item: id, data: {day}}] : []),
@@ -3713,16 +3764,23 @@ function renderItem() {
   const hist = state.all.filter((e) => e.item === selectedId).reverse();
   const idle = core.countIdleDays(node, view.day);
   const due = core.findNearestDue(state, node, view.day);
+  const isGoal = core.isGoal(node);
+  const before = isGoal ? listOpenBefore(node) : [];
   const acts =
     status === 'done'
-      ? [renderButton('reopen', 'まだ終わっていない')]
+      ? // 手前が終わって着いたゴールは、手前を開き直せば戻る
+        [
+          isGoal && !node.done
+            ? ''
+            : renderButton('reopen', 'まだ終わっていない'),
+        ]
       : node.kind === 'habit'
         ? [
             node.did === view.day
               ? ''
               : renderButton('did', '今日やった', 'primary'),
           ]
-        : node.kind === 'wish' || node.kind === 'block'
+        : node.kind === 'wish' || node.kind === 'block' || isGoal
           ? []
           : decisionOptions.length
             ? decisionOptions.map((x) =>
@@ -3764,8 +3822,9 @@ function renderItem() {
         '',
       )}${guesses.map((e) => `<div class="highlight"><span class="muted">Museの推測。まだ反映していません</span><b>${escapeHtml(core.describeEvent(state, e))}</b>${renderSource(e)}<div class="button-row">${renderButton(`yes:${e.id}`, 'そう', 'primary')}${renderButton(`no:${e.id}`, '違う')}</div></div>`).join('')}
   <div class="button-row">${acts.join('')}</div>
-  ${inner.length ? `<h3>中 ${inner.length}件</h3>${inner.map((n) => renderItemRow(n, describeItem(n))).join('')}<div class="button-row">${renderButton('enter', '地図で中へ')}</div>` : ''}
-  <p>${isPlain ? '' : core.STATUS_LABELS[status]}${isPlain ? '' : node.kind === 'block' ? `。効く範囲は${escapeHtml(core.getBlockScope(state, node).name)}` : `。担当は${escapeHtml(core.getAssignee(state, node).text || '未定')}${core.getAssignee(state, node).from ? `（「${escapeHtml(core.getAssignee(state, node).from.title)}」から）` : ''}`}${status === 'wait' ? `。${escapeHtml(node.who || '相手は未記入')}を${core.countWaitingDays(state, node, view.day)}日${node.until ? `。${node.until.day ? `${core.formatDateTime(node.until.day)}まで待つ` : ''}${node.until.then ? `。来なければ「${escapeHtml(node.until.then)}」` : ''}` : ''}` : ''}${
+  ${isGoal && status !== 'done' ? `<p>${before.length ? '手前の用事が全部終わると、たどり着きます。' : 'まだ、手前の用事がつながっていません。用事を開いて「この次にやること」に、これを選ぶとつながります。'}</p>${before.length ? `<h3>手前の用事</h3>${before.map((n) => renderItemRow(n, describeItem(n))).join('')}` : ''}` : ''}
+  ${inner.length && !isGoal ? `<h3>中 ${inner.length}件</h3>${inner.map((n) => renderItemRow(n, describeItem(n))).join('')}<div class="button-row">${renderButton('enter', '地図で中へ')}</div>` : ''}
+  <p>${isPlain ? '' : core.describeStatus(node, status)}${isPlain ? '' : isGoal ? (status === 'goal' ? `。${describeGoalDay(node)}` : '') : node.kind === 'block' ? `。効く範囲は${escapeHtml(core.getBlockScope(state, node).name)}` : `。担当は${escapeHtml(core.getAssignee(state, node).text || '未定')}${core.getAssignee(state, node).from ? `（「${escapeHtml(core.getAssignee(state, node).from.title)}」から）` : ''}`}${status === 'wait' ? `。${escapeHtml(node.who || '相手は未記入')}を${core.countWaitingDays(state, node, view.day)}日${node.until ? `。${node.until.day ? `${core.formatDateTime(node.until.day)}まで待つ` : ''}${node.until.then ? `。来なければ「${escapeHtml(node.until.then)}」` : ''}` : ''}` : ''}${
     status === 'rest'
       ? core.getBlockers(state, node).length
         ? `。先に${core
@@ -3815,7 +3874,7 @@ function renderItem() {
         `<option value="${escapeHtml(n.id)}">${escapeHtml(n.title)}</option>`,
     )
     .join('')}</select></label>
-  <label>締切<input id="due-date" type="date" value="${node.by.slice(0, 10)}"></label><label>締切の時刻<input id="due-time" type="time" value="${node.by.slice(11)}"></label>
+  <label>${isGoal ? 'いつまでに' : '締切'}<input id="due-date" type="date" value="${node.by.slice(0, 10)}"></label><label>締切の時刻<input id="due-time" type="time" value="${node.by.slice(11)}"></label>
   <label>${node.kind === 'block' ? '使えない日' : '決まった日'}<input id="fixed-date" type="date" value="${node.on[0]?.slice(0, 10) ?? ''}"></label><label>その時刻<input id="fixed-time" value="${node.on[0]?.slice(11) ?? ''}" placeholder="16:00-17:00"></label>
   ${node.kind === 'wait' ? `<label>いつまで待つか<input id="wait-until" type="date" value="${node.until?.day.slice(0, 10) ?? ''}"></label><label>来なければ<input id="wait-fallback" value="${escapeHtml(node.until?.then)}" maxlength="80"></label>` : ''}${node.kind === 'block' ? `<label>毎週の曜日<input id="weekly-days" value="${node.weekly ? node.weekly.week.map((i) => '日月火水木金土'[i]).join('') : ''}" placeholder="土"></label><label>毎週の時刻<input id="weekly-time" value="${node.weekly?.from ? node.weekly.from + (node.weekly.to && `-${node.weekly.to}`) : ''}" placeholder="10:00-12:00"></label>` : ''}
   <label>候補のはじめ<input id="candidate-start" type="date" value="${firstMaybe?.[0] ?? ''}"></label><label>候補のおわり<input id="candidate-end" type="date" value="${firstMaybe?.[1] ?? ''}"></label>
@@ -3823,7 +3882,7 @@ function renderItem() {
   ${node.on.length > 1 ? `<p class="muted">日は${escapeHtml(core.formatDates(node.on))}。上の欄で書き換えると1つになります。</p>` : ''}${node.maybe.length > 1 ? `<p class="muted">候補は${escapeHtml(node.maybe.map(core.formatDateRange).join('か'))}。上の欄で書き換えると1つになります。</p>` : ''}`,
   )}
   ${renderFold('past', `これまでの出来事 ${hist.length}件`, `<p class="muted">出典はMuseが書いたもので、照合はしていません。</p><div class="history">${hist.map((e) => `<div class="${state.dead.has(e.id) ? 'is-voided' : ''}"><time>${core.formatMonthDay(e.happened)}</time><span>${escapeHtml(core.describeEvent(state, e))}<small>${formatSource(e)}${state.dead.has(e.id) ? '・打ち消した' : state.late.has(e.id) ? '・後から届いた古い出来事なので、今の状態は変えていない' : ''}</small></span>${state.dead.has(e.id) || e.kind === 'make' ? '' : `<button data-action="void:${escapeHtml(e.id)}">打ち消す</button>`}</div>`).join('')}</div>`)}
-  ${renderFold('more', 'ほかの操作', `<div class="button-row">${renderButton('check', '今もこのままと確かめた')}${currentTab === 'map' ? '' : renderButton('show-on-map', '地図で見る')}${renderButton('top', node.top ? '最優先の印を外す' : '最優先の印を付ける')}${node.in ? renderButton('outside', '外に出す') : ''}</div>`)}
+  ${renderFold('more', 'ほかの操作', `<div class="button-row">${isGoal && status !== 'done' ? renderButton('done', 'もうたどり着いた') : ''}${renderButton('check', '今もこのままと確かめた')}${currentTab === 'map' ? '' : renderButton('show-on-map', '地図で見る')}${renderButton('top', node.top ? '最優先の印を外す' : '最優先の印を付ける')}${node.in ? renderButton('outside', '外に出す') : ''}</div>`)}
   ${renderDrop(node)}`,
   ];
 }
@@ -4083,14 +4142,26 @@ const renderByTime = (xs, row) =>
  * @return {string}
  */
 function renderFinished() {
-  const xs = state.nodes.filter((n) => n.done && n.doneAt === view.day);
-  return xs.length
+  const finished = state.nodes.filter(
+    (n) => n.done && n.doneAt === view.day && !core.isGoal(n),
+  );
+  const arrived = state.nodes.filter(
+    (n) => core.isGoal(n) && core.getArrivedDay(state, n) === view.day,
+  );
+  const goals = arrived
+    .map(
+      (n) =>
+        `<button class="arrived" data-item="${escapeHtml(n.id)}"><small>たどり着いた</small><b>${escapeHtml(n.title)}</b></button>`,
+    )
+    .join('');
+  const list = finished.length
     ? renderFold(
         'finished',
-        `今日終わったもの ${xs.length}件`,
-        xs.map((n) => renderItemRow(n, '終わった')).join(''),
+        `今日終わったもの ${finished.length}件`,
+        finished.map((n) => renderItemRow(n, '終わった')).join(''),
       )
     : '';
+  return goals + list;
 }
 /**
  * 今日の日付と、見え方を変えるボタン。溢れた時に探さずに済むよう、いつも同じ一番上に置く。
@@ -4223,7 +4294,7 @@ const renderFound = () => {
             n,
             [
               core.findItem(state, n.in)?.title,
-              core.STATUS_LABELS[view.statuses.get(n.id)],
+              core.describeStatus(n, view.statuses.get(n.id)),
             ]
               .filter(Boolean)
               .join('・'),
@@ -4337,14 +4408,17 @@ function renderPlan() {
   const frame = core.buildFrame(state, start, wide, view);
   const sec = (t, xs, more = '') =>
     xs.length ? `<section ${more}><h3>${t}</h3>${xs.join('')}</section>` : '';
-  const what = {on: '予定', by: '締切', block: '使えない時間'};
+  const what = {on: '予定', by: '締切', block: '使えない時間', goal: 'ゴール'};
   const name = (d) =>
     `${d === view.day ? '今日 ' : ''}${core.formatMonthDay(d)}（${'日月火水木金土'[new Date(d).getUTCDay()]}）`;
-  const who = (n) => {
-    const c = core.getAssignee(state, n);
-    return c.side === 'theirs'
-      ? `・${c.text}`
-      : c.side === 'unset' && n.kind !== 'block'
+  const who = (node) => {
+    if (core.isGoal(node)) {
+      return '';
+    }
+    const owner = core.getAssignee(state, node);
+    return owner.side === 'theirs'
+      ? `・${owner.text}`
+      : owner.side === 'unset' && node.kind !== 'block'
         ? '・担当未定'
         : '';
   };
@@ -4415,7 +4489,7 @@ function renderPlan() {
                 `<p class="overlap-note">重なり: ${escapeHtml(a.title)}と${escapeHtml(b.title)}</p>`,
             ),
           ],
-          `data-day="${one.date}" data-count="${one.rows.length}"`,
+          `data-day="${one.date}" data-count="${one.rows.filter((r) => r.what !== 'goal').length}"`,
         ),
       );
     }
@@ -4498,7 +4572,7 @@ function renderTimeline(frame, start, wide) {
   if (!frame.bars.length) {
     return '';
   }
-  return `<h3>日付のあるもの ${frame.bars.length}件</h3><div class="timeline">${ticks.map((d) => `<span class="timeline-tick" style="left:${toPercent(d)}%">${core.formatMonthDay(d)}</span>`).join('')}${blockedDays.map((d) => `<span class="blocked-day" style="left:${toPercent(d)}%;width:${100 / wide}%"></span>`).join('')}${frame.bars.map((x) => `<button class="timeline-bar ${x.soft ? 'muted' : ''} ${x.who.side === 'theirs' ? 'is-theirs' : ''}" data-item="${escapeHtml(x.node.id)}">${escapeHtml(x.node.title)}<small>${x.left > 300 ? `${x.to.slice(0, 4)}/` : ''}${core.formatDateTime(x.to)}${x.soft ? 'の候補' : x.node.by ? 'まで' : ''}${x.left < 0 ? '' : x.left ? `。あと${x.left}日` : '。今日'}${x.by.size ? `、使える日${x.free}日` : ''}${x.who.side === 'theirs' ? `。${escapeHtml(x.who.text)}` : x.who.side === 'unset' ? '。担当未定' : ''}</small><i style="--a:${toPercent(x.from)}%;--b:${Math.min(100, toPercent(x.to) + 100 / wide)}%"></i></button>`).join('')}</div>${frame.beyond ? `<p class="muted">この先の締切が、ほかに${frame.beyond}件。</p>` : ''}`;
+  return `<h3>日付のあるもの ${frame.bars.filter((x) => !core.isGoal(x.node)).length}件</h3><div class="timeline">${ticks.map((d) => `<span class="timeline-tick" style="left:${toPercent(d)}%">${core.formatMonthDay(d)}</span>`).join('')}${blockedDays.map((d) => `<span class="blocked-day" style="left:${toPercent(d)}%;width:${100 / wide}%"></span>`).join('')}${frame.bars.map((x) => `<button class="timeline-bar ${x.soft ? 'muted' : ''} ${x.who.side === 'theirs' ? 'is-theirs' : ''} ${core.isGoal(x.node) ? 'is-goal' : ''}" data-item="${escapeHtml(x.node.id)}">${escapeHtml(x.node.title)}<small>${core.isGoal(x.node) ? 'ゴール。' : ''}${x.left > 300 ? `${x.to.slice(0, 4)}/` : ''}${core.formatDateTime(x.to)}${x.soft ? 'の候補' : x.node.by ? 'まで' : ''}${x.left < 0 ? '' : x.left ? `。あと${x.left}日` : '。今日'}${x.by.size ? `、使える日${x.free}日` : ''}${x.who.side === 'theirs' ? `。${escapeHtml(x.who.text)}` : x.who.side === 'unset' ? '。担当未定' : ''}</small><i style="--a:${toPercent(x.from)}%;--b:${Math.min(100, toPercent(x.to) + 100 / wide)}%"></i></button>`).join('')}</div>${frame.beyond ? `<p class="muted">この先の締切が、ほかに${frame.beyond}件。</p>` : ''}`;
 }
 /**
  * 追加の画面を作る。
@@ -4542,7 +4616,7 @@ function renderAddForm() {
       .map((name) => `<option value="${escapeHtml(name)}">`)
       .join(
         '',
-      )}</datalist><label class="tick"><input id="add-wait" type="checkbox" ${draft.isWait ? 'checked' : ''}>返事を待っている</label><label>どのプロジェクト<select id="add-place"><option value="">入れない</option>${spots
+      )}</datalist><label class="tick"><input id="add-wait" type="checkbox" ${draft.isWait ? 'checked' : ''}>返事を待っている</label><label class="tick"><input id="add-goal" type="checkbox" ${draft.isGoal ? 'checked' : ''}>ゴール（終わった時に、どうなっているか）</label><label>どのプロジェクト<select id="add-place"><option value="">入れない</option>${spots
       .map(
         (n) =>
           `<option value="${escapeHtml(n.id)}" ${n.id === placeId ? 'selected' : ''}>${escapeHtml(
@@ -5076,6 +5150,7 @@ getElement('panel-body').addEventListener('input', (event) => {
       by: getElement('add-due').value,
       who: getElement('add-who').value,
       isWait: getElement('add-wait').checked,
+      isGoal: getElement('add-goal').checked,
       // 本人が選んだ時だけ覚える。「中に足す」や、開いていたプロジェクトを、次の追加に持ち越さない
       into:
         event.target.id === 'add-place'
@@ -5108,6 +5183,7 @@ getElement('panel-body').addEventListener('submit', (event) => {
       .filter((read) => read.title);
     const written = getElement('add-who').value.trim() || addNear;
     const names = listNames(state);
+    const isGoal = getElement('add-goal').checked;
     const made = reads.map((read) => {
       const near = written || (read.isWait ? read.who : '');
       return {
@@ -5115,7 +5191,7 @@ getElement('panel-body').addEventListener('submit', (event) => {
         title: read.title,
         day: getElement('add-due').value || read.by,
         who: findSamePerson(names, near) ?? near,
-        isWait: getElement('add-wait').checked || read.isWait,
+        isWait: !isGoal && (getElement('add-wait').checked || read.isWait),
       };
     });
     if (made.some((x) => x.isWait && !x.who)) {
@@ -5132,7 +5208,7 @@ getElement('panel-body').addEventListener('submit', (event) => {
             data: {
               title,
               in: getElement('add-place').value || null,
-              kind: isWait ? 'wait' : 'task',
+              kind: isGoal ? 'goal' : isWait ? 'wait' : 'task',
               ...(isAddingTheirs ? {owner: who} : who ? {who} : {}),
             },
           },
@@ -5147,6 +5223,7 @@ getElement('panel-body').addEventListener('submit', (event) => {
           getElement(field).value = '';
         }
         getElement('add-wait').checked = false;
+        getElement('add-goal').checked = false;
         renderRead();
         getElement('add-name').focus();
       } else {

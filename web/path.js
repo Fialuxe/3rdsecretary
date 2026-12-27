@@ -72,7 +72,9 @@ export function listGoals(state, view) {
       continue;
     }
     const end =
-      linkedRoots.find((n) => !leaving.has(n.id)) ?? linkedRoots.at(-1);
+      linkedRoots.find((n) => core.isGoal(n) && !leaving.has(n.id)) ??
+      linkedRoots.find((n) => !leaving.has(n.id)) ??
+      linkedRoots.at(-1);
     const lefts = linkedRoots
       .map((n) => core.findNearestDue(state, n, view.day)?.left)
       .filter((x) => x !== undefined);
@@ -136,7 +138,8 @@ export function buildPath(state, view, roots, opened = new Set()) {
     }
   }
   for (const n of nodes) {
-    if (n.in && has.has(n.in)) {
+    // ゴールは入れ物の中にあっても、流れのいちばん先
+    if (n.in && has.has(n.in) && !core.isGoal(n)) {
       raw.push({from: n.id, to: n.in, when: ''});
     }
   }
@@ -162,6 +165,7 @@ export function buildPath(state, view, roots, opened = new Set()) {
     done: all.filter(
       (n) =>
         n.done &&
+        !core.isGoal(n) &&
         !core.getChildren(state, n.id).length &&
         !['habit', 'wish', 'block'].includes(n.kind),
     ).length,
@@ -419,6 +423,24 @@ export function layoutPath(path, width, measure) {
   };
 }
 /**
+ * その先へ進まないゴールを、どの用事よりも下の段へ送る。
+ * @param {!Map<string, number>} depth 番号ごとの段。書き換える。
+ * @param {!Map<string, !Stop>} stops
+ */
+export function sinkGoals(depth, stops) {
+  const isEnd = (id) => {
+    const {node, isGoal} = stops.get(id);
+    return isGoal && !!node && core.isGoal(node);
+  };
+  const ids = [...depth.keys()];
+  const bottom =
+    Math.max(-1, ...ids.filter((id) => !isEnd(id)).map((id) => depth.get(id))) +
+    1;
+  for (const id of ids.filter(isEnd)) {
+    depth.set(id, Math.max(bottom, depth.get(id)));
+  }
+}
+/**
  * 何段目に置くかを決める。今、手を付けられるものを上にそろえ、行き先を一番下にする。
  * 1段に入る数を限り、入らない分は次の段へ送る。
  * @param {!Path} path
@@ -439,6 +461,7 @@ function assignRows(path, columns) {
     return depth.get(id);
   };
   [...path.stops.keys()].forEach(measure);
+  sinkGoals(depth, path.stops);
   const rowOf = new Map();
   let row = 0;
   const deepest = Math.max(0, ...depth.values());

@@ -18,7 +18,7 @@ const DAYS = [
 
 /**
  * @typedef {{x: number, y: number, near: string, isAfter: boolean}} Hole near は、つなぐ相手。なければ空。
- * @typedef {{title: string, day: string, who: string, isWait: boolean, hole: !Hole}} Found
+ * @typedef {{title: string, day: string, who: string, isWait: boolean, isGoal: boolean, hole: !Hole}} Found
  */
 
 /**
@@ -49,8 +49,9 @@ export function createDig({
   /** @type {*} */
   let hole = null;
   /** 本人が選んだもの。null は、まだ選んでいないので、文から読む。 */
-  let chosen = {isWait: null, day: null, who: null};
+  let chosen = {isWait: null, isGoal: false, day: null, who: null};
   let isPicking = false;
+  const namePlaceholder = input.placeholder;
 
   const read = () => {
     const found = readLine(input.value, getState(), getDay());
@@ -58,11 +59,15 @@ export function createDig({
       title: found.by ? found.title : input.value.replace(/\s+/g, ' ').trim(),
       day: chosen.day ?? found.by,
       who: chosen.who ?? found.who,
-      isWait: chosen.isWait ?? found.isWait,
+      isWait: !chosen.isGoal && (chosen.isWait ?? found.isWait),
+      isGoal: chosen.isGoal,
     };
   };
   const render = () => {
-    const {day, who, isWait} = read();
+    const {day, who, isWait, isGoal} = read();
+    input.placeholder = isGoal
+      ? '終わった時、どうなっている？'
+      : namePlaceholder;
     const button = (key, value, text, isOn) =>
       `<button type="button" data-dig="${key}:${escapeHtml(value)}" aria-pressed="${isOn}">${escapeHtml(text)}</button>`;
     const near = DAYS.map(([after, text]) => [
@@ -70,7 +75,7 @@ export function createDig({
       text,
     ]);
     const isOther = !!day && !near.some(([date]) => date === day);
-    const html = `<div class="dig-row" role="group" aria-label="だれの番">${button('turn', 'mine', 'わたしの番', !isWait)}${button('turn', 'wait', '返事を待つ', isWait)}</div>${
+    const html = `<div class="dig-row" role="group" aria-label="だれの番か、ゴールか">${button('turn', 'mine', 'わたしの番', !isWait && !isGoal)}${button('turn', 'wait', '返事を待つ', isWait)}${button('turn', 'goal', 'ゴール', isGoal)}</div>${
       isWait
         ? `<div class="dig-row" role="group" aria-label="だれを待つ">${listNames()
             .slice(0, 6)
@@ -132,6 +137,7 @@ export function createDig({
     const isOn = button.getAttribute('aria-pressed') === 'true';
     if (key === 'turn') {
       chosen.isWait = value === 'wait';
+      chosen.isGoal = value === 'goal';
     } else if (key === 'who') {
       chosen.who = isOn ? '' : value;
     } else if (key === 'day') {
@@ -167,7 +173,7 @@ export function createDig({
      */
     open(next, spot, room) {
       hole = next;
-      chosen = {isWait: null, day: null, who: null};
+      chosen = {isWait: null, isGoal: false, day: null, who: null};
       isPicking = false;
       input.value = '';
       render();

@@ -4,7 +4,7 @@
  */
 
 import * as core from './core.js';
-import {buildPath, listGoals, orderRows} from './path.js';
+import {buildPath, listGoals, orderRows, sinkGoals} from './path.js';
 
 /** 段と段の間。水路がゆるく曲がれるだけ空ける。 */
 const ROW_PITCH = 138;
@@ -20,6 +20,8 @@ const MOST_RADIUS = 34;
 const LOOSE_COLUMNS = 3;
 /** 手前にこれだけの用事がある行き先を、海として大きく見せる。引いて作ったばかりの先は、小さいまま。 */
 const SEA_FEEDERS = 3;
+/** 岸からの用事の並びと、その下のゴールとの間。 */
+const GOAL_GAP = 60;
 
 /**
  * 水門。だれの番で閉じているか。
@@ -73,6 +75,7 @@ function toMorning(state, day) {
     nodes,
     byId: new Map(nodes.map((n) => [n.id, n])),
     offs: undefined,
+    arrivals: undefined,
   };
 }
 
@@ -91,7 +94,7 @@ export function getGate(state, view, node) {
   if (status === 'off') {
     return 'off';
   }
-  if (status === 'rest' || status === 'open') {
+  if (status === 'rest' || status === 'open' || status === 'goal') {
     return 'none';
   }
   if (view.asks.some((e) => e.item === node.id && e.kind !== 'make')) {
@@ -169,12 +172,34 @@ export function buildRiver(state, view, opened, findPlace) {
       }
     };
     collect(goal.id);
+    // ゴールが先にあれば、入れ物ではなく、それを行き先とする
+    const findGoal = (id) => {
+      const ahead = [id];
+      for (const step of ahead) {
+        const {node} = path.stops.get(step);
+        if (node && core.isGoal(node)) {
+          return step;
+        }
+        ahead.push(
+          ...(next.get(step) ?? [])
+            .map((e) => e.to)
+            .filter((to) => !ahead.includes(to)),
+        );
+      }
+      return goal.id;
+    };
+    const isFedGoal = (stop) =>
+      !!stop.node && core.isGoal(stop.node) && before.has(stop.id);
+    const hasGoal = [...path.stops.values()].some(isFedGoal);
+    // 大きく見せるのは1種類だけ。ゴールがあれば、入れ物は小さいままにする
+    const isSea = (stop) =>
+      stop.isGoal && (hasGoal ? isFedGoal(stop) : feeders.size >= SEA_FEEDERS);
     const mine = [...path.stops.values()].map((stop) =>
       toPool(
         stop,
-        goal.id,
+        findGoal(stop.id),
         countBehind(stop.id, next, path.stops, state, view),
-        stop.isGoal && feeders.size >= SEA_FEEDERS,
+        isSea(stop),
       ),
     );
     mine.forEach((p) => pools.set(p.id, p));
@@ -193,7 +218,9 @@ export function buildRiver(state, view, opened, findPlace) {
       pool.x = placed?.x ?? spot.x;
       pool.y = placed?.y ?? spot.y;
     }
-    for (const pool of mine.filter((p) => !before.has(p.id))) {
+    for (const pool of mine.filter(
+      (p) => !before.has(p.id) && !(p.node && core.isGoal(p.node)),
+    )) {
       channels.push({
         from: '',
         to: pool.id,
@@ -230,7 +257,15 @@ export function buildRiver(state, view, opened, findPlace) {
   }
 
   const loose = alone.length ? {x: left, y: 0, count: alone.length} : null;
-  alone.forEach((node, index) => {
+  // つながりのないゴールも、用事の下に置く
+  const loners = alone.filter((n) => !core.isGoal(n));
+  const lonelyGoals = alone.filter(core.isGoal);
+  const goalRow = Math.ceil(loners.length / LOOSE_COLUMNS);
+  [...loners, ...lonelyGoals].forEach((node, order) => {
+    const isEnd = core.isGoal(node);
+    const index = isEnd
+      ? order - loners.length + goalRow * LOOSE_COLUMNS
+      : order;
     const stop = {id: node.id, node, more: [], isGoal: false};
     const pool = {...toPool(stop, '', 0), isLoose: true};
     const placed = findPlace(node.id);
@@ -241,7 +276,9 @@ export function buildRiver(state, view, opened, findPlace) {
         (index % LOOSE_COLUMNS) * (LEAST_RADIUS * 2 + NAME_ROOM + 10);
     pool.y =
       placed?.y ??
-      SHORE_GAP + Math.floor(index / LOOSE_COLUMNS) * (ROW_PITCH * 0.62);
+      SHORE_GAP +
+        Math.floor(index / LOOSE_COLUMNS) * (ROW_PITCH * 0.62) +
+        (isEnd ? GOAL_GAP : 0);
     pools.set(pool.id, pool);
   });
   if (loose) {
@@ -310,7 +347,10 @@ function countBehind(id, next, stops, state, view) {
   walk(id);
   return [...seen]
     .flatMap((x) => stops.get(x).node ?? stops.get(x).more)
-    .filter((n) => !['done', 'off'].includes(view.statuses.get(n.id))).length;
+    .filter(
+      (n) =>
+        !core.isGoal(n) && !['done', 'off'].includes(view.statuses.get(n.id)),
+    ).length;
 }
 
 /**
@@ -330,6 +370,7 @@ function arrangeRows(path, before) {
     return depth.get(id);
   };
   [...path.stops.keys()].forEach(measure);
+  sinkGoals(depth, path.stops);
   /** @type {!Array<!Array<string>>} */
   const rows = Array.from({length: Math.max(...depth.values()) + 1}, () => []);
   for (const [id, row] of depth) {

@@ -1838,3 +1838,153 @@ test('1行で足す: 締切と相手を読み取り、迷う書き方は題に�
   const wait = readLine('甲さんの返事待ち', state, '2026-12-26');
   assert.deepEqual([wait.who, wait.isWait], ['甲さん', true]);
 });
+
+/* ---------- ゴール。やることではなく、終わった時の状態 ---------- */
+const goalBook = () =>
+  createBook(
+    [
+      ['collect'],
+      ['write'],
+      ['report', {kind: 'goal', by: {day: day(20)}}],
+      ['loose'],
+    ],
+    [
+      ['collect', 'write'],
+      ['write', 'report'],
+    ],
+  );
+const finishAll = (made, ...ids) =>
+  made.put(
+    ids.map((item) => ({kind: 'done', item, data: {}})),
+    screen,
+  );
+test('ゴール: 今できることにも、件数にも、担当未定にも入らない', () => {
+  const made = goalBook();
+  made.put([{kind: 'owner', item: 'report', data: {who: '未定'}}]);
+  const view = core.buildView(made.s, TEST_DAY);
+  assert.deepEqual(view.now.map((x) => x.node.id).sort(), ['collect', 'loose']);
+  assert.deepEqual(view.unset, []);
+  assert.deepEqual(view.check, []);
+  assert.ok(!view.found.some((f) => f.node?.id === 'report'));
+  const near = groupByPerson(made.s, view);
+  assert.ok(
+    ![near.mine, ...near.places].some((p) =>
+      p.items.some((x) => (x.node ?? x).id === 'report'),
+    ),
+  );
+  made.put([
+    {kind: 'make', item: 'box', data: {title: 'box', in: null}},
+    {kind: 'move', item: 'report', data: {in: 'box'}},
+    {kind: 'move', item: 'write', data: {in: 'box'}},
+  ]);
+  assert.deepEqual(
+    core.listOpenInside(made.s, 'box').map((n) => n.id),
+    ['write'],
+  );
+});
+test('ゴール: 手前が全部終わると、何もしなくてもたどり着き、開き直せば戻る', () => {
+  const made = goalBook();
+  assert.equal(made.st('report'), 'goal');
+  finishAll(made, 'collect');
+  assert.equal(made.st('report'), 'goal');
+  finishAll(made, 'write');
+  assert.equal(made.st('report'), 'done');
+  assert.equal(
+    core.describeStatus(find(made, 'report'), 'done'),
+    'たどり着いた',
+  );
+  assert.equal(core.getArrivedDay(made.s, find(made, 'report')), TEST_DAY);
+  assert.ok(!made.ev.some((e) => e.item === 'report' && e.kind === 'done'));
+  made.put([{kind: 'reopen', item: 'write', data: {}}], screen);
+  assert.equal(made.st('report'), 'goal');
+  assert.equal(made.st('loose'), 'ready');
+});
+test('ゴール: 手前がないもの、道が決まっていないものは、たどり着いたことにしない', () => {
+  const made = createBook(
+    [
+      ['alone', {kind: 'goal'}],
+      ['fork'],
+      ['left'],
+      ['right'],
+      ['end', {kind: 'goal'}],
+      ['next'],
+    ],
+    [
+      ['fork', 'left', 'A'],
+      ['fork', 'right', 'B'],
+      ['left', 'end'],
+      ['right', 'end'],
+      ['end', 'next'],
+    ],
+  );
+  assert.equal(made.st('alone'), 'goal');
+  assert.equal(made.st('next'), 'rest');
+  made.put([{kind: 'decide', item: 'fork', data: {result: 'A'}}], screen);
+  assert.equal(made.st('end'), 'goal');
+  finishAll(made, 'left');
+  assert.equal(made.st('end'), 'done');
+  assert.equal(made.st('next'), 'ready');
+});
+test('ゴール: いつまでかは、手前の用事の急ぎ具合に伝わる', () => {
+  const made = goalBook();
+  const due = core.findNearestDue(made.s, find(made, 'collect'), TEST_DAY);
+  assert.deepEqual([due.node.id, due.left], ['report', 20]);
+  const frame = core.buildFrame(made.s, TEST_DAY, 30);
+  assert.deepEqual(
+    frame.days.flatMap((d) => d.rows.map((r) => [r.what, r.node.id])),
+    [['goal', 'report']],
+  );
+});
+test('ゴール: Museは add だけで、ゴールと手前の用事をつないで作れる', () => {
+  const made = createBook([['draft', {name: {title: '下書きを書く'}}]]);
+  const got = add(
+    made.ev,
+    made.s,
+    {
+      items: [
+        {title: '申請を出す', for: '3月末までに申請が通っている'},
+        {title: '3月末までに申請が通っている', goal: true, by: day(60)},
+        {title: '下書きを書く', for: '3月末までに申請が通っている'},
+        {title: '夏までに体が軽くなっている', goal: true},
+      ],
+    },
+    TEST_NOW,
+  );
+  assert.ok(got.ok, got.text);
+  const state = core.buildState([...made.ev, ...got.save]);
+  const goal = state.nodes.find((n) => n.title.startsWith('3月末'));
+  assert.equal(goal.kind, 'goal');
+  assert.equal(goal.owner, '');
+  assert.equal(state.links.length, 2);
+  assert.ok(state.links.every((l) => l.to === goal.id));
+  assert.match(got.text, /夏までに体が軽くなっている」.*いつまで/);
+  // 送り直しても、2度つながない
+  const again = add(
+    [...made.ev, ...got.save],
+    state,
+    {items: [{title: '申請を出す', for: '3月末までに申請が通っている'}]},
+    TEST_NOW,
+  );
+  assert.equal(again.save, null);
+  const text = look(state, {}, TEST_NOW).text;
+  assert.match(text, /ゴール/);
+  assert.match(text, /3月末までに申請が通っている/);
+  const lost = add(
+    made.ev,
+    made.s,
+    {items: [{title: '別の用事', for: 'どこにもない'}]},
+    TEST_NOW,
+  );
+  assert.equal(lost.ok, false);
+});
+test('ゴール: Museは、今ある項目を直接ゴールに変えられ、着いたら知らされる', () => {
+  const made = createBook([['a'], ['b']], [['a', 'b']]);
+  const turned = said(made, {
+    events: [{what: 'type', item: 'b', kind: 'goal'}],
+  });
+  assert.ok(turned.ok, turned.text);
+  assert.match(turned.text, /いつまで/);
+  made.put([{kind: 'type', item: 'b', data: {kind: 'goal'}}]);
+  const done = said(made, {events: [{what: 'done', item: 'a'}]});
+  assert.match(done.text, /b［b］: ゴール → たどり着いた/);
+});

@@ -53,6 +53,7 @@ export const PARTS = {
   clash: '予定の重なり',
   due: '締切の重なり',
   fork: '分かれ目',
+  goal: 'ゴール',
   habit: '習慣',
   block: '使えない時間と、効く範囲',
   stale: '古い項目',
@@ -163,7 +164,7 @@ const EASE_NOTE =
   '本人は今、画面を「1つずつ見る」にしている。伝えるのは1件だけ。';
 /** その間、聞かれるまで出さない欄。 */
 const QUIET_PARTS = ['stale', 'check'];
-const ROW_LABELS = {on: '予定', by: '締切', block: '使えない'};
+const ROW_LABELS = {on: '予定', by: '締切', block: '使えない', goal: 'ゴール'};
 /**
  * 分を「1時間30分」の形にする。
  * @param {number} m
@@ -206,14 +207,14 @@ function renderFrame(state, summary, start, span) {
       weeks.set(w, [...(weeks.get(w) ?? []), x]);
     }
     out.push(
-      `${frame.day}〜${frame.last}（${span}日間）。日付のあるもの${frame.bars.length}件${frame.beyond ? `、この先の締切${frame.beyond}件` : ''}`,
+      `${frame.day}〜${frame.last}（${span}日間）。日付のあるもの${frame.bars.filter((x) => !core.isGoal(x.node)).length}件${frame.beyond ? `、この先の締切${frame.beyond}件` : ''}`,
     );
     for (const [w, xs] of weeks) {
       put(
         `${core.formatMonthDay(w)}の週`,
         xs.map(
           (x) =>
-            `${formatDateTime(x.to)} ${x.soft ? '候補' : x.node.by ? '締切' : '予定'} ${x.node.title}${formatId(x.node)}${formatAssigneeNote(state, x.node)} ${formatRemaining(x)}`,
+            `${formatDateTime(x.to)} ${core.isGoal(x.node) ? 'ゴール' : x.soft ? '候補' : x.node.by ? '締切' : '予定'} ${x.node.title}${formatId(x.node)}${core.isGoal(x.node) ? '' : formatAssigneeNote(state, x.node)} ${formatRemaining(x)}`,
         ),
       );
     }
@@ -239,7 +240,7 @@ function renderFrame(state, summary, start, span) {
       frame.days.flatMap((dayFrame) => [
         ...dayFrame.rows.map(
           (r) =>
-            `${span > 1 ? `${core.formatMonthDay(dayFrame.date)} ` : ''}${r.time ? `${r.time} ` : ''}${ROW_LABELS[r.what]} ${r.node.title}${formatId(r.node)}${r.what === 'block' ? '' : formatAssigneeNote(state, r.node)}`,
+            `${span > 1 ? `${core.formatMonthDay(dayFrame.date)} ` : ''}${r.time ? `${r.time} ` : ''}${ROW_LABELS[r.what]} ${r.node.title}${formatId(r.node)}${['block', 'goal'].includes(r.what) ? '' : formatAssigneeNote(state, r.node)}`,
         ),
         ...(dayFrame.mins
           ? [
@@ -385,6 +386,32 @@ function listSections(state, summary, scope) {
       10,
     ],
     [
+      'goal',
+      'ゴール（終わった時の状態。作業ではないので、件数に入れない。手前が全部終わると、自分でたどり着く）',
+      state.nodes
+        .filter(
+          (n) =>
+            core.isGoal(n) &&
+            !core.isClosed(state, n) &&
+            (!scope || scope.has(n.id)),
+        )
+        .sort((a, b) => (a.by || '9').localeCompare(b.by || '9')),
+      (goal) => {
+        const before = core
+          .listBefore(state, goal)
+          .filter((k) => !core.isClosed(state, k));
+        return `${goal.title}${formatId(goal)} ${goal.by ? `${formatDateTime(goal.by)}まで` : 'いつまでかは未記入'}。${
+          before.length
+            ? `すぐ手前は「${before
+                .slice(0, 3)
+                .map((k) => k.title)
+                .join('」「')}」${before.length > 3 ? 'ほか' : ''}`
+            : '手前の用事がつながっていない'
+        }`;
+      },
+      10,
+    ],
+    [
       'habit',
       '習慣',
       summary.habits,
@@ -456,11 +483,11 @@ function listSections(state, summary, scope) {
  */
 const summarizeItem = (state, summary, node) =>
   [
-    core.STATUS_LABELS[summary.statuses.get(node.id)],
+    core.describeStatus(node, summary.statuses.get(node.id)),
     node.kind === 'wait' &&
       !node.done &&
       `${node.who || '相手は未記入'} ${core.countWaitingDays(state, node, summary.day)}日${formatUntil(node)}`,
-    node.kind !== 'block' &&
+    !['block', 'goal'].includes(node.kind) &&
       (core.getAssignee(state, node).text || core.isUnset(state, node)) &&
       formatAssignee(state, node),
     node.by && `${formatDateTime(node.by)}まで`,
@@ -524,6 +551,9 @@ const renderNameWarning = (state) => {
     ? `※本人の名前が決まっていない。担当に ${names.slice(0, 6).join('、')} がいて、今は全員をほかの人とみなしている。本人に、見せる名前を聞いて me で決める`
     : '';
 };
+/** いつまでかのないゴールについて、Museに伝える文。 */
+const GOAL_DAY_HINT =
+  'いつまでにかが書いていない。本人の言葉にあれば by で足す。なければ、話のついでに1度だけ聞く';
 /**
  * 比べやすいように、空白と大文字小文字の違いを除く。
  * @param {string} t
@@ -1009,6 +1039,22 @@ const isSameBatch = (b, k) => b === k || b.startsWith(`${k}--`);
  */
 function listHints(state, events) {
   const out = [];
+  const goals = events
+    .filter(
+      (e) => (e.kind === 'make' || e.kind === 'type') && e.data.kind === 'goal',
+    )
+    .map((e) => find(state, e.item))
+    .filter((n) => n && core.isGoal(n) && !core.isClosed(state, n));
+  for (const goal of new Set(goals)) {
+    if (!goal.by) {
+      out.push(`- 「${goal.title}」: ${GOAL_DAY_HINT}`);
+    }
+    if (!core.listBefore(state, goal).length) {
+      out.push(
+        `- 「${goal.title}」: 手前の用事がつながっていない。このままでは、たどり着いたと分からない。link で用事からつなぐ`,
+      );
+    }
+  }
   for (const event of events) {
     if (event.kind === 'make' || event.kind === 'name') {
       const node = find(state, event.item);
@@ -1173,7 +1219,7 @@ export function change(events, state, request, now = Date.now()) {
     .filter((n) => was.get(n.id) !== statuses.get(n.id))
     .map(
       (n) =>
-        `- ${n.title}${formatId(n)}: ${was.has(n.id) ? `${core.STATUS_LABELS[was.get(n.id)]} → ` : '新しい項目、'}${core.STATUS_LABELS[statuses.get(n.id)]}`,
+        `- ${n.title}${formatId(n)}: ${was.has(n.id) ? `${core.describeStatus(n, was.get(n.id))} → ` : '新しい項目、'}${core.describeStatus(n, statuses.get(n.id))}`,
     );
   const text = [
     request.try
@@ -1228,12 +1274,19 @@ export function add(events, state, request, now = Date.now()) {
   const skipped = [];
   const notes = [];
   const list = [];
+  /** 題から、同じ呼び出しの中で付けた仮の番号へ。 */
+  const drafts = new Map();
+  /** つなぐもの。先のゴールが後ろに書いてあってもよいように、最後に積む。 */
+  const wires = [];
   for (const [index, x] of (request.items ?? []).entries()) {
     const title = String(x.title ?? '')
       .replace(/\s+/g, ' ')
       .trim();
     const key = toTitleKey(title);
     if (known.has(key)) {
+      if (x.for) {
+        wires.push({from: known.get(key), to: x.for, isGuess: x.guess});
+      }
       skipped.push(`- 「${known.get(key)}」は、もうあります。`);
       continue;
     }
@@ -1259,13 +1312,20 @@ export function add(events, state, request, now = Date.now()) {
     const who = findSamePerson(names, written) ?? written;
     const item = `add-${index}`;
     const certainty = x.guess ? 'guess' : undefined;
+    drafts.set(key, {item, isGuess: x.guess});
+    if (x.for) {
+      wires.push({from: title, to: x.for, isGuess: x.guess});
+    }
+    if (x.goal && !x.by) {
+      notes.push(`- 「${title}」: ${GOAL_DAY_HINT}`);
+    }
     list.push({
       what: 'make',
       item,
       title,
-      kind: x.waiting ? 'wait' : 'task',
-      owner: '本人',
-      ...(who ? {who} : {}),
+      kind: x.goal ? 'goal' : x.waiting ? 'wait' : 'task',
+      ...(x.goal ? {} : {owner: '本人'}),
+      ...(who && !x.goal ? {who} : {}),
       ...(x.in ? {in: x.in} : {}),
       certainty,
     });
@@ -1274,6 +1334,27 @@ export function add(events, state, request, now = Date.now()) {
     }
     if (x.on) {
       list.push({what: 'on', item, days: [x.on], certainty});
+    }
+  }
+  for (const {from, to, isGuess} of wires) {
+    const [start, end] = [from, to].map(
+      (name) =>
+        drafts.get(toTitleKey(name)) ?? {
+          item: name,
+          node: resolveItem(state, name).node,
+        },
+    );
+    // 本人がまだ答えていない項目には、つなげない
+    if (start.isGuess || end.isGuess || isGuess) {
+      notes.push(
+        `- 「${from}」と「${to}」は、まだつないでいません。推測に本人が答えたら、change の link でつないでください。`,
+      );
+    } else if (
+      !state.links.some(
+        (l) => l.from === start.node?.id && l.to === end.node?.id,
+      )
+    ) {
+      list.push({what: 'link', item: start.item, to: end.item});
     }
   }
   if (!list.length) {
@@ -1307,7 +1388,7 @@ export function add(events, state, request, now = Date.now()) {
   const lines = made.map((event) => {
     const {title, who, kind} = event.data;
     const dates = result.save
-      .filter((d) => d.item === event.item && d.kind !== 'make')
+      .filter((d) => d.item === event.item && ['by', 'on'].includes(d.kind))
       .map((d) =>
         d.kind === 'by'
           ? `${core.formatDateTime(d.data.day)}まで`
@@ -1315,6 +1396,7 @@ export function add(events, state, request, now = Date.now()) {
       );
     return `- ${[
       title,
+      kind === 'goal' && 'ゴール',
       who && (kind === 'wait' ? `${who}を待っている` : `${who}のこと`),
       ...dates,
       event.certainty === 'guess' && '推測なので「確かめること」へ',
@@ -1326,8 +1408,14 @@ export function add(events, state, request, now = Date.now()) {
     ok: true,
     save: result.save,
     text: [
-      `足しました（${made.length}件）。違っていたら undo に batch: "${made[0].batch}"。`,
+      `足しました（${made.length}件）。違っていたら undo に batch: "${result.save[0].batch}"。`,
       ...lines,
+      ...result.save
+        .filter((e) => e.kind === 'link')
+        .map((e) => {
+          const next = core.buildState([...events, ...result.save]);
+          return `- つないだ: 「${getTitle(next, e)}」→「${find(next, e.data.to).title}」`;
+        }),
       ...skipped,
       ...notes,
     ].join('\n'),

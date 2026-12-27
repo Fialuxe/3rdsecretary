@@ -635,6 +635,71 @@ try {
       await finger.context().close();
     },
   );
+  await check(
+    'ゴールを川で作ってつなぐと一番下に出て、手前を終えると、ひとりでに着く',
+    async () => {
+      const send = (batch, ops) =>
+        fetch(`${baseUrl}/api/add`, {
+          method: 'POST',
+          headers: {authorization: `Bearer ${KEY}`},
+          body: JSON.stringify({batch, happened: core.getTimestamp(), ops}),
+        });
+      await send('goal-1', [
+        make('entry', '申込書を出す'),
+        make('fee', '参加費を払う'),
+      ]);
+      const page = await open(phoneSize);
+      await page.click('#add-button');
+      await page.fill('#add-name', '3月末までに参加が決まっている');
+      await page.click('summary:has-text("自分で選ぶ")');
+      await page.check('#add-goal');
+      await page.click('#add-form .primary');
+      await page.waitForTimeout(500);
+      const made = (await readEvents()).find(
+        (e) => e.data?.title === '3月末までに参加が決まっている',
+      );
+      assert.equal(made.data.kind, 'goal');
+      await send('goal-2', [link('entry', made.item), link('fee', made.item)]);
+      await page.context().close();
+      const seen = await open(phoneSize);
+      const pool = seen.locator(`.pool[data-node-id="${made.item}"]`);
+      assert.match(await pool.textContent(), /いつまで？/);
+      const low = (await pool.boundingBox()).y;
+      for (const id of ['entry', 'fee']) {
+        const box = await seen
+          .locator(`.pool[data-node-id=${id}]`)
+          .boundingBox();
+        assert.ok(box.y < low, id);
+      }
+      await seen.click('nav [data-tab=todo]');
+      const today = seen.locator('#page-body');
+      assert.ok(!(await today.innerText()).includes('参加が決まっている'));
+      await send('goal-3', [
+        {kind: 'done', item: 'entry', data: {}},
+        {kind: 'done', item: 'fee', data: {}},
+      ]);
+      await seen.reload();
+      await seen.click('nav [data-tab=todo]');
+      const arrived = seen.locator('.arrived');
+      await arrived.waitFor();
+      assert.match(
+        await arrived.innerText(),
+        /たどり着いた\s*3月末までに参加が決まっている/,
+      );
+      if (shots) {
+        await arrived.scrollIntoViewIfNeeded();
+        await seen.screenshot({path: `${shots}/goal-today.png`});
+      }
+      await arrived.click();
+      await seen.waitForSelector('#panel.is-open');
+      assert.equal(await seen.locator('#panel [data-action=done]').count(), 0);
+      if (shots) {
+        await seen.waitForTimeout(500);
+        await seen.screenshot({path: `${shots}/goal-panel.png`});
+      }
+      await seen.context().close();
+    },
+  );
   await check('画面の誤りがない', async () => assert.deepEqual(errors, []));
 } finally {
   await browser.close();

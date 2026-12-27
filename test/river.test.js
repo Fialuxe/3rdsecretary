@@ -167,3 +167,51 @@ test('200件でも、水たまりは重ならず、すぐ作れる', () => {
     }
   });
 });
+
+test('ゴールは、どの用事よりも下に置く。着いた日は水が満ち、次の日には消える', () => {
+  const made = createBook(
+    [
+      ['box'],
+      ['one', {in: 'box'}],
+      ['two', {in: 'box'}],
+      ['three', {in: 'box'}],
+      ['goal', {kind: 'goal', in: 'box'}],
+      ['far', {kind: 'goal'}],
+      ['alone'],
+    ],
+    [
+      ['one', 'goal'],
+      ['two', 'three'],
+    ],
+  );
+  const {river, view} = flow(made.ev);
+  const {y} = river.pools.get('goal');
+  for (const id of ['box', 'one', 'two', 'three']) {
+    assert.ok(river.pools.get(id).y < y, id);
+  }
+  assert.ok(river.pools.get('alone').y < river.pools.get('far').y);
+  assert.equal(river.pools.get('goal').gate, 'none');
+  assert.ok(river.pools.get('goal').isSea);
+  assert.ok(!river.pools.get('box').isSea);
+  assert.ok(
+    !listGates(river, core.buildState(made.ev), view.day).some((p) =>
+      ['goal', 'far'].includes(p.id),
+    ),
+  );
+  // 先で待っている件数は、用事だけを数える
+  assert.equal(river.pools.get('one').behind, 1);
+  finish(made, 'done', 'one');
+  const after = flow(made.ev).river.pools.get('goal');
+  assert.equal(after.gate, 'open');
+  assert.ok(after.fill > 0.7);
+  const state = core.buildState(made.ev);
+  const next = core.addDays(TEST_DAY, 1);
+  assert.ok(
+    !buildRiver(
+      state,
+      core.buildView(state, next),
+      new Set(),
+      () => null,
+    ).pools.has('goal'),
+  );
+});

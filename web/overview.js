@@ -33,7 +33,9 @@ export function listGroups(state, view, scope) {
   );
   const isBox = (n) => core.getChildren(state, n.id).some(isOpen);
   const toGroup = (node, items) => {
-    const leaves = items.filter((n) => !isBox(n) && n.kind !== 'wish');
+    const leaves = items.filter(
+      (n) => !isBox(n) && !['goal', 'wish'].includes(n.kind),
+    );
     const rank = {ready: 0, unset: 1, wait: 2, theirs: 3};
     const all = leaves
       .map((n) => ({

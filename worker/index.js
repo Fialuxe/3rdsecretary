@@ -361,10 +361,10 @@ const EVENT_SCHEMA = z.object({
     ),
   title: z.string().optional(),
   kind: z
-    .enum(['task', 'wait', 'wish', 'habit', 'block'])
+    .enum(['task', 'wait', 'goal', 'wish', 'habit', 'block'])
     .optional()
     .describe(
-      'task やること / wait 相手待ち / wish いつか / habit 習慣 / block 使えない時間（不在、休み、守りたい時間）',
+      'task やること（動詞で言い切る作業） / wait 相手待ち / goal ゴール（いつまでに、どうなっているか。作業ではない。手前の用事を link でつなぐ） / wish いつか / habit 習慣 / block 使えない時間（不在、休み、守りたい時間）',
     ),
   in: z
     .string()
@@ -448,7 +448,7 @@ function createMcpServer(env) {
     {
       title: '見る',
       description:
-        '今の状態を読む。引数なしで、本人が今できること（急ぐ順と理由）、ほかの人の番、担当が決まっていないもの、待ち（誰を何日）、予定と締切の重なり、分かれ目、使えない時間、古い項目、確かめること、点検、最近の出来事をまとめて返す。時間の規模で見るなら part: "today"、"week"、"month"、"until"（いちばん遠い締切まで）。from と days で、来週などへずらせる。変える前に必ず呼び、1行目の seen の番号を change に付ける。',
+        '今の状態を読む。引数なしで、本人が今できること（急ぐ順と理由）、ほかの人の番、担当が決まっていないもの、待ち（誰を何日）、予定と締切の重なり、分かれ目、ゴール、使えない時間、古い項目、確かめること、点検、最近の出来事をまとめて返す。時間の規模で見るなら part: "today"、"week"、"month"、"until"（いちばん遠い締切まで）。from と days で、来週などへずらせる。変える前に必ず呼び、1行目の seen の番号を change に付ける。',
       inputSchema: {
         part: z
           .enum(Object.keys(PARTS))
@@ -476,12 +476,29 @@ function createMcpServer(env) {
     {
       title: '足す',
       description:
-        '新しいタスクを足す。look を先に呼ばなくてよい。要るのは title だけ。担当は本人になる。1つを後から分ける時は、in に元の項目の名前を書いて、分けた分を並べる。すでにあるものを変える時は change。',
+        '新しいタスクを足す。look を先に呼ばなくてよい。要るのは title だけ。担当は本人になる。何のためかが分かれば for に先のゴールを書くと、つながる。ゴール（いつまでに、どうなっているか）そのものは goal: true で足す。ゴールと手前の用事は、1回で一緒に足せる。1つを後から分ける時は、in に元の項目の名前を書いて、分けた分を並べる。すでにあるものを変える時は change。',
       inputSchema: {
         items: z
           .array(
             z.strictObject({
-              title: z.string().min(1).describe('何をするか。日付は by へ'),
+              title: z
+                .string()
+                .min(1)
+                .describe(
+                  '何をするか。日付は by へ。goal なら、いつまでに、どうなっているか（例: 3月末までに申請が通っている）',
+                ),
+              goal: z
+                .boolean()
+                .optional()
+                .describe(
+                  '本人のゴールなら true。することではなく、終わった時の状態。本人が言ったものだけ。あなた自身の目標や計画は入れない',
+                ),
+              for: z
+                .string()
+                .optional()
+                .describe(
+                  '何のためか。この次に来るゴールか用事の名前。一緒に足すものでも、前からあるものでもよい',
+                ),
               who: z.string().optional().describe('相手の名前'),
               waiting: z
                 .boolean()

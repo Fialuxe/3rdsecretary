@@ -87,6 +87,7 @@
  *   seq: number,
  *   guesses: !Array<!LedgerEvent>,
  *   offs?: !Map<string, boolean>,
+ *   arrivals?: !Map<string, boolean>,
  * }} State
  */
 
@@ -355,6 +356,7 @@ export const EVENT_LABELS = {
  * 項目の種類と、画面に出す名前。
  */
 export const ITEM_TYPE_LABELS = {
+  goal: 'ゴール',
   task: 'やること',
   wait: '待ち',
   wish: 'いつか',
@@ -853,7 +855,7 @@ export const isUnset = (state, node) =>
   getAssignee(state, node).side === 'unset' &&
   !getChildren(state, node.id).some((k) => !isClosed(state, k));
 /**
- * 中にある、まだ終わっていないものを返す。中をさらに分けた入れ物は、数えない。
+ * 中にある、まだ終わっていないものを返す。中をさらに分けた入れ物と、ゴールは、数えない。
  * @param {!State} state
  * @param {string} id
  * @return {!Array<!Node>}
@@ -861,6 +863,7 @@ export const isUnset = (state, node) =>
 export const listOpenInside = (state, id) =>
   getDescendants(state, id).filter(
     (n) =>
+      !isGoal(n) &&
       !isClosed(state, n) &&
       !getChildren(state, n.id).some((k) => !isClosed(state, k)),
   );
@@ -917,16 +920,93 @@ export const getDescendants = (s, id) =>
  * @return {boolean}
  */
 const isCompletable = (n) => n.kind === 'task' || n.kind === 'wait';
+/**
+ * ゴールかどうか。することではなく、終わった時にどうなっているかを表す。
+ * @param {{kind: string}} n
+ * @return {boolean}
+ */
+export const isGoal = (n) => n.kind === 'goal';
+/**
+ * 次へ進む前に、終わるのを待つものかどうか。
+ * @param {{kind: string}} n
+ * @return {boolean}
+ */
+const isAwaited = (n) => isCompletable(n) || isGoal(n);
+/**
+ * ゴールのすぐ手前にあるもの。線でつないだものと、中に入れたもの。
+ * @param {!State} state
+ * @param {!Node} goal
+ * @return {!Array<!Node>}
+ */
+export const listBefore = (state, goal) =>
+  unique([
+    ...state.links
+      .filter((l) => l.to === goal.id && !isRejectedPath(state, l))
+      .map((l) => findItem(state, l.from)),
+    ...getChildren(state, goal.id),
+  ]).filter(isAwaited);
+/**
+ * ゴールにたどり着いたかどうか。手前が全部終われば、だれも印を付けなくても着いたことになる。
+ * 手前が1つもないものは、着いたとは言わない。
+ * @param {!State} state
+ * @param {!Node} goal
+ * @return {boolean}
+ */
+function isReached(state, goal) {
+  state.arrivals ??= new Map();
+  if (!state.arrivals.has(goal.id)) {
+    state.arrivals.set(goal.id, false);
+    const before = listBefore(state, goal);
+    const isUndecided = state.links.some(
+      (l) =>
+        l.to === goal.id &&
+        l.when &&
+        findItem(state, l.from).done &&
+        !findItem(state, l.from).result,
+    );
+    state.arrivals.set(
+      goal.id,
+      !isUndecided &&
+        before.every((n) => isClosed(state, n)) &&
+        before.some((n) => isDone(state, n)),
+    );
+  }
+  return state.arrivals.get(goal.id);
+}
+/**
+ * ゴールにたどり着いた日。まだなら空。
+ * @param {!State} state
+ * @param {!Node} goal
+ * @return {string}
+ */
+export const getArrivedDay = (state, goal) =>
+  !isDone(state, goal)
+    ? ''
+    : goal.done
+      ? goal.doneAt
+      : listBefore(state, goal)
+          .filter((n) => isDone(state, n))
+          .map((n) =>
+            isGoal(n)
+              ? getArrivedDay(state, n)
+              : n.done
+                ? n.doneAt
+                : (getAncestors(state, n.id).find((p) => p.done)?.doneAt ?? ''),
+          )
+          .sort()
+          .at(-1);
 
 /* 状態。地図の判断を引き継ぐ */
 /**
- * 終わったかどうか。入れ物が終わっていれば、中も終わりとみなす。
+ * 終わったかどうか。入れ物が終わっていれば、中も終わりとみなす。ゴールは、手前が全部終われば終わり。
  * @param {!State} s
  * @param {!Node} n
  * @return {boolean}
  */
 export const isDone = (s, n) =>
-  n.done || getAncestors(s, n.id).some((p) => p.done);
+  n.done ||
+  (isGoal(n) && isReached(s, n)) ||
+  getAncestors(s, n.id).some((p) => p.done);
 /**
  * 分かれ目の選択肢を返す。分かれ目でなければ空。
  * @param {!State} s
@@ -1057,7 +1137,7 @@ export const getBlockers = (state, node) => {
       .filter((l) => {
         const a = findItem(state, l.from);
         return (
-          isCompletable(a) &&
+          isAwaited(a) &&
           (!isClosed(state, a) || (!!l.when && a.done && !a.result))
         );
       })
@@ -1114,7 +1194,16 @@ export const STATUS_LABELS = {
   habit: '習慣',
   wish: 'いつか',
   block: '使えない時間',
+  goal: 'ゴール',
 };
+/**
+ * 項目の今の状態を、人に見せる言葉にする。
+ * @param {!Node} node
+ * @param {string} status
+ * @return {string}
+ */
+export const describeStatus = (node, status) =>
+  isGoal(node) && status === 'done' ? 'たどり着いた' : STATUS_LABELS[status];
 
 /* 締切。手前へ伝わるのは、締切と決まった日だけ。候補は伝えない */
 /**
@@ -1132,7 +1221,7 @@ export function findNearestDue(state, node, day = getToday()) {
       !candidate ||
       seen.has(candidate.id) ||
       isClosed(state, candidate) ||
-      !isCompletable(candidate)
+      !isAwaited(candidate)
     ) {
       return;
     }
@@ -1663,7 +1752,7 @@ export const getHorizonDays = (state, day = getToday()) =>
     Math.max(
       7,
       ...state.nodes
-        .filter((n) => isCompletable(n) && !isClosed(state, n))
+        .filter((n) => isAwaited(n) && !isClosed(state, n))
         .flatMap((n) => [n.by, ...n.on, ...n.maybe.flat()])
         .filter(Boolean)
         .map((d) => countDaysBetween(day, d) + 1),
@@ -1691,6 +1780,7 @@ export function buildFrame(
   const open = state.nodes.filter(
     (n) => isCompletable(n) && !isClosed(state, n),
   );
+  const goals = state.nodes.filter((n) => isGoal(n) && !isClosed(state, n));
   const days = [];
   for (let offset = 0; offset < span; offset++) {
     const date = addDays(day, offset);
@@ -1711,8 +1801,15 @@ export function buildFrame(
         put('by', n, getTimePart(n.by));
       }
     }
+    for (const n of goals) {
+      if ([n.by, ...n.on].some((d) => d && getDatePart(d) === date)) {
+        put('goal', n, '');
+      }
+    }
     rows.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
-    const busy = rows.filter((r) => r.what !== 'by' && !theirs(r.node));
+    const busy = rows.filter(
+      (r) => !['by', 'goal'].includes(r.what) && !theirs(r.node),
+    );
     const over = busy.flatMap((first, offset) =>
       busy
         .slice(offset + 1)
@@ -1793,7 +1890,7 @@ export function buildFrame(
     }
   }
   // 長さが見えるように、始められる日から締切までを1本にする
-  const bars = open
+  const bars = [...open, ...goals]
     .filter(
       (n) =>
         !getDescendants(state, n.id).some(
@@ -1812,7 +1909,10 @@ export function buildFrame(
               to,
               soft: !node.by && !node.on.length,
               left: countDaysBetween(summary.day, to),
-              who: getAssignee(state, node),
+              // ゴールには担当がない
+              who: isGoal(node)
+                ? {text: '', from: null, side: 'me'}
+                : getAssignee(state, node),
               ...countUsableDays(
                 state,
                 node,
@@ -1969,7 +2069,8 @@ const isOptionalLine = (v, max) =>
 const isId = (v) => typeof v === 'string' && /^[\w-]{1,60}$/.test(v);
 const DATE_HELP =
   '日付は 2026-12-28、時刻も要るなら 2026-12-28T16:00（日本時間）の形で書いてください。';
-const ITEM_TYPE_HELP = '種類は task、wait、wish、habit、block のどれかです。';
+const ITEM_TYPE_HELP =
+  '種類は task、wait、goal、wish、habit、block のどれかです。';
 /**
  * 出来事の種類ごとの、中身の形の確かめ。だめなら理由を、よければ空か false を返す。
  * @type {!Object<string, function(*): (string|boolean)>}
