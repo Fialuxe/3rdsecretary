@@ -368,10 +368,10 @@ const EVENT_SCHEMA = z.object({
       'why の文。起きた事実と、対処で決めたことだけ（例: カードの番号が変わった。対処のために新しい番号で登録し直す）。起きた日は happened に、だれの言葉かは by に書く。settle で違っていた時は、本人が言った理由',
     ),
   kind: z
-    .enum(['task', 'wait', 'goal', 'wish', 'habit', 'block'])
+    .enum(['task', 'wait', 'goal', 'wish', 'habit', 'block', 'source'])
     .optional()
     .describe(
-      'task やること（動詞で言い切る作業） / wait 相手待ち / goal ゴール（いつまでに、どうなっているか。作業ではない。手前の用事を link でつなぐ） / wish いつか / habit 習慣 / block 使えない時間（不在、休み、守りたい時間）',
+      'task やること（動詞で言い切る作業） / wait 相手待ち / goal ゴール（いつまでに、どうなっているか。作業ではない。手前の用事を link でつなぐ） / wish いつか / habit 習慣 / block 使えない時間（不在、休み、守りたい時間） / source 大きな流れ（本人が頭の使い方で分けた、いちばん外の区切り。例: 大学、個人。用事ではない）',
     ),
   in: z
     .string()

@@ -36,11 +36,14 @@ import {
   buildRiver,
   getGate,
   isYours,
+  UNSORTED_NAME,
   countGates,
   EVERY_FLOW,
+  findSeaAt,
   listGates,
   listOpenedBy,
 } from './river.js';
+import {findSource, listGoals} from './path.js';
 import {buildGround} from './ground.js';
 import {arrangeHandovers, buildRelay} from './relay.js';
 import {createWater} from './water.js';
@@ -429,6 +432,8 @@ let river = {
   lake: {left: 0, right: 0, top: 0},
   loose: null,
   flows: {all: 0, shown: 0},
+  seas: [],
+  capes: [],
 };
 /** 開いてから1度だけ、滝から水を流して見せる。 */
 let hasFlowed = false;
@@ -539,7 +544,7 @@ function drawRiver() {
   );
   getElement('world').innerHTML = '';
   const hint = getElement('map-hint');
-  hint.hidden = river.pools.size > 0 || !hasFitted;
+  hint.hidden = river.pools.size > 0 || river.seas.length > 0 || !hasFitted;
   hint.innerHTML =
     '川はまだありません<small>土を2回続けて押すと、穴が掘れて、用事を1つ置けます。</small>';
   const hasPools = river.pools.size > 0;
@@ -557,12 +562,104 @@ function drawRiver() {
 /** 並行している流れの数を、滝の上で静かに言う。全部を見ている時は、初めの形に戻せる。 */
 function renderFlowNote() {
   const {all, shown} = river.flows;
+  const less = '<button data-flows="less">急ぐものだけ</button>';
   const isWide = openedStops.has(EVERY_FLOW) && all > 0;
-  const html = all
-    ? `<span>${all}つの流れ${shown < all ? `<small>うち急ぐ${shown}つ</small>` : ''}</span>${isWide ? '<button data-flows="less">急ぐものだけ</button>' : ''}`
-    : '';
-  if (getElement('flow-note').innerHTML !== html) {
-    getElement('flow-note').innerHTML = html;
+  const html = river.seas.length
+    ? river.seas
+        .map(
+          ({id, title, count, items}) =>
+            `<span class="sea-name" data-at="${escapeHtml(id)}"><button data-sea="${escapeHtml(id)}">${escapeHtml(title)}<small>${count ? `今、${count}つの流れ` : items ? `${items}件` : 'まだ空'}</small></button>${openedStops.has(`${EVERY_FLOW}:${id}`) ? less : ''}</span>`,
+        )
+        .join('') +
+      '<button class="sea-side is-left"></button><button class="sea-side is-right"></button>'
+    : all || river.loose
+      ? `${all ? `<span>${all}つの流れ${shown < all ? `<small>うち急ぐ${shown}つ</small>` : ''}</span>` : ''}${isWide ? less : '<button data-sea="" aria-label="大きな流れを、用途で分ける">用途で分ける</button>'}`
+      : '';
+  const note = getElement('flow-note');
+  if (noteHtml !== html) {
+    noteHtml = html;
+    note.innerHTML = html;
+    note.classList.toggle('has-seas', river.seas.length > 0);
+  }
+}
+let noteHtml = '';
+/** 今見ている大きな流れ。次に開いた時も、ここから見せる。 */
+let seaId = localStore.get('sea') ?? '';
+/** 海の名前を、見えている所に留める。画面の外の海は、端のボタンにする。 */
+function placeSeaNames() {
+  const {seas} = river;
+  if (!seas.length || mapMode !== 'river' || currentTab !== 'map') {
+    return;
+  }
+  const wide = getElement('board').clientWidth;
+  const toScreen = (x) => x * camera.z + camera.x;
+  const note = getElement('flow-note');
+  note.querySelectorAll('.sea-name').forEach((element, index) => {
+    const sea = seas[index];
+    // 引いて見ると海が狭くなる。先に件数をしまい、名前は残す
+    const room = (sea.right - sea.left) * camera.z - 12;
+    element.classList.toggle('is-tight', room < 270);
+    element.style.maxWidth = `${Math.max(44, room)}px`;
+    const end = toScreen(sea.right) - element.offsetWidth - 6;
+    const x = Math.min(Math.max(toScreen(sea.left) + 12, 14), end);
+    element.style.transform = `translateX(${Math.round(x)}px)`;
+  });
+  const middle = findSeaAt(river, (wide / 2 - camera.x) / camera.z);
+  const now = seas.indexOf(middle);
+  const isHidden = (sea) =>
+    toScreen(sea.left) > wide - 90 || toScreen(sea.right) < 40;
+  for (const [side, sea] of [
+    ['left', seas[now - 1]],
+    ['right', seas[now + 1]],
+  ]) {
+    const button = note.querySelector(`.sea-side.is-${side}`);
+    button.hidden = !sea || !isHidden(sea);
+    if (!button.hidden && button.dataset.go !== sea.id) {
+      button.dataset.go = sea.id;
+      button.textContent =
+        side === 'left' ? `‹ ${sea.title}` : `${sea.title} ›`;
+      button.setAttribute('aria-label', `「${sea.title}」へ動く`);
+    }
+  }
+  if (hasFitted && middle.id !== seaId) {
+    seaId = middle.id;
+    localStore.set('sea', seaId);
+  }
+}
+/**
+ * 用事の入っている流れを丸ごと、別の大きな流れへ移す。
+ * @param {string} id
+ * @param {string} to 空なら、分けていない所へ戻す。
+ */
+function assignFlow(id, to) {
+  const root =
+    [core.findItem(state, id), ...core.getAncestors(state, id)]
+      .filter((n) => !core.isSource(n))
+      .at(-1)?.id ?? id;
+  const {goals} = listGoals(state, view);
+  const roots = goals.find((goal) => goal.roots.includes(root))?.roots ?? [
+    root,
+  ];
+  const moved = roots.filter((x) => (core.findItem(state, x).in ?? '') !== to);
+  // 前の海での置き場所は、次の海では意味がない
+  for (const x of roots.flatMap((r) => [
+    r,
+    ...core.getDescendants(state, r).map((n) => n.id),
+  ])) {
+    if (store.places[toRiverSpot(x)]) {
+      clearPlace(toRiverSpot(x));
+    }
+  }
+  if (
+    moved.length &&
+    record(moved.map((item) => ({kind: 'move', item, data: {in: to || null}})))
+  ) {
+    showToast(
+      `「${core.getTitle(state, id)}」${roots.length > 1 ? 'の流れ' : ''}を「${to ? core.getTitle(state, to) : UNSORTED_NAME}」に入れました`,
+      ['戻す', undoLast],
+    );
+  } else {
+    drawMap();
   }
 }
 /** 地図の見える範囲。下の紙が開いている時は、その上だけ。 */
@@ -627,25 +724,47 @@ function flyToPool(id) {
  * @param {boolean=} wantsWhole 小さくなっても、全体を入れるかどうか。
  */
 function fitRiver(wantsWhole = false) {
+  camera = findRiverView(wantsWhole);
+  applyCamera();
+}
+/**
+ * 大きな流れに分けてある時は、全体でなければ、今見ている海だけを入れる。
+ * @param {boolean} wantsWhole
+ * @return {{x: number, y: number, z: number}}
+ */
+function findRiverView(wantsWhole) {
   const {w: wide, h: high} = getOpenArea();
-  const boxes = [...positions.values()];
-  if (!boxes.length) {
-    camera = {x: wide / 2, y: high * 0.3, z: 1};
-    applyCamera();
-    return;
+  const {seas} = river;
+  const sea = wantsWhole
+    ? null
+    : (seas.find((s) => s.id === seaId) ?? seas[0] ?? null);
+  const boxes = [...positions]
+    .filter(([id]) => !sea || river.pools.get(id).source === sea.id)
+    .map(([, box]) => box);
+  if (!boxes.length && !seas.length) {
+    return {x: wide / 2, y: high * 0.3, z: 1};
   }
-  const left = Math.min(...boxes.map((b) => b.x)) - 40;
-  const right = Math.max(...boxes.map((b) => b.x + b.w)) + 130;
-  const bottom = Math.max(...boxes.map((b) => b.y + b.h)) + 40;
-  const top = -214;
+  const [left, right] = seas.length
+    ? sea
+      ? [sea.left, sea.right]
+      : [seas[0].left - 30, seas.at(-1).right + 30]
+    : [
+        Math.min(...boxes.map((b) => b.x)) - 40,
+        Math.max(...boxes.map((b) => b.x + b.w)) + 130,
+      ];
+  const bottom = Math.max(300, ...boxes.map((b) => b.y + b.h)) + 40;
+  // 海の名前と、隣の海へのボタンの分を、上に空ける
+  const top = seas.length ? -260 : -214;
   const whole = Math.min(1, wide / (right - left), high / (bottom - top));
   const isWhole = wantsWhole || whole >= 0.5;
   const z = isWhole
     ? Math.max(RIVER_ZOOM.least, whole)
     : Math.min(RIVER_ZOOM.open, wide / 520);
   // 滝と、その真下のいちばん急ぐ流れを、真ん中に置く
-  const start = river.channels.find((c) => c.isFall)?.points[0];
-  camera = {
+  const start = river.channels.find(
+    (c) => c.isFall && (!sea || c.when === `fall:${sea.id}`),
+  )?.points[0];
+  return {
     z,
     // 左端より外の、何もない土は見せない
     x:
@@ -657,10 +776,9 @@ function fitRiver(wantsWhole = false) {
           ),
     // 縦が余っても滝の上を広げず、上から始める
     y:
-      (isWhole ? Math.min(60, Math.max(0, high - (bottom - top) * z) / 2) : 0) -
-      top * z,
+      (isWhole ? Math.min(60, Math.max(0, high - (bottom - top) * z) / 2) : 0) +
+      (seas.length ? Math.max(-top * z, 96 + 166 * z) : -top * z),
   };
-  applyCamera();
 }
 /** 答える前の水門の様子。答えて変わった時だけ、水を追いかける。 */
 let lastGate = '';
@@ -834,7 +952,7 @@ function renderGate() {
   }[gate]();
   return [
     node.title,
-    `<div class="gate-card is-${gate}"><p class="gate-ask">${text}</p>${more}${goal && gate !== 'open' ? `<p class="gate-goal">行き先 ${renderButton(`gate-go:${goal.id}`, goal.title)}</p>` : ''}</div><div class="button-row">${buttons}${renderButton('gate-more', '詳細')}</div>`,
+    `<div class="gate-card is-${gate}"><p class="gate-ask">${text}</p>${more}${goal && gate !== 'open' ? `<p class="gate-goal">行き先 ${renderButton(`gate-go:${goal.id}`, goal.title)}</p>` : ''}</div><div class="button-row">${buttons}${renderButton('gate-more', '詳細')}${renderButton('drop', 'いらない')}</div>${renderDrop(node)}`,
   ];
 }
 
@@ -988,7 +1106,13 @@ getElement('minimap').addEventListener('keydown', (event) => {
  * 地図の外まで動かして、何も見えなくなるのを防ぐ。
  */
 function clampCamera() {
-  const boxes = [...positions.values()];
+  // 用事がまだない海へも、動いて行ける
+  const boxes = [
+    ...positions.values(),
+    ...(mapMode === 'river'
+      ? river.seas.map((s) => ({x: s.left, y: 0, w: s.right - s.left, h: 0}))
+      : []),
+  ];
   if (!boxes.length || isNaming) {
     return;
   }
@@ -1017,6 +1141,7 @@ let isClose = false;
 const applyCamera = () => {
   clampCamera();
   water.move(camera);
+  placeSeaNames();
   const world = getElement('world');
   world.style.setProperty('--k', Math.max(1, 1 / camera.z));
   if (mapMode === 'people') {
@@ -1338,7 +1463,12 @@ function movePool(id, moveX, moveY) {
   if (!pool?.node) {
     return;
   }
-  place(spotId, pool.x + moveX, pool.y + moveY);
+  const sea = findSeaAt(river, pool.x + moveX);
+  if (sea && sea.id !== pool.source) {
+    assignFlow(id, sea.id);
+    return;
+  }
+  place(spotId, pool.x + moveX - (pool.origin ?? 0), pool.y + moveY);
   noteMove(`「${pool.node.title}」 動かした`, () =>
     before ? place(spotId, before.x, before.y) : clearPlace(spotId),
   );
@@ -1562,7 +1692,14 @@ getElement('map-bar').addEventListener('click', (event) => {
   }
 });
 getElement('flow-note').addEventListener('click', (event) => {
-  if (event.target.closest('button')) {
+  const button = event.target.closest('button');
+  if (button?.dataset.sea !== undefined) {
+    openPanel('sources');
+  } else if (button?.dataset.go !== undefined) {
+    closePanel();
+    seaId = button.dataset.go;
+    flyTo(findRiverView(false));
+  } else if (button) {
     openedStops.clear();
     closePanel();
     drawMap();
@@ -2343,8 +2480,11 @@ function finishDig(found) {
   // ほかの水たまりに重ねて離しても、隠れない所へずらす
   const room = {x: hole.x - 24, y: hole.y - 24, w: 48, h: 48};
   const shift = findFreeShift([room], [...positions.values()]);
+  const sea = partner
+    ? river.seas.find((s) => s.id === river.pools.get(partner.id)?.source)
+    : findSeaAt(river, hole.x);
   store.places[toRiverSpot(id)] = {
-    x: Math.round(hole.x + shift.x),
+    x: Math.round(hole.x + shift.x - (sea?.origin ?? 0)),
     y: Math.round(hole.y + shift.y),
   };
   riverFocus = id;
@@ -2355,7 +2495,7 @@ function finishDig(found) {
       item: id,
       data: {
         title,
-        in: partner?.in ?? null,
+        in: (partner ? partner.in : sea?.id) || null,
         kind: isGoal ? 'goal' : isWait ? 'wait' : 'task',
         ...(who && !isGoal ? {who: findSamePerson(names, who) ?? who} : {}),
       },
@@ -2477,6 +2617,11 @@ let peeked = null;
  * @param {string=} id
  */
 function openPanel(name, id) {
+  const wanted = name === 'item' && core.findItem(state, id);
+  if (wanted && core.isSource(wanted)) {
+    openPanel('sources');
+    return;
+  }
   const start = panel ? null : {...camera};
   leaveDig();
   clearMessage();
@@ -3157,6 +3302,8 @@ function renderPanel() {
     link: renderLink,
     add: renderAddForm,
     person: renderPerson,
+    sources: renderSources,
+    tidy: renderTidy,
     ask: renderAsk,
     set: renderSettings,
     help: renderHelp,
@@ -3224,6 +3371,7 @@ function renderItem() {
   if (status !== 'done' && node.kind !== 'block') {
     acts.push(renderButton('add-inside', '中に足す'));
   }
+  acts.push(renderButton('drop', 'いらない'));
   const way = [...core.getAncestors(state, node.id)].reverse();
   const owner = core.getAssignee(state, node);
   const isPlain = status === 'ready' && owner.side === 'me' && !owner.from;
@@ -3242,7 +3390,7 @@ function renderItem() {
         '',
       )}${guesses.map((e) => `<div class="highlight"><span class="muted">Museの推測。まだ反映していません</span><b>${escapeHtml(core.describeEvent(state, e))}</b>${renderSource(e)}<div class="button-row">${renderButton(`yes:${e.id}`, 'そう', 'primary')}${renderButton(`no:${e.id}`, '違う')}</div></div>`).join('')}
   <section class="why"><h3>背景</h3>${renderBackground(node.id) || '<p class="muted">まだ書かれていません。</p>'}${renderFold('add-why', '背景を足す', `<form id="why-form"><label>いつ<input id="why-day" type="date" value="${view.day}" max="${view.day}" required></label><label>何が起きた<input id="why-text" maxlength="200" value="${escapeHtml(localStore.get(`why:${node.id}`) ?? '')}" placeholder="〇〇が起きた。対処のために〇〇する" autocomplete="off" required></label><button class="primary">足す</button></form>`)}</section>
-  <div class="button-row">${acts.join('')}</div>
+  <div class="button-row">${acts.join('')}</div>${renderDrop(node)}
   ${isGoal && status !== 'done' ? `<p>${before.length ? '手前の用事が全部終わると、たどり着きます。' : 'まだ、手前の用事がつながっていません。用事を開いて「この次にやること」に、これを選ぶとつながります。'}</p>${before.length ? `<h3>手前の用事</h3>${before.map((n) => renderItemRow(n, describeItem(n))).join('')}` : ''}` : ''}
   ${inner.length && !isGoal ? `<h3>中 ${inner.length}件</h3>${inner.map((n) => renderItemRow(n, describeItem(n))).join('')}` : ''}
   <p>${isPlain ? '' : core.describeStatus(node, status)}${isPlain ? '' : isGoal ? (status === 'goal' ? `。${describeGoalDay(node)}` : '') : node.kind === 'block' ? `。効く範囲は${escapeHtml(core.getBlockScope(state, node).name)}` : `。担当は${escapeHtml(core.getAssignee(state, node).text || '未定')}${core.getAssignee(state, node).from ? `（「${escapeHtml(core.getAssignee(state, node).from.title)}」から）` : ''}`}${status === 'wait' ? `。${escapeHtml(node.who || '相手は未記入')}を${core.countWaitingDays(state, node, view.day)}日${node.until ? `。${node.until.day ? `${core.formatDateTime(node.until.day)}まで待つ` : ''}${node.until.then ? `。来なければ「${escapeHtml(node.until.then)}」` : ''}` : ''}` : ''}${
@@ -3264,6 +3412,7 @@ function renderItem() {
   <div class="two-columns"><label>種類<select id="item-type">${Object.entries(
     core.ITEM_TYPE_LABELS,
   )
+    .filter(([k]) => k !== 'source')
     .map(
       ([k, v]) =>
         `<option value="${k}" ${k === node.kind ? 'selected' : ''}>${v}</option>`,
@@ -3286,6 +3435,7 @@ function renderItem() {
     .filter(
       (n) =>
         n.id !== node.id &&
+        !core.isSource(n) &&
         !state.links.some((l) => l.from === node.id && l.to === n.id) &&
         !core.findCycle(state, {kind: 'link', item: node.id, data: {to: n.id}}),
     )
@@ -3303,8 +3453,7 @@ function renderItem() {
   ${node.on.length > 1 ? `<p class="muted">日は${escapeHtml(core.formatDates(node.on))}。上の欄で書き換えると1つになります。</p>` : ''}${node.maybe.length > 1 ? `<p class="muted">候補は${escapeHtml(node.maybe.map(core.formatDateRange).join('か'))}。上の欄で書き換えると1つになります。</p>` : ''}`,
   )}
   ${renderFold('past', `これまでの出来事 ${hist.length}件`, `<div class="highlight"><span class="muted">最後の出来事</span><b>${escapeHtml(core.describeEvent(state, event))}</b>${escapeHtml(formatHappened(event))}${idle ? `（${idle}日前）` : ''}・${formatSource(event)}${renderSource(event)}</div>${node.checked && node.checked !== event ? `<p>最後に確かめたのは${core.formatMonthDay(node.checked.happened)}（${formatSource(node.checked)}）。</p>` : ''}<p class="muted">出典はMuseが書いたもので、照合はしていません。</p><div class="history">${hist.map((e) => `<div class="${state.dead.has(e.id) ? 'is-voided' : ''}"><time>${core.formatMonthDay(e.happened)}</time><span>${escapeHtml(core.describeEvent(state, e))}<small>${formatSource(e)}${state.dead.has(e.id) ? '・打ち消した' : state.late.has(e.id) ? '・後から届いた古い出来事なので、今の状態は変えていない' : ''}</small></span>${state.dead.has(e.id) || e.kind === 'make' ? '' : `<button data-action="void:${escapeHtml(e.id)}">打ち消す</button>`}</div>`).join('')}</div>`)}
-  ${renderFold('more', 'ほかの操作', `<div class="button-row">${isGoal && status !== 'done' ? renderButton('done', 'もうたどり着いた') : ''}${renderButton('check', '今もこのままと確かめた')}${currentTab === 'map' ? '' : renderButton('show-on-map', '地図で見る')}${renderButton('top', node.top ? '最優先の印を外す' : '最優先の印を付ける')}${node.in ? renderButton('outside', '外に出す') : ''}</div>`)}
-  ${renderDrop(node)}`,
+  ${renderFold('more', 'ほかの操作', `<div class="button-row">${isGoal && status !== 'done' ? renderButton('done', 'もうたどり着いた') : ''}${renderButton('check', '今もこのままと確かめた')}${currentTab === 'map' ? '' : renderButton('show-on-map', '地図で見る')}${renderButton('top', node.top ? '最優先の印を外す' : '最優先の印を付ける')}${node.in ? renderButton('outside', '外に出す') : ''}</div>`)}`,
   ];
 }
 /** 中身をどうするか聞いている、消しかけの項目。 */
@@ -3315,13 +3464,10 @@ let droppingId = '';
  * @return {string}
  */
 function renderDrop(node) {
-  const {inside, before, after} = core.describeDrop(state, node.id);
-  const name = (ids) =>
-    `「${escapeHtml(core.getTitle(state, ids[0]))}」${ids.length > 1 ? `など${ids.length}件` : ''}`;
-  if (droppingId === node.id && inside) {
-    return `<div class="highlight drop" role="group" aria-label="消し方"><b>中に${inside}件あります</b><div class="button-row">${renderButton('drop-all', '中身も一緒に消す')}${renderButton('drop-only', '中身は残して外に出す')}${renderButton('drop-stop', '消さない')}</div></div>`;
-  }
-  return `<div class="drop"><div class="button-row">${renderButton('drop', '消す')}</div><p class="muted">間違って作ったものや、いらなくなったものに。終わった扱いにはならず、いつでも元に戻せます。${before.length && after.length ? `${name(before)}の次は、${name(after)}になります。` : ''}</p></div>`;
+  const {inside} = core.describeDrop(state, node.id);
+  return droppingId === node.id && inside
+    ? `<div class="highlight drop" role="group" aria-label="消し方"><b>中に${inside}件あります</b><div class="button-row">${renderButton('drop-all', '中身も一緒に消す')}${renderButton('drop-only', '中身は残して外に出す')}${renderButton('drop-stop', '消さない')}</div></div>`
+    : '';
 }
 /**
  * 開いている項目を消し、戻し方と一緒に知らせる。
@@ -3634,7 +3780,7 @@ function renderTodo() {
   }
   return [
     '',
-    `${renderToday(renderAskEntry())}${renderDraft()}${renderThreeColumns(view)}${view.theirs.length ? renderFold('theirs', `ほかの人の番 ${view.theirs.length}件`, view.theirs.map(renderTheirs).join('')) : ''}${view.unset.length ? renderFold('unset', `担当が決まっていない ${view.unset.length}件`, view.unset.map((x) => renderItemRow(x.node, x.why)).join('')) : ''}${renderFinished()}`,
+    `${renderToday(renderAskEntry())}${renderDraft()}${renderThreeColumns(view)}${view.theirs.length ? renderFold('theirs', `ほかの人の番 ${view.theirs.length}件`, view.theirs.map(renderTheirs).join('')) : ''}${view.unset.length ? renderFold('unset', `担当が決まっていない ${view.unset.length}件`, view.unset.map((x) => renderItemRow(x.node, x.why)).join('')) : ''}${renderFinished()}${listTidy().length ? `<div class="button-row tidy-entry">${renderButton('tidy', 'いらないものを選んで消す')}</div>` : ''}`,
   ];
 }
 let query = '';
@@ -3912,6 +4058,104 @@ function renderTimeline(frame, start, wide) {
   return `<h3>日付のあるもの ${frame.bars.filter((x) => !core.isGoal(x.node)).length}件</h3><div class="timeline">${ticks.map((d) => `<span class="timeline-tick" style="left:${toPercent(d)}%">${core.formatMonthDay(d)}</span>`).join('')}${blockedDays.map((d) => `<span class="blocked-day" style="left:${toPercent(d)}%;width:${100 / wide}%"></span>`).join('')}${frame.bars.map((x) => `<button class="timeline-bar ${x.soft ? 'muted' : ''} ${x.who.side === 'theirs' ? 'is-theirs' : ''} ${core.isGoal(x.node) ? 'is-goal' : ''}" data-item="${escapeHtml(x.node.id)}">${escapeHtml(x.node.title)}<small>${core.isGoal(x.node) ? 'ゴール。' : ''}${x.left > 300 ? `${x.to.slice(0, 4)}/` : ''}${core.formatDateTime(x.to)}${x.soft ? 'の候補' : x.node.by ? 'まで' : ''}${x.left < 0 ? '' : x.left ? `。あと${x.left}日` : '。今日'}${x.by.size ? `、使える日${x.free}日` : ''}${x.who.side === 'theirs' ? `。${escapeHtml(x.who.text)}` : x.who.side === 'unset' ? '。担当未定' : ''}</small><i style="--a:${toPercent(x.from)}%;--b:${Math.min(100, toPercent(x.to) + 100 / wide)}%"></i></button>`).join('')}</div>${frame.beyond ? `<p class="muted">この先の締切が、ほかに${frame.beyond}件。</p>` : ''}`;
 }
 /**
+ * 大きな流れを決める画面を作る。名前と数は本人が決め、流れを1つずつ振り分ける。
+ * @return {!Array<string>} 題とHTML。
+ */
+function renderSources() {
+  const sources = state.nodes.filter(core.isSource);
+  const {goals, alone} = listGoals(state, view);
+  const flows = [
+    ...goals.map((goal) => ({
+      id: goal.id,
+      title: goal.title,
+      source: goal.source,
+      count: goal.roots.length,
+    })),
+    ...alone.map((n) => ({
+      id: n.id,
+      title: n.title,
+      source: findSource(state, n.id),
+      count: 1,
+    })),
+  ];
+  const row = (x) =>
+    `<div class="sort-row"><span>${escapeHtml(x.title)}${x.count > 1 ? `<small>つながった${x.count}件</small>` : ''}</span><div class="button-row">${sources.map((s) => `<button data-action="to-source:${escapeHtml(s.id === x.source ? '' : s.id)}|${escapeHtml(x.id)}" aria-pressed="${s.id === x.source}" class="${s.id === x.source ? 'primary' : ''}">${escapeHtml(s.title)}</button>`).join('')}</div></div>`;
+  const unsorted = flows.filter((x) => !x.source).map(row);
+  const sorted = flows.filter((x) => x.source).map(row);
+  return [
+    '大きな流れ',
+    `<p>頭の使い方が違うものを、別の海と滝に分けます。名前も数も、いつでも変えられます。</p>
+  ${sources.map((s) => `<div class="source-row"><input data-source-name="${escapeHtml(s.id)}" value="${escapeHtml(s.title)}" maxlength="80" aria-label="大きな流れの名前">${renderButton(`drop-source:${s.id}`, '消す')}</div>`).join('')}
+  <form id="source-form" class="source-row"><input id="source-new" maxlength="80" autocomplete="off" enterkeyhint="done" aria-label="新しい大きな流れの名前" placeholder="${sources.length ? 'もう1つ足す' : '例: 大学'}" required><button class="primary">足す</button></form>
+  ${sources.length && unsorted.length ? `<h3>${UNSORTED_NAME} ${unsorted.length}件</h3><p class="muted">入れる先を押します。つながった用事は、まとめて動きます。</p>${renderShortList('unsorted', unsorted, 8, '')}` : ''}
+  ${sorted.length ? renderFold('sorted', `分けたもの ${sorted.length}件`, sorted.join('')) : ''}`,
+  ];
+}
+/** 「いらないものを選んで消す」で、選んだもの。 */
+const tidyIds = new Set();
+/**
+ * 消すかどうかを選べるもの。長く動きのないものから並べる。
+ * @return {!Array<!core.Node>}
+ */
+const listTidy = () =>
+  state.nodes
+    .filter((n) => !core.isSource(n) && !core.isClosed(state, n))
+    .map((node) => ({node, idle: core.countIdleDays(node, view.day)}))
+    .toSorted((a, b) => b.idle - a.idle)
+    .map(({node}) => node);
+const renderTidyBar = () =>
+  tidyIds.size
+    ? renderButton('tidy-drop', `選んだ${tidyIds.size}件を消す`, 'primary')
+    : '<p class="muted">いらないものに印を付けます。消しても、いつでも戻せます。</p>';
+/**
+ * いらないものを、まとめて選んで消す画面を作る。
+ * @return {!Array<string>} 題とHTML。
+ */
+function renderTidy() {
+  const list = listTidy();
+  return [
+    'いらないものを選ぶ',
+    `<div class="tidy-bar">${renderTidyBar()}</div>${list
+      .map((n) => {
+        const {inside} = core.describeDrop(state, n.id);
+        const box = core.findItem(state, n.in);
+        const about = [
+          box && box.title,
+          inside && `中の${inside}件も一緒に消える`,
+          `最後に動いたのは${core.formatMonthDay(n.last.happened)}`,
+        ];
+        return `<label class="tick tidy-row"><input type="checkbox" data-tidy="${escapeHtml(n.id)}" ${tidyIds.has(n.id) ? 'checked' : ''}><span>${escapeHtml(n.title)}<small>${escapeHtml(about.filter(Boolean).join('・'))}</small></span></label>`;
+      })
+      .join('')}`,
+  ];
+}
+/** 選んだものを消す。中にあるものは、入れ物と一緒に消える。 */
+function dropTidied() {
+  const ids = [...tidyIds].filter(
+    (id) =>
+      core.findItem(state, id) &&
+      !core.getAncestors(state, id).some((p) => tidyIds.has(p.id)),
+  );
+  if (
+    ids.length &&
+    record(
+      ids.map((item) => ({
+        kind: 'drop',
+        item,
+        data: core.describeDrop(state, item).inside ? {deep: true} : {},
+      })),
+    )
+  ) {
+    const {size} = tidyIds;
+    tidyIds.clear();
+    renderPanel();
+    showToast(`${size}件を消しました。終わった扱いにはしていません。`, [
+      '戻す',
+      undoLast,
+    ]);
+  }
+}
+/**
  * 追加の画面を作る。
  * @return {!Array<string>} 題とHTML。
  */
@@ -3919,12 +4163,19 @@ function renderAddForm() {
   const inside = insideId && core.findItem(state, insideId);
   const draft = localStore.get('add') ?? {};
   const spots = state.nodes.filter(
-    (n) => core.getChildren(state, n.id).length && !core.isClosed(state, n),
+    (n) =>
+      core.isSource(n) ||
+      (core.getChildren(state, n.id).length && !core.isClosed(state, n)),
   );
   if (inside && !spots.includes(inside)) {
     spots.push(inside);
   }
-  const placeId = inside?.id ?? draft.into ?? '';
+  const placeId =
+    inside?.id ??
+    draft.into ??
+    (currentTab === 'map' && mapMode === 'river' && core.findItem(state, seaId)
+      ? seaId
+      : '');
   const about = inside
     ? `「${inside.title}」の中`
     : addNear && addNear !== '本人'
@@ -3949,7 +4200,7 @@ function renderAddForm() {
       .map((name) => `<option value="${escapeHtml(name)}">`)
       .join(
         '',
-      )}</datalist><label class="tick"><input id="add-wait" type="checkbox" ${draft.isWait ? 'checked' : ''}>返事を待っている</label><label class="tick"><input id="add-goal" type="checkbox" ${draft.isGoal ? 'checked' : ''}>ゴール（終わった時に、どうなっているか）</label><label>どのプロジェクト<select id="add-place"><option value="">入れない</option>${spots
+      )}</datalist><label class="tick"><input id="add-wait" type="checkbox" ${draft.isWait ? 'checked' : ''}>返事を待っている</label><label class="tick"><input id="add-goal" type="checkbox" ${draft.isGoal ? 'checked' : ''}>ゴール（終わった時に、どうなっているか）</label><label>どの流れ、どのプロジェクト<select id="add-place"><option value="">入れない</option>${spots
       .map(
         (n) =>
           `<option value="${escapeHtml(n.id)}" ${n.id === placeId ? 'selected' : ''}>${escapeHtml(
@@ -4027,7 +4278,7 @@ function renderHelp() {
     `<div class="legend-row"><span class="node ${c}"></span><p>${t}</p></div>`;
   return [
     '使い方',
-    `${mapMode === 'river' ? '<p>上の滝が今。水はここから入り、下の大きい水たまり、つまり行き先へ向かいます。いちばん急ぐ流れが滝の真下です。流れが多い時は、急ぐ3つだけを出し、残りは「ほか〇つの流れ」にまとめます。終わった所まで水が流れています。黄色い水門はあなたの番、赤紫の水門は相手の番。乾いた川底は、まだ先です。</p><p>大きい水たまりほど、先で多くの用事が待っています。押すと、聞くことが1つ出ます。答えると、水が進みます。</p><p>土を2回続けて押すと、穴が掘れて、新しい用事になります。水たまりの上と下の丸を引くと、水が伸びます。土の上で離すと次の用事ができ、別の水たまりで離すとつながります。長く押すと動かせます。</p>' : ''}${mapMode === 'people' ? '<p>上の滝が今、下が先。水は、今その用事を持っている人へ落ち、水門で止まっています。乾いた川底は、水門が開いた後に行く所です。黄色い水門はあなたの番、赤紫は相手の番。</p><p>待っているタスクは相手の近く、自分の番のタスクは自分の近くにあります。人を押すと、その人のタスクが出ます。</p><p>長く押すと動かせます。別の人の近くに置くと、その人とのタスクになります。</p>' : ''}<p>2本の指で移動、つまんで拡大。${mapMode === 'river' ? '' : '空いている所を2回続けて押すと、そこに作れます。'}</p>${mapMode === 'river' ? '' : `<h3>札の色</h3>${renderLegendRow('ready', '下が黄色: 今できる')}${renderLegendRow('wait', '下が赤紫: 返事を待っている')}${renderLegendRow('theirs', '点線: ほかの人の番か、担当が決まっていない')}${renderLegendRow('rest', '細い枠: まだ先。前のものが終わると始められる')}${renderLegendRow('block', '破線: 使えない時間')}${renderLegendRow('is-stale ready', `灰色: ${core.LIMIT_DAYS.stale}日以上、動きがない`)}${renderLegendRow('rest is-top', '黄色い印: 最優先')}`}`,
+    `${mapMode === 'river' ? '<p>上の滝が今。水はここから入り、下の大きい水たまり、つまり行き先へ向かいます。いちばん急ぐ流れが滝の真下です。流れが多い時は、急ぐ3つだけを出し、残りは「ほか〇つの流れ」にまとめます。終わった所まで水が流れています。黄色い水門はあなたの番、赤紫の水門は相手の番。乾いた川底は、まだ先です。</p><p>大学と個人のように頭の使い方が違うものは、「用途で分ける」か海の名前を押すと、別の海と滝に分けられます。名前も数も自由です。水たまりを長く押して隣の海へ運ぶと、流れごと移ります。</p><p>大きい水たまりほど、先で多くの用事が待っています。押すと、聞くことが1つ出ます。答えると、水が進みます。</p><p>土を2回続けて押すと、穴が掘れて、新しい用事になります。水たまりの上と下の丸を引くと、水が伸びます。土の上で離すと次の用事ができ、別の水たまりで離すとつながります。長く押すと動かせます。</p>' : ''}${mapMode === 'people' ? '<p>上の滝が今、下が先。水は、今その用事を持っている人へ落ち、水門で止まっています。乾いた川底は、水門が開いた後に行く所です。黄色い水門はあなたの番、赤紫は相手の番。</p><p>待っているタスクは相手の近く、自分の番のタスクは自分の近くにあります。人を押すと、その人のタスクが出ます。</p><p>長く押すと動かせます。別の人の近くに置くと、その人とのタスクになります。</p>' : ''}<p>2本の指で移動、つまんで拡大。${mapMode === 'river' ? '' : '空いている所を2回続けて押すと、そこに作れます。'}</p>${mapMode === 'river' ? '' : `<h3>札の色</h3>${renderLegendRow('ready', '下が黄色: 今できる')}${renderLegendRow('wait', '下が赤紫: 返事を待っている')}${renderLegendRow('theirs', '点線: ほかの人の番か、担当が決まっていない')}${renderLegendRow('rest', '細い枠: まだ先。前のものが終わると始められる')}${renderLegendRow('block', '破線: 使えない時間')}${renderLegendRow('is-stale ready', `灰色: ${core.LIMIT_DAYS.stale}日以上、動きがない`)}${renderLegendRow('rest is-top', '黄色い印: 最優先')}`}`,
   ];
 }
 /**
@@ -4387,6 +4638,22 @@ for (const id of ['panel-body', 'page', 'found', 'map-bar']) {
       }
     } else if (actionName === 'drop-all' || actionName === 'drop-only') {
       dropSelected(actionName === 'drop-all');
+    } else if (actionName === 'tidy') {
+      tidyIds.clear();
+      openPanel('tidy');
+    } else if (actionName === 'tidy-drop') {
+      dropTidied();
+    } else if (actionName === 'to-source') {
+      const [to, id] = argument.split('|');
+      assignFlow(id, to);
+    } else if (actionName === 'drop-source') {
+      const title = core.getTitle(state, argument);
+      if (record([{kind: 'drop', item: argument, data: {}}])) {
+        showToast(`「${title}」を消しました。中の用事は残っています。`, [
+          '戻す',
+          undoLast,
+        ]);
+      }
     } else if (actionName === 'drop-stop') {
       droppingId = '';
       renderPanel();
@@ -4552,6 +4819,26 @@ getElement('panel-body').addEventListener('submit', (event) => {
     }
     return;
   }
+  if (event.target.id === 'source-form') {
+    const input = getElement('source-new');
+    const title = input.value.replace(/\s+/g, ' ').trim();
+    if (
+      title &&
+      record([
+        {
+          kind: 'make',
+          item: core.createId('k'),
+          data: {title, in: null, kind: 'source'},
+        },
+      ])
+    ) {
+      // 続けて足せるように、一覧を出し直して、欄に戻る
+      renderPanel();
+      getElement('source-new').focus();
+      showToast(`大きな流れ「${title}」を作りました`, ['戻す', undoLast]);
+    }
+    return;
+  }
   if (event.target.id === 'add-form') {
     const reads = getElement('add-name')
       .value.split('\n')
@@ -4643,6 +4930,20 @@ getElement('panel-body').addEventListener('change', (event) => {
         },
       },
     ]);
+  }
+  if (event.target.dataset.sourceName && value) {
+    record([
+      {
+        kind: 'name',
+        item: event.target.dataset.sourceName,
+        data: {title: value},
+      },
+    ]);
+  }
+  if (event.target.dataset.tidy) {
+    tidyIds[event.target.checked ? 'add' : 'delete'](event.target.dataset.tidy);
+    getElement('panel-body').querySelector('.tidy-bar').innerHTML =
+      renderTidyBar();
   }
   if (panel !== 'item') {
     return;

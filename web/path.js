@@ -19,25 +19,41 @@ const SHOWN_ALIKE = 3;
  * @typedef {{stops: !Map<string, !Stop>, steps: !Array<!Step>, done: number}} Path
  */
 /**
- * 道すじに出す項目かどうか。習慣、いつか、使えない時間は、終わって先へ進むものではない。
+ * 道すじに出す項目かどうか。習慣、いつか、使えない時間、大きな流れは、終わって先へ進むものではない。
  * @param {!core.State} state
  * @param {!core.Node} node
  * @return {boolean}
  */
 const isOnPath = (state, node) =>
-  !['habit', 'wish', 'block'].includes(node.kind) &&
+  !['habit', 'wish', 'block', 'source'].includes(node.kind) &&
   !core.isClosed(state, node);
+/**
+ * 入っている大きな流れ。分けていなければ空。
+ * @param {!core.State} state
+ * @param {string} id
+ * @return {string}
+ */
+export function findSource(state, id) {
+  const box = core.getAncestors(state, id).at(-1);
+  return box && core.isSource(box) ? box.id : '';
+}
 /**
  * つながっているものを1組にして、行き先ごとに分ける。
  * @param {!core.State} state
  * @param {!core.View} view
- * @return {{goals: !Array<{id: string, title: string, roots: !Array<string>, left: ?number}>, alone: !Array<core.Node>}}
+ * @return {{goals: !Array<{id: string, title: string, roots: !Array<string>, left: ?number, source: string}>, alone: !Array<core.Node>}}
  *     alone は、どこにもつながっていない項目。
  */
 export function listGoals(state, view) {
-  const roots = state.nodes.filter((n) => !n.in && isOnPath(state, n));
+  const roots = state.nodes.filter(
+    (n) => (!n.in || n.in === findSource(state, n.id)) && isOnPath(state, n),
+  );
   const group = new Map(roots.map((n) => [n.id, n.id]));
-  const top = (id) => core.getAncestors(state, id).at(-1)?.id ?? id;
+  const top = (id) =>
+    core
+      .getAncestors(state, id)
+      .filter((n) => !core.isSource(n))
+      .at(-1)?.id ?? id;
   const find = (id) => (group.get(id) === id ? id : find(group.get(id)));
   const leaving = new Set();
   const linked = new Set();
@@ -80,6 +96,10 @@ export function listGoals(state, view) {
       title: end.title,
       roots: linkedRoots.map((n) => n.id),
       left: lefts.length ? Math.min(...lefts) : null,
+      // 別の大きな流れとつながったら、行き先のある方に置く
+      source:
+        findSource(state, end.id) ||
+        (linkedRoots.map((n) => findSource(state, n.id)).find(Boolean) ?? ''),
     });
   }
   goals.sort((a, b) => (a.left ?? 1e6) - (b.left ?? 1e6));
@@ -102,7 +122,9 @@ export function buildPath(state, view, roots, opened = new Set()) {
   const nodes = all.filter(
     (n) =>
       isOnPath(state, n) &&
-      core.getAncestors(state, n.id).every((p) => isOnPath(state, p)),
+      core
+        .getAncestors(state, n.id)
+        .every((p) => core.isSource(p) || isOnPath(state, p)),
   );
   const has = new Set(nodes.map((n) => n.id));
   const kidsOf = (id) => nodes.filter((n) => n.in === id);

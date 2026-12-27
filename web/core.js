@@ -364,6 +364,7 @@ export const ITEM_TYPE_LABELS = {
   wish: 'いつか',
   habit: '習慣',
   block: '使えない時間',
+  source: '大きな流れ',
 };
 /**
  * 確かさと、画面に出す名前。
@@ -1024,6 +1025,12 @@ const isCompletable = (n) => n.kind === 'task' || n.kind === 'wait';
  */
 export const isGoal = (n) => n.kind === 'goal';
 /**
+ * 大きな流れかどうか。本人が名前を付けて、用途ごとに海と滝を分けたもの。いつも一番外にあり、終わらない。
+ * @param {!Node} n
+ * @return {boolean}
+ */
+export const isSource = (n) => n.kind === 'source';
+/**
  * 次へ進む前に、終わるのを待つものかどうか。
  * @param {{kind: string}} n
  * @return {boolean}
@@ -1292,6 +1299,7 @@ export const STATUS_LABELS = {
   wish: 'いつか',
   block: '使えない時間',
   goal: 'ゴール',
+  source: '大きな流れ',
 };
 /**
  * 項目の今の状態を、人に見せる言葉にする。
@@ -2168,10 +2176,38 @@ const isOptionalLine = (v, max) =>
  * @return {boolean}
  */
 const isId = (v) => typeof v === 'string' && /^[\w-]{1,60}$/.test(v);
+const SOURCE_HELP =
+  '大きな流れ（source）は、いつも一番外に置きます。何かの中に入れる、順番の線を引く、終わりにする、はできません。用事やプロジェクトを、その中に入れてください。';
+/**
+ * 大きな流れに、用事のような扱いをしていないか。
+ * @param {!State} state
+ * @param {!Node} node
+ * @param {*} operation
+ * @return {boolean}
+ */
+function isMisusedSource(state, node, {kind, data}) {
+  const to = kind === 'link' && findItem(state, data.to);
+  if (to && isSource(to)) {
+    return true;
+  }
+  if (kind === 'type' && data.kind === 'source' && !isSource(node)) {
+    return (
+      !!node.in ||
+      state.links.some((l) => l.from === node.id || l.to === node.id)
+    );
+  }
+  return (
+    isSource(node) &&
+    (['link', 'done', 'ask', 'reply', 'decide', 'by', 'on', 'maybe'].includes(
+      kind,
+    ) ||
+      (kind === 'move' && !!data.in))
+  );
+}
 const DATE_HELP =
   '日付は 2026-12-28、時刻も要るなら 2026-12-28T16:00（日本時間）の形で書いてください。';
 const ITEM_TYPE_HELP =
-  '種類は task、wait、goal、wish、habit、block のどれかです。';
+  '種類は task、wait、goal、wish、habit、block、source のどれかです。';
 /**
  * 出来事の種類ごとの、中身の形の確かめ。だめなら理由を、よければ空か false を返す。
  * @type {!Object<string, function(*): (string|boolean)>}
@@ -2318,9 +2354,11 @@ function findProblem(state, operation, certainty, now) {
     ) {
       return '項目の番号が使えません。';
     }
-    return data.in && !findItem(state, data.in)
-      ? '入れる先が見つかりません。'
-      : '';
+    return data.in && data.kind === 'source'
+      ? SOURCE_HELP
+      : data.in && !findItem(state, data.in)
+        ? '入れる先が見つかりません。'
+        : '';
   }
   if (operation.kind === 'me') {
     return certainty === 'guess'
@@ -2388,6 +2426,9 @@ function findProblem(state, operation, certainty, now) {
     return asked
       ? `「${asked.data.title}」はまだ推測で、項目になっていません。本人に確かめて settle で答えてから積んでください。`
       : '対象の項目が見つかりません。';
+  }
+  if (isMisusedSource(state, node, operation)) {
+    return SOURCE_HELP;
   }
   if (operation.kind === 'until' && node.kind !== 'wait') {
     return `「${node.title}」は待ちではありません。いつまで待つかは、待ちにだけ置けます。`;

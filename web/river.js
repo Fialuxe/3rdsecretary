@@ -4,7 +4,13 @@
  */
 
 import * as core from './core.js';
-import {buildPath, listGoals, orderRows, sinkGoals} from './path.js';
+import {
+  buildPath,
+  findSource,
+  listGoals,
+  orderRows,
+  sinkGoals,
+} from './path.js';
 
 /** 段と段の間。水路がゆるく曲がれるだけ空ける。 */
 const ROW_PITCH = 138;
@@ -26,6 +32,12 @@ const SHOWN_FLOWS = 3;
 const SHOWN_STARTS = 2;
 /** まとめた流れの番号。これを開くと、どこもまとめない。 */
 export const EVERY_FLOW = 'flows:more';
+/** 大きな流れに入れていないものの海の名前。 */
+export const UNSORTED_NAME = 'まだ分けていない';
+/** 海と海の間の、岬の幅。 */
+export const CAPE_WIDTH = 96;
+/** 用事が少なくても、海をこれより狭くしない。 */
+const LEAST_SEA = 380;
 const LEAST_RADIUS = 16;
 const MOST_RADIUS = 34;
 /** つながりのない用事を、1段にいくつ置くか。 */
@@ -54,7 +66,9 @@ const GOAL_GAP = 60;
  *   x: number,
  *   y: number,
  *   r: number,
- * }} Pool fill は水の量（0〜1）。behind は、ここが開くのを先で待っている用事の数。flows は、まとめた流れの数。流れをまとめた所でなければ0。
+ *   origin?: number,
+ *   source?: string,
+ * }} Pool origin は、入っている海の左端。fill は水の量（0〜1）。behind は、ここが開くのを先で待っている用事の数。flows は、まとめた流れの数。流れをまとめた所でなければ0。
  * @typedef {{
  *   from: string,
  *   to: string,
@@ -67,13 +81,16 @@ const GOAL_GAP = 60;
  *   after?: {key: string, part: number},
  *   line?: !Array<{x: number, y: number}>,
  * }} Channel from が空なら、滝から。滝になるのは1本だけで、ほかはそこから分かれる。after は、先に水が通る所。
+ * @typedef {{id: string, title: string, left: number, right: number, origin: number, count: number, items: number}} Sea 1つの大きな流れ。count は流れの数、items はつながりのない用事の数。
  * @typedef {{
+ *   seas: !Array<!Sea>,
+ *   capes: !Array<number>,
  *   pools: !Map<string, !Pool>,
  *   channels: !Array<!Channel>,
  *   lake: {left: number, right: number, top: number},
  *   loose: ?{x: number, y: number, count: number},
  *   flows: {all: number, shown: number},
- * }} River
+ * }} River seas は、大きな流れに分けていなければ空。capes は、海を分ける岬の真ん中。
  */
 
 /**
@@ -131,18 +148,141 @@ export const isYours = (gate) =>
   gate === 'mine' || gate === 'pick' || gate === 'ask';
 
 /**
- * 水路の全体を作る。
+ * 水路の全体を作る。大きな流れがあれば、それぞれに海と滝を1つずつ置き、横に並べる。
  * @param {!core.State} state
  * @param {!core.View} view
  * @param {!Set<string>} opened まとめずに見せる水たまり。
- * @param {function(string): ?{x: number, y: number}} findPlace 本人が置いた場所。
+ * @param {function(string): ?{x: number, y: number}} findPlace 本人が置いた場所。その海の左端から測る。
  * @return {!River}
  */
 export function buildRiver(state, view, opened, findPlace) {
   const morning = toMorning(state, view.day);
   const morningView = core.buildView(morning, view.day);
   const {goals, alone} = listGoals(morning, morningView);
-  const isEvery = opened.has(EVERY_FLOW);
+  const days = {state, view, morning, morningView};
+  const sources = state.nodes.filter(core.isSource);
+  if (!sources.length) {
+    const basin = buildBasin(
+      days,
+      {goals, alone, foldId: EVERY_FLOW, tag: ''},
+      opened,
+      findPlace,
+    );
+    return {...basin, seas: [], capes: [], lake: toLake(basin.pools)};
+  }
+  /** @type {!Map<string, !Pool>} */
+  const pools = new Map();
+  /** @type {!Array<!Channel>} */
+  const channels = [];
+  /** @type {!Array<!Sea>} */
+  const seas = [];
+  const capes = [];
+  const flows = {all: 0, shown: 0};
+  let left = 0;
+  for (const {id, title} of [...sources, {id: '', title: UNSORTED_NAME}]) {
+    const mine = goals.filter((goal) => goal.source === id);
+    const loners = alone.filter((n) => findSource(morning, n.id) === id);
+    // まだ分けていないものがなければ、その海は要らない
+    if (!id && !mine.length && !loners.length) {
+      continue;
+    }
+    const basin = buildBasin(
+      days,
+      {
+        goals: mine,
+        alone: loners,
+        foldId: `${EVERY_FLOW}:${id}`,
+        tag: `:${id}`,
+      },
+      opened,
+      findPlace,
+    );
+    const list = [...basin.pools.values()];
+    const falls = basin.channels.filter((c) => c.isFall);
+    const lefts = [
+      ...list.map((p) => p.x - p.r - 24),
+      ...falls.map((c) => c.points[0].x - 60),
+    ];
+    const rights = [
+      ...list.map((p) => p.x + p.r + NAME_ROOM - 20),
+      ...falls.map((c) => c.points[0].x + 60),
+    ];
+    // 用事の少ない海では、滝と用事を真ん中に寄せる
+    const wide = Math.max(...rights) - Math.min(...lefts);
+    const spare = Math.max(0, LEAST_SEA - wide) / 2;
+    const start = Math.min(...lefts) - spare;
+    const end = Math.max(...rights) + spare;
+    if (seas.length) {
+      capes.push(left - CAPE_WIDTH / 2);
+    }
+    const shift = left - start;
+    const slide = (p) => ({...p, x: p.x + shift});
+    for (const pool of list) {
+      pools.set(pool.id, {...slide(pool), origin: shift, source: id});
+    }
+    for (const channel of basin.channels) {
+      channels.push({
+        ...channel,
+        points: channel.points.map(slide),
+        ...(channel.line ? {line: channel.line.map(slide)} : {}),
+      });
+    }
+    seas.push({
+      id,
+      title,
+      left,
+      right: end + shift,
+      origin: shift,
+      count: mine.length,
+      items: loners.length,
+    });
+    flows.all += basin.flows.all;
+    flows.shown += basin.flows.shown;
+    left = end + shift + CAPE_WIDTH;
+  }
+  return {
+    pools,
+    channels,
+    seas,
+    capes,
+    loose: null,
+    flows,
+    lake: toLake(pools),
+  };
+}
+/**
+ * その横の位置にある海。岬の上なら、近い方。
+ * @param {!River} river
+ * @param {number} x
+ * @return {?Sea}
+ */
+export const findSeaAt = (river, x) =>
+  river.seas.toSorted(
+    (a, b) =>
+      Math.max(a.left - x, x - a.right) - Math.max(b.left - x, x - b.right),
+  )[0] ?? null;
+const toLake = (pools) => {
+  const list = [...pools.values()];
+  return {
+    left: Math.min(0, ...list.map((p) => p.x - p.r)) - 6000,
+    right: Math.max(360, ...list.map((p) => p.x + p.r + NAME_ROOM)) + 6000,
+    top: -250,
+  };
+};
+/**
+ * 1つの海と滝から流れる水路を作る。左端を0とする。
+ * @param {{state: !core.State, view: !core.View, morning: !core.State, morningView: !core.View}} days morning は、今日の朝の形。
+ * @param {{goals: !Array<*>, alone: !Array<core.Node>, foldId: string, tag: string}} part foldId は、急がない流れをまとめた所の番号。tag は、ほかの滝と見分ける印。
+ * @param {!Set<string>} opened
+ * @param {function(string): ?{x: number, y: number}} findPlace
+ */
+function buildBasin(
+  {state, view, morning, morningView},
+  {goals, alone, foldId, tag},
+  opened,
+  findPlace,
+) {
+  const isEvery = opened.has(EVERY_FLOW) || opened.has(foldId);
   const isTouched = (goal) =>
     goal.roots.some((id) =>
       [id, ...core.getDescendants(morning, id).map((n) => n.id)].some((x) =>
@@ -317,7 +457,7 @@ export function buildRiver(state, view, opened, findPlace) {
       ])
       .flatMap((stop) => (stop.node ? [stop.node] : stop.more));
     const pool = {
-      ...toPool({id: EVERY_FLOW, node: null, more: inside}, '', 0),
+      ...toPool({id: foldId, node: null, more: inside}, '', 0),
       flows: folded.length,
       r: MOST_RADIUS,
     };
@@ -328,7 +468,24 @@ export function buildRiver(state, view, opened, findPlace) {
     pools.set(pool.id, pool);
     inlets.push({key: pool.id, heads: [pool], isMain: false});
   }
-  channels.unshift(...joinInlets(inlets));
+  channels.unshift(...joinInlets(inlets, tag));
+  if (tag && !inlets.length) {
+    // 名前を付けた流れは、つながった用事がまだなくても、滝がある
+    const x = LEAST_SEA / 2;
+    channels.push({
+      from: '',
+      to: '',
+      when: `fall${tag}`,
+      isWet: true,
+      isOff: false,
+      isFall: true,
+      half: 9,
+      points: [
+        {x, y: SPRING_Y},
+        {x, y: FORK_Y + 6},
+      ],
+    });
+  }
 
   const loose = alone.length ? {x: left, y: 0, count: alone.length} : null;
   // つながりのないゴールも、用事の下に置く
@@ -367,7 +524,7 @@ export function buildRiver(state, view, opened, findPlace) {
     const kids = pool.node
       ? core
           .getChildren(state, pool.id)
-          .filter((n) => !['habit', 'wish', 'block'].includes(n.kind))
+          .filter((n) => !['habit', 'wish', 'block', 'source'].includes(n.kind))
       : [];
     const came = into.length
       ? into.filter((c) => c.isWet).length / into.length
@@ -386,15 +543,9 @@ export function buildRiver(state, view, opened, findPlace) {
             ? Math.max(came, inside) * 0.7
             : 1;
   }
-  const list = [...pools.values()];
   return {
     pools,
     channels,
-    lake: {
-      left: Math.min(0, ...list.map((p) => p.x - p.r)) - 6000,
-      right: Math.max(360, ...list.map((p) => p.x + p.r + NAME_ROOM)) + 6000,
-      top: -250,
-    },
     loose,
     flows: {all: goals.length, shown: seenFlows.length},
   };
@@ -404,9 +555,10 @@ const toMiddle = (list) => list.reduce((t, x) => t + x, 0) / list.length;
  * 1本の滝から、水を分ける。急ぐ流れへはまっすぐ、ほかへは左右1本ずつの枝から下ろす。どこも上から下へ向ける。
  * 滝は、流れが多いほど太い。並行している量は、本数ではなく太さと言葉で伝える。
  * @param {!Array<{key: string, heads: !Array<!Pool>, isMain: boolean}>} inlets
+ * @param {string} tag ほかの滝と見分ける印。
  * @return {!Array<!Channel>}
  */
-function joinInlets(inlets) {
+function joinInlets(inlets, tag) {
   if (!inlets.length) {
     return [];
   }
@@ -447,7 +599,7 @@ function joinInlets(inlets) {
   const out = [
     toChannel(
       '',
-      'fall',
+      `fall${tag}`,
       [
         {x: fork.x, y: SPRING_Y},
         {x: fork.x, y: fork.y + 6},
@@ -456,7 +608,7 @@ function joinInlets(inlets) {
       wetCount > 0,
       {isFall: true},
     ),
-    ...pour(main.heads, fork, {key: '||fall', part: 0.92}),
+    ...pour(main.heads, fork, {key: `||fall${tag}`, part: 0.92}),
   ];
   for (const side of [-1, 1]) {
     const along = spots
@@ -477,7 +629,7 @@ function joinInlets(inlets) {
     });
     const count = Math.max(2, Math.ceil(longest / 16));
     const wet = along.filter((spot) => spot.isWet);
-    const name = side < 0 ? 'left' : 'right';
+    const name = `${side < 0 ? 'left' : 'right'}${tag}`;
     out.push(
       toChannel(
         '',
@@ -486,7 +638,7 @@ function joinInlets(inlets) {
         5 + Math.min(6, 1.4 * wet.length),
         wet.length > 0,
         {
-          after: {key: '||fall', part: 0.92},
+          after: {key: `||fall${tag}`, part: 0.92},
           line: Array.from({length: count + 1}, (_, index) => {
             const {x, y} = toPoint((longest * index) / count);
             // 定規で引いた線に見えないように、少しだけうねらせる

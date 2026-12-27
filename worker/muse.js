@@ -412,6 +412,14 @@ function listSections(state, summary, scope) {
       10,
     ],
     [
+      'source',
+      '大きな流れ（本人が頭の使い方で分けた、いちばん外の区切り。用事ではない）',
+      scope ? [] : state.nodes.filter(core.isSource),
+      (n) =>
+        `${n.title}${formatId(n)} 中に${core.listOpenInside(state, n.id).length}件`,
+      10,
+    ],
+    [
       'habit',
       '習慣',
       summary.habits,
@@ -495,7 +503,7 @@ const summarizeItem = (state, summary, node) =>
     node.kind === 'wait' &&
       !node.done &&
       `${node.who || '相手は未記入'} ${core.countWaitingDays(state, node, summary.day)}日${formatUntil(node)}`,
-    !['block', 'goal'].includes(node.kind) &&
+    !['block', 'goal', 'source'].includes(node.kind) &&
       (core.getAssignee(state, node).text || core.isUnset(state, node)) &&
       formatAssignee(state, node),
     node.by && `${formatDateTime(node.by)}まで`,

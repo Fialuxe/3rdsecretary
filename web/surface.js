@@ -7,6 +7,8 @@
 export const CLIFF = {shore: -166, lip: -142, foot: -32};
 /** 1つの点に入れる数。中心、外への向き、半幅、端からの位置、長さ、先端までの残り、流れの強さ。 */
 export const VERTEX_SIZE = 9;
+/** 1度に描ける岬の数。 */
+const MOST_CAPES = 12;
 const NOISE_SIZE = 256;
 const NOISE_CELLS = 8;
 
@@ -19,6 +21,9 @@ uniform vec3 uCam;
 uniform float uTime,uGrow,uLeast,uRatio,uDark,uRim;
 /* 崖があるか、崖を置く高さ、縮尺 */
 uniform vec3 uCliff;
+/* 海を分ける岬の真ん中と、その半分の幅 */
+uniform float uCapes[${MOST_CAPES}];
+uniform float uCapeCount,uCapeHalf;
 uniform vec3 uLand,uBank,uStone,uShallow,uDeep,uLight,uRock;
 uniform vec4 uRing;
 `;
@@ -76,6 +81,11 @@ void main(){
   float wet=m.r*m.r*64.-2.;
   if(uCliff.x>.5&&c.y<${LIP}){
     wet=max(wet,(${SHORE}+6.*sin(c.x/61.)+3.*sin(c.x/23.+1.)-c.y)*uCam.z*uCliff.z);
+    for(int i=0;i<${MOST_CAPES};i++){
+      if(float(i)>=uCapeCount)break;
+      float side=abs(w.x-uCapes[i])-uCapeHalf-5.*sin(w.y/19.+uCapes[i])-3.*sin(w.y/7.);
+      wet=min(wet,side*uCam.z);
+    }
   }
   vec4 grain=texture(uNoise,w/210.);
   vec3 col=uLand*(.97+.06*grain.r);
@@ -454,7 +464,7 @@ export function createSurface(canvas) {
     },
     /**
      * 1こま描く。
-     * @param {{camera: {x: number, y: number, z: number}, wide: number, high: number, ratio: number, time: number, colors: *, ring: *, isFresh: boolean, hasCliff: boolean, top: number, tall: number, bank: number}} scene isFresh は、形かカメラが変わったかどうか。top と tall は、崖を置く高さと縮尺。bank は岸の幅。0なら、寄り具合で決める。
+     * @param {{camera: {x: number, y: number, z: number}, wide: number, high: number, ratio: number, time: number, colors: *, ring: *, isFresh: boolean, hasCliff: boolean, top: number, tall: number, bank: number, capes: !Array<number>, capeHalf: number}} scene isFresh は、形かカメラが変わったかどうか。top と tall は、崖を置く高さと縮尺。bank は岸の幅。0なら、寄り具合で決める。
      */
     draw({
       camera,
@@ -469,6 +479,8 @@ export function createSurface(canvas) {
       top,
       tall,
       bank,
+      capes,
+      capeHalf,
     }) {
       if (glass.isContextLost() || !given) {
         return;
@@ -485,6 +497,18 @@ export function createSurface(canvas) {
         glass.uniform1f(spots.uRatio, ratio);
         glass.uniform1f(spots.uRim, rim);
         glass.uniform3f(spots.uCliff, hasCliff ? 1 : 0, top, tall);
+        if (spots['uCapes[0]']) {
+          // 岬が多い時は、今見えている所に近い方を描く
+          const middle = (wide / 2 - camera.x) / camera.z;
+          const near = capes
+            .toSorted((a, b) => Math.abs(a - middle) - Math.abs(b - middle))
+            .slice(0, MOST_CAPES);
+          glass.uniform1f(spots.uCapeCount, near.length);
+          glass.uniform1f(spots.uCapeHalf, capeHalf);
+          if (near.length) {
+            glass.uniform1fv(spots['uCapes[0]'], near);
+          }
+        }
         glass.uniform1f(spots.uGrow, grow);
         glass.uniform1f(spots.uLeast, 2 / camera.z);
         glass.uniform1f(spots.uDark, colors.isDark ? 1 : 0);

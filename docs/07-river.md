@@ -97,3 +97,14 @@
 2. Kawabe, Maruya, Fleming, Nishida, Seeing liquids from visual motion, Vision Research 109, 2015.
 3. Heer, Robertson, Animated Transitions in Statistical Data Graphics, IEEE TVCG 13(6), 2007. [PDF](https://homes.cs.washington.edu/~jheer/files/2007-AnimatedTrans-InfoVis.pdf)
 4. Bartram, Ware, Calvert, Moticons: detection, distraction and task, IJHCS, 2003. [PDF](https://www.interruptions.net/literature/Bartram-IJHCS03.pdf)
+
+## 大きな流れごとに、海と滝を分ける（2026年12月）
+
+本人の指摘から作った。大学と個人では頭の使い方が違うのに、同じ滝から落ちていて見にくい。用途はそれぞれ違うはずなので、分け方は決め打ちせず、名前も数も本人が決める。
+
+- 大きな流れは、項目の種類の1つ（`source`）。用事やプロジェクトを `in` でその中に入れる。作る、名前を変える、移す、消す、戻すは、今ある出来事のまま使える。いつも一番外にあり、線は引けず、終わらない
+- 1つに1つの海と滝を置き、横に並べ、間を岬で切る。分けていないものがあれば、最後に「まだ分けていない」の海を置く。大きな流れが1つもなければ、今までどおり1つの海
+- つながった用事は、別々の海に入れても、行き先のある方にまとめて出す。水路が岬を越えると、どちらの海の水か分からなくなるため
+- 本人が置いた場所は、その海の左端から測る。隣の海が広がっても、置いた形が崩れない
+- 開くと、前に見ていた海だけが出る。隣の海は端のボタンにする。見えていない海があることを忘れず、今の海から目を離さないため
+- 確かめていないこと: 海が5つ以上ある時の見やすさ、本物の台帳での分けやすさ。文献は新しく調べていない

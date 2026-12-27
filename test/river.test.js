@@ -5,6 +5,7 @@ import {
   buildRiver,
   countGates,
   EVERY_FLOW,
+  findSeaAt,
   getGate,
   listGates,
   listOpenedBy,
@@ -324,4 +325,98 @@ test('1つの流れに始まりが多い時は、初めの2つと、残りの1�
   assert.equal(countGates(river, state, view), 6);
   const opened = flow(events, new Set(['starts:f0end'])).river;
   assert.ok(opened.pools.has('f0s5') && !opened.pools.has('starts:f0end'));
+});
+
+/** 大きな流れを2つと、分けていないものを1つ持つ記録。 */
+const splitBook = () =>
+  createBook(
+    [
+      ['univ', {kind: 'source'}],
+      ['home', {kind: 'source'}],
+      ['fig', {in: 'univ'}],
+      ['draft', {in: 'univ'}],
+      ['inn', {in: 'home'}],
+      ['ticket', {in: 'home'}],
+      ['paper', {in: 'home'}],
+      ['shelf'],
+    ],
+    [
+      ['fig', 'draft'],
+      ['inn', 'ticket'],
+    ],
+  );
+
+test('大きな流れは、本人が付けた名前のまま、1つずつ別の海と滝になる。重ならず、間に岬がある', () => {
+  const {river} = flow(splitBook().ev);
+  assert.deepEqual(
+    river.seas.map((s) => s.title),
+    ['univ', 'home', 'まだ分けていない'],
+  );
+  assert.equal(river.capes.length, 2);
+  const falls = river.channels.filter((c) => c.isFall);
+  assert.equal(falls.length, 3);
+  river.seas.forEach((sea, index) => {
+    assert.ok(sea.right > sea.left);
+    const [{x}] = falls.find((c) => c.when === `fall:${sea.id}`).points;
+    assert.ok(x > sea.left && x < sea.right, '滝が、自分の海の外にある');
+    if (index) {
+      assert.ok(river.capes[index - 1] > river.seas[index - 1].right);
+      assert.ok(river.capes[index - 1] < sea.left);
+    }
+  });
+  for (const pool of river.pools.values()) {
+    const sea = findSeaAt(river, pool.x);
+    assert.equal(sea.id, pool.source, `${pool.id}が、別の海の下にある`);
+  }
+  assert.equal(
+    river.pools.has('univ'),
+    false,
+    '大きな流れが用事として出ている',
+  );
+});
+
+test('大きな流れがなければ、今までどおり1つの海と1本の滝', () => {
+  const {river} = flow(book().ev);
+  assert.deepEqual([river.seas, river.capes], [[], []]);
+  assert.equal(river.channels.filter((c) => c.isFall).length, 1);
+});
+
+test('大きな流れを消しても、中の用事は残る。空の流れにも滝がある', () => {
+  const made = splitBook();
+  finish(made, 'drop', 'univ');
+  const {state, river} = flow(made.ev);
+  assert.equal(core.findItem(state, 'fig').in, null);
+  assert.deepEqual(
+    river.seas.map((s) => s.title),
+    ['home', 'まだ分けていない'],
+  );
+  const empty = createBook([['work', {kind: 'source'}]]);
+  const only = flow(empty.ev).river;
+  assert.equal(only.seas.length, 1);
+  assert.equal(only.channels.filter((c) => c.isFall).length, 1);
+});
+
+test('別の大きな流れとつながった用事は、行き先のある方に、まとめて出る', () => {
+  const made = splitBook();
+  finish(made, 'link', 'draft', {to: 'inn'});
+  const {river} = flow(made.ev);
+  for (const id of ['fig', 'draft', 'inn', 'ticket']) {
+    assert.equal(river.pools.get(id).source, 'home');
+  }
+});
+
+test('大きな流れは、用事のように終えたり、つないだり、何かの中に入れたりできない', () => {
+  const made = splitBook();
+  for (const [kind, item, data] of [
+    ['done', 'univ', {}],
+    ['link', 'fig', {to: 'home'}],
+    ['link', 'univ', {to: 'fig'}],
+    ['move', 'univ', {in: 'home'}],
+    ['type', 'fig', {kind: 'source'}],
+    ['make', 'fresh', {title: 'fresh', in: 'univ', kind: 'source'}],
+  ]) {
+    assert.throws(() => finish(made, kind, item, data), /大きな流れ/, kind);
+  }
+  const view = core.buildView(made.s, TEST_DAY);
+  assert.ok(!view.now.some((x) => core.isSource(x.node)));
 });

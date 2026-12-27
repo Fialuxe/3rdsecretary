@@ -152,6 +152,7 @@ const tests = [
   'people-screen.mjs',
   'scenario-screen.mjs',
   'river-screen.mjs',
+  'sources-screen.mjs',
 ].map((f) => `test/${f}`);
 const results = await Promise.all(
   tests.map((f) => runNode('.', getTestArguments(f))),

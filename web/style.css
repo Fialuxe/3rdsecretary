@@ -1622,6 +1622,94 @@ body:not([data-map='river']) .flow-note {
   font-size: 14px;
   pointer-events: auto;
 }
+.flow-note.has-seas {
+  left: 0;
+  right: 0;
+  height: 34px;
+}
+.sea-name {
+  position: absolute;
+  left: 0;
+  top: -5px;
+  display: flex;
+  gap: 8px;
+  white-space: nowrap;
+}
+.flow-note [data-sea]:not([data-sea='']),
+.sea-name [data-sea] {
+  padding: 0;
+  background: none;
+  border: 0;
+  color: #fff;
+  font-size: 24px;
+  font-weight: 900;
+  text-shadow: inherit;
+}
+.flow-note .sea-name.is-tight [data-sea] {
+  font-size: 17px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sea-name.is-tight small {
+  display: none;
+}
+.flow-note .sea-side {
+  position: absolute;
+  top: -48px;
+  max-width: 46vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sea-side.is-left {
+  left: 10px;
+}
+.sea-side.is-right {
+  right: 10px;
+}
+.sea-side[hidden] {
+  display: none;
+}
+.source-row {
+  display: flex;
+  gap: 8px;
+  margin: 8px 0;
+}
+.source-row input {
+  flex: 1;
+  min-width: 0;
+}
+.source-row button {
+  flex: none;
+}
+.sort-row {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--box2);
+}
+.sort-row small,
+.tidy-row small {
+  display: block;
+  color: var(--soft);
+  font-weight: 400;
+}
+.sort-row .button-row {
+  margin: 6px 0 0;
+}
+.tidy-row {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--box2);
+}
+.tidy-row input {
+  flex: none;
+}
+.tidy-bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 6px 0;
+  background: var(--bg);
+  box-shadow: 0 -16px 0 var(--bg);
+}
 .river-names .port::after {
   border-color: var(--post);
   background: var(--foam);

@@ -5,7 +5,7 @@
  */
 
 import {wander} from './ground.js';
-import {isYours, toJitter} from './river.js';
+import {CAPE_WIDTH, isYours, toJitter} from './river.js';
 import {CLIFF, VERTEX_SIZE, createSurface} from './surface.js';
 
 /** 触らない間、これだけたったら水面を止める。短いと、見ている間に流れが止まる。 */
@@ -573,8 +573,21 @@ export function createWater({
     if (river.hasCliff === false) {
       return;
     }
+    // 海は、岬の所で切れる
     const {left, right} = river.lake;
-    plain.fillRect(left, -2000, right - left, toLand(CLIFF.shore) + 2000);
+    const cuts = (river.capes ?? []).flatMap((x) => [
+      x - CAPE_WIDTH / 2,
+      x + CAPE_WIDTH / 2,
+    ]);
+    const ends = [left, ...cuts, right];
+    for (let index = 0; index < ends.length; index += 2) {
+      plain.fillRect(
+        ends[index],
+        -2000,
+        ends[index + 1] - ends[index],
+        toLand(CLIFF.shore) + 2000,
+      );
+    }
     for (const channel of river.channels.filter(
       (x) => !x.from && x.isWet && x.isFall !== false,
     )) {
@@ -739,9 +752,12 @@ export function createWater({
   names.before(lakeName);
   const placeLakeName = () => {
     const shore = camera.y + toLand(CLIFF.shore) * camera.z;
-    lakeName.hidden = shore < 20 || !river.pools.size;
+    const isSplit = !!river.seas?.length;
+    // 分けた海には、「今」の代わりに、それぞれの名前が付く
+    lakeName.hidden = shore < 20 || !river.pools.size || isSplit;
     lakeName.style.transform = `translateY(${Math.max(2, shore - 42)}px)`;
-    note.hidden = lakeName.hidden || !note.textContent;
+    note.hidden =
+      shore < 20 || (!river.pools.size && !isSplit) || !note.textContent;
     note.style.transform = lakeName.style.transform;
   };
   /** 名前を置く。文字の大きさは変えず、重なる時は大事でない方をしまう。 */
@@ -916,6 +932,8 @@ export function createWater({
         top: river.top ?? 0,
         tall: river.tall ?? 1,
         bank: river.bank ?? 0,
+        capes: river.capes ?? [],
+        capeHalf: CAPE_WIDTH / 2 - 8,
         ring: {x: ring.x, y: ring.y, age, power: age < 1.2 ? 1 : 0},
       });
     } else if (isFresh) {
