@@ -1656,6 +1656,29 @@ body:not([data-map='people']) .map-tools #person-button + #legend-button {
   margin: 0 0 6px;
   overflow-wrap: anywhere;
 }
+/* 背景。日付は左に小さく置き、出来事の文を主役にする */
+.background {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+.background li {
+  padding: 8px 0 8px 12px;
+  border-left: 2px solid var(--line);
+}
+.background time {
+  color: var(--soft);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.background p {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+.background small {
+  color: var(--soft);
+  font-size: 13px;
+}
 .path-graph {
   margin-top: 26px;
 }

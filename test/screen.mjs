@@ -481,6 +481,65 @@ try {
     },
   );
   await check(
+    '実例: 項目を開くと背景が日付順で最初に出て、書いた人が付く。画面からも足せて、「詳しく」の言葉は残っていない',
+    async () => {
+      const node = (await saved()).nodes.find((n) => n.title === '動画');
+      const day = core.addDays(core.getToday(), -3);
+      await muse([
+        {
+          what: 'why',
+          item: '動画',
+          text: '前の動画の音が小さいと分かった。対処のために撮り直す',
+          happened: day,
+        },
+      ]);
+      await page.reload({waitUntil: 'domcontentloaded'});
+      await openFreeMap(page);
+      await page.evaluate(
+        (i) =>
+          document
+            .querySelector(`.node[data-node-id="${i}"]`)
+            .dispatchEvent(
+              new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}),
+            ),
+        node.id,
+      );
+      await page.waitForSelector('.background');
+      await page.click('text=背景を足す');
+      await page.fill('#why-text', 'マイクが届いた');
+      await page.click('#why-form button');
+      await page.waitForSelector('.background li:nth-child(2)');
+      // 描き直しの途中で読まない
+      await wait(400);
+      const lines = await page.locator('.background li').allTextContents();
+      assert.match(
+        lines[0],
+        new RegExp(`${core.formatFullDate(day)}\\s*前の動画の.*（Muse）`),
+      );
+      assert.match(lines[1], /マイクが届いた（.+）/);
+      assert.ok(await page.isHidden('#why-form'), '欄が開いたまま');
+      const [box, view] = await Promise.all([
+        page.locator('.background li').nth(1).boundingBox(),
+        page.locator('#panel-body').boundingBox(),
+      ]);
+      assert.ok(box.y >= view.y, '足した行が見えない');
+      const top = (selector) =>
+        page.$eval(selector, (e) => e.getBoundingClientRect().top);
+      assert.ok((await top('.background')) < (await top('[data-fold=past]')));
+      assert.doesNotMatch(await page.textContent('body'), /詳しく|くわしく/);
+      await snap(page, 'background');
+      await page.click('#panel-close');
+      // 足した背景も「戻す」で消え、Museの分は残る
+      await page.click('#settings-button');
+      await page.click('#toast button');
+      await page.click('#panel-close');
+      await until(
+        async () => (await saved()).whys.get(node.id)?.length === 1,
+        '背景が戻らない',
+      );
+    },
+  );
+  await check(
     '実例: 項目を開き、最後の出来事のすぐ下にメモを書くと、開き直しても残る',
     async () => {
       const id = (await saved()).nodes.find((n) => n.title === '動画').id;

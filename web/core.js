@@ -85,6 +85,7 @@
  *   names: !Array<!Me>,
  *   ease: {on: boolean, since: string},
  *   seq: number,
+ *   whys: !Map<string, !Array<!LedgerEvent>>,
  *   guesses: !Array<!LedgerEvent>,
  *   offs?: !Map<string, boolean>,
  *   arrivals?: !Map<string, boolean>,
@@ -340,6 +341,7 @@ export const EVENT_LABELS = {
   person: '人の名前を揃えた',
   ease: '見え方',
   note: 'メモ',
+  why: '背景',
   until: 'いつまで待つか',
   weekly: '毎週の時間',
   done: '終わった',
@@ -468,7 +470,7 @@ export function buildState(events) {
     }
     if (
       event.kind !== 'conflict' &&
-      event.kind !== 'note' &&
+      !['note', 'why'].includes(event.kind) &&
       (getSortKey(event) >= getSortKey(node.last) || node.last.kind === 'make')
     ) {
       node.last = event;
@@ -661,6 +663,17 @@ export function buildState(events) {
     names,
     ease,
     seq: all.at(-1)?.seq ?? 0,
+    // 起きた日の順。まだ推測の項目にも、なぜ聞くのかとして付く
+    whys: Map.groupBy(
+      real
+        .filter((e) => e.kind === 'why')
+        .sort(
+          (a, b) =>
+            a.happened.slice(0, 10).localeCompare(b.happened.slice(0, 10)) ||
+            a.seq - b.seq,
+        ),
+      (e) => e.item,
+    ),
     guesses: [],
   });
   state.guesses = live.filter(
@@ -2014,6 +2027,8 @@ function describeRaw(state, event) {
       return data.text
         ? `メモ: ${data.text.replace(/\s+/g, ' ').slice(0, 60)}${data.text.length > 60 ? '…' : ''}`
         : 'メモを消した';
+    case 'why':
+      return `背景: ${data.text}`;
     case 'top':
       return data.yes ? '最優先の印を付けた' : '最優先の印を外した';
     case 'type':
@@ -2115,6 +2130,9 @@ const DATA_CHECKS = {
       d.text.length <= 5000 &&
       !/[\u0000-\u0009\u000b-\u001f]/.test(d.text)
     ) && 'メモは5000文字までです。',
+  why: (d) =>
+    !isLine(d.text, 200) &&
+    '背景は、起きたことを1行、200文字までで書いてください。',
   top: (d) =>
     typeof d.yes !== 'boolean' &&
     '最優先の印を付けるか外すかを書いてください。',
@@ -2244,6 +2262,17 @@ function findProblem(state, operation, certainty, now) {
     return state.guesses.some((e) => e.id === data.of)
       ? ''
       : 'その推測は見つからないか、もう答えが出ています。';
+  }
+  if (operation.kind === 'why') {
+    return certainty === 'guess'
+      ? '背景は、起きた事実だけです。推測は、その項目の変更として guess で積んでください。'
+      : (state.whys.get(operation.item) ?? []).some(
+            (e) => e.data.text === data.text,
+          )
+        ? '同じ背景が、もうあります。'
+        : state.all.some((e) => e.kind === 'make' && e.item === operation.item)
+          ? ''
+          : '対象の項目が見つかりません。';
   }
   if (!node) {
     const g = state.guesses.find(
@@ -2805,6 +2834,50 @@ export const listAdded = (state, isSeen) =>
       )
       .map((n) => n.id),
   );
+/**
+ * 日付を「2026年12月27日」の形にする。
+ * @param {string} d
+ * @return {string}
+ */
+export const formatFullDate = (d) => {
+  const [year, month, day] = getDatePart(d).split('-').map(Number);
+  return `${year}年${month}月${day}日`;
+};
+/**
+ * 項目の背景。何が起きて、なぜこれがあるか。起きた日の順に、書いた人を付けて返す。
+ * まだ書かれていなければ、作った時の本人や相手の言葉を、代わりに1行だけ出す。
+ * @param {!State} state
+ * @param {string} item 推測の項目の番号でもよい。
+ * @return {!Array<{id: string, date: string, text: string, author: string, isOwn: boolean}>} isOwn は、背景として書かれたものかどうか。
+ */
+export function listBackground(state, item) {
+  const toLine = (event, text, by, isOwn) => ({
+    id: event.id,
+    date: formatFullDate(event.happened),
+    text: unifyNames(state.names, text),
+    author:
+      by === '本人' || isMe(state.me, by)
+        ? state.me.show
+        : unifyNames(state.names, by),
+    isOwn,
+  });
+  const whys = state.whys.get(item) ?? [];
+  if (whys.length) {
+    return whys.map((e) => toLine(e, e.data.text, e.by, true));
+  }
+  const made = state.all.find((e) => e.kind === 'make' && e.item === item);
+  const quote = made?.source.quote;
+  return quote
+    ? [
+        toLine(
+          made,
+          `「${quote}」`,
+          made.certainty === 'said' && made.by === 'Muse' ? '本人' : made.by,
+          false,
+        ),
+      ]
+    : [];
+}
 /**
  * その項目が、どこから来たかを言葉にする。本人の記憶でなく、記録だけから言う。
  * @param {!State} state

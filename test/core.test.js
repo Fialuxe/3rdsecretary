@@ -1988,3 +1988,102 @@ test('ゴール: Museは、今ある項目を直接ゴールに変えられ、�
   const done = said(made, {events: [{what: 'done', item: 'a'}]});
   assert.match(done.text, /b［b］: ゴール → たどり着いた/);
 });
+
+/* ---------- 背景。なぜこれがあるかを、起きた事実で ---------- */
+test('背景: 起きた日の順に、書いた人を付けて並ぶ。確かめた報告は混ざらず、状態も変えない', () => {
+  const book = createBook([['pay', {at: daysAgo(5)}]]);
+  const before = find(book, 'pay').last.id;
+  const got = said(book, {
+    events: [
+      {
+        what: 'why',
+        item: 'pay',
+        text: '新しい番号が届いた。対処のために登録し直す',
+        happened: daysAgo(1),
+      },
+      {
+        what: 'why',
+        item: 'pay',
+        text: 'カードの番号が変わった',
+        happened: daysAgo(3),
+        by: '本人',
+      },
+      {what: 'check', item: 'pay'},
+    ],
+  });
+  assert.ok(got.ok, got.text);
+  const state = core.buildState([
+    ...book.ev,
+    ...got.save,
+    ...core.addEvents(
+      [...book.ev, ...got.save],
+      [{kind: 'me', data: {show: '甲野', names: []}}],
+      screen,
+      {now: TEST_NOW},
+    ).events,
+  ]);
+  assert.deepEqual(
+    core
+      .listBackground(state, 'pay')
+      .map((x) => `${x.date} ${x.text}（${x.author}）`),
+    [
+      '2026年12月23日 カードの番号が変わった（甲野）',
+      '2026年12月25日 新しい番号が届いた。対処のために登録し直す（Muse）',
+    ],
+  );
+  assert.notEqual(core.findItem(state, 'pay').last.kind, 'why');
+  assert.ok(before);
+  const text = look(state, {item: 'pay'}, TEST_NOW).text;
+  assert.match(text, /■背景[\s\S]*12月23日 カードの番号が変わった（甲野）/);
+  // 事実だけ。推測は背景にならず、同じ文は2度積まない
+  for (const x of [
+    {text: 'たぶん忘れている', certainty: 'guess'},
+    {text: ''},
+  ]) {
+    assert.equal(
+      said(book, {events: [{what: 'why', item: 'pay', ...x}]}).ok,
+      false,
+    );
+  }
+});
+test('背景: 推測の項目にも付けられ、本人が答える前に読める。書かれていなければMuseに知らせる', () => {
+  const book = createBook([]);
+  const got = add(
+    book.ev,
+    book.s,
+    {
+      items: [
+        {
+          title: '保険を見直す',
+          guess: true,
+          why: [{day: daysAgo(2), text: '更新の案内が届いた'}],
+        },
+        {title: '窓口に電話する', guess: true},
+      ],
+    },
+    TEST_NOW,
+  );
+  assert.ok(got.ok, got.text);
+  assert.match(got.text, /「窓口に電話する」.*背景/);
+  assert.doesNotMatch(got.text, /「保険を見直す」: 背景/);
+  const state = core.buildState(got.save);
+  const guess = state.guesses.find((e) => e.data.title === '保険を見直す');
+  assert.equal(
+    core.listBackground(state, guess.item)[0].text,
+    '更新の案内が届いた',
+  );
+});
+test('背景: まだ書かれていない項目には、足した時の言葉を出す', () => {
+  const got = add(
+    [],
+    core.buildState([]),
+    {items: [{title: '傘を買う'}], said: '傘が壊れたから買わないと'},
+    TEST_NOW,
+  );
+  const state = core.buildState(got.save);
+  const [line] = core.listBackground(state, state.nodes[0].id);
+  assert.deepEqual(
+    [line.text, line.author, line.isOwn],
+    ['「傘が壊れたから買わないと」', '本人', false],
+  );
+});

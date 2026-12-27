@@ -551,6 +551,24 @@ const renderNameWarning = (state) => {
     ? `※本人の名前が決まっていない。担当に ${names.slice(0, 6).join('、')} がいて、今は全員をほかの人とみなしている。本人に、見せる名前を聞いて me で決める`
     : '';
 };
+/** 背景のない推測について、Museに伝える文。 */
+const WHY_HINT =
+  '背景（why）がない。なぜ聞くのかが、本人に分からない。起きた事実を、日付と一緒に足す';
+/**
+ * 項目の背景を、起きた日の順に並べる。
+ * @param {!core.State} state
+ * @param {string} item
+ * @return {!Array<string>}
+ */
+const renderBackground = (state, item) => {
+  const lines = core.listBackground(state, item);
+  return lines.length
+    ? [
+        '■背景（起きた事実。日付順）',
+        ...lines.map((x) => `- ${x.date} ${x.text}（${x.author}）`),
+      ]
+    : [];
+};
 /** いつまでかのないゴールについて、Museに伝える文。 */
 const GOAL_DAY_HINT =
   'いつまでにかが書いていない。本人の言葉にあれば by で足す。なければ、話のついでに1度だけ聞く';
@@ -643,6 +661,7 @@ export function look(state, request = {}, now = Date.now()) {
           `先の締切: ${due.node.title} ${formatDateTime(due.date)}`,
         node.size && `所要: ${node.size[0]}〜${node.size[1]}日`,
         `最後に確かめた日: ${node.checked ? `${node.checked.happened.slice(0, 10)}（${formatSource(node.checked)}）` : `記録なし（情報は${core.countIdleDays(node, day)}日前）`}`,
+        ...renderBackground(state, node.id),
         node.note && `■本人のメモ\n${node.note}`,
         `■出来事 ${hist.length}件（新しく積んだ順）`,
         ...truncateList(
@@ -963,6 +982,13 @@ function parseEvents(state, list) {
     }
     if (x.what === 'maybe') {
       data.spans = (x.spans ?? []).map((t) => parseDateRange(String(t)));
+    }
+    if (x.what === 'why') {
+      data.text = String(x.text ?? '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      // 推測の項目に付ける背景も、起きた事実
+      operation.certainty ??= 'record';
     }
     if (x.what === 'top') {
       data.yes = x.yes ?? true;
@@ -1334,6 +1360,19 @@ export function add(events, state, request, now = Date.now()) {
     }
     if (x.on) {
       list.push({what: 'on', item, days: [x.on], certainty});
+    }
+    for (const {day, text, by} of x.why ?? []) {
+      list.push({
+        what: 'why',
+        item,
+        text,
+        happened: day,
+        by,
+        certainty: by === '本人' ? 'said' : 'record',
+      });
+    }
+    if (!x.why?.length && x.guess) {
+      notes.push(`- 「${title}」: ${WHY_HINT}`);
     }
   }
   for (const {from, to, isGuess} of wires) {

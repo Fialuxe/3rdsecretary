@@ -332,6 +332,7 @@ const EVENT_SCHEMA = z.object({
       'by',
       'on',
       'maybe',
+      'why',
       'top',
       'type',
       'owner',
@@ -351,7 +352,7 @@ const EVENT_SCHEMA = z.object({
       'settle',
     ])
     .describe(
-      'make 作った / name 名前を変えた / move 入れ物を変えた / link この次に to / unlink 線を外した / drop 消した（間違って作った、やらないことにした。終わったなら done） / by 締切 / on 決まった日 / maybe 候補 / top 最優先 / type 種類を変えた / owner 担当者 / size 所要の幅 / until 待ちを、いつまで待つか / weekly 使えない時間を、毎週いつか / me 本人の見せる名前 / person ほかの人の見せる名前 / done 終わった / reopen まだ終わっていなかった / ask 相手に渡した（待ちの始まり） / reply 返事が来た / decide 分かれ目が決まった / did 習慣を今日やった / check 今もこのままだと確かめた / void 間違った出来事を打ち消す / settle 推測が合っていたか',
+      'make 作った / name 名前を変えた / move 入れ物を変えた / link この次に to / unlink 線を外した / drop 消した（間違って作った、やらないことにした。終わったなら done） / by 締切 / on 決まった日 / maybe 候補 / why 背景（なぜこの項目があるか。起きた事実を1行ずつ） / top 最優先 / type 種類を変えた / owner 担当者 / size 所要の幅 / until 待ちを、いつまで待つか / weekly 使えない時間を、毎週いつか / me 本人の見せる名前 / person ほかの人の見せる名前 / done 終わった / reopen まだ終わっていなかった / ask 相手に渡した（待ちの始まり） / reply 返事が来た / decide 分かれ目が決まった / did 習慣を今日やった / check 今もこのままだと確かめた / void 間違った出来事を打ち消す / settle 推測が合っていたか',
     ),
   item: z
     .string()
@@ -360,6 +361,12 @@ const EVENT_SCHEMA = z.object({
       '対象の番号か、名前（1つに決まるなら一部でもよい）。make では仮の番号で、同じ events の中でも、後の change でも、これで指せる',
     ),
   title: z.string().optional(),
+  text: z
+    .string()
+    .optional()
+    .describe(
+      'why の文。起きた事実と、対処で決めたことだけ（例: カードの番号が変わった。対処のために新しい番号で登録し直す）。起きた日は happened に、だれの言葉かは by に書く',
+    ),
   kind: z
     .enum(['task', 'wait', 'goal', 'wish', 'habit', 'block'])
     .optional()
@@ -514,6 +521,24 @@ function createMcpServer(env) {
                 .describe('決まった日。2026-12-28 か 2026-12-28T16:00-17:00'),
               in: z.string().optional().describe('入れる先の名前か番号'),
               guess: z.boolean().optional().describe('推測なら true'),
+              why: z
+                .array(
+                  z.strictObject({
+                    day: z.string().describe('起きた日。2026-12-27'),
+                    text: z
+                      .string()
+                      .describe('起きた事実と、対処で決めたこと。1行'),
+                    by: z
+                      .string()
+                      .optional()
+                      .describe('だれの言葉か。本人、相手の名前。省くと Muse'),
+                  }),
+                )
+                .max(10)
+                .optional()
+                .describe(
+                  '背景。なぜこれがあるか。事実を日付順に。確認した報告や解釈は書かない。推測の項目にも付ける',
+                ),
             }),
           )
           .min(1)
