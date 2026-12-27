@@ -712,7 +712,7 @@ try {
         await page.locator('.three-columns h3').allTextContents(),
         ['今日やること', '待っていること', '決めること'],
       );
-      assert.equal(await page.innerText('#ask-button'), '確かめること6件');
+      assert.match(await page.innerText('.ask-entry'), /確かめること 6件/);
       assert.ok(
         await inView(
           '.three-columns h3, .three-columns section > .item-row, .three-columns .check-row, .three-columns section > .highlight',

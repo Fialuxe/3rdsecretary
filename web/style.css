@@ -1736,6 +1736,10 @@ aside[data-kind='ask'] .panel-body {
   line-height: 40px;
   white-space: nowrap;
 }
+/* 「今日」には入口がある。同じ件数を上の帯に重ねない */
+body[data-tab='todo']:has(.ask-entry) .ask-slot {
+  display: none;
+}
 .ask-entry small {
   color: var(--soft);
   font-size: 13px;

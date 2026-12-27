@@ -404,7 +404,18 @@ try {
       await page.reload({waitUntil: 'domcontentloaded'});
       for (const tab of ['todo', 'map', 'plan', 'people']) {
         await page.click(`nav [data-tab=${tab}]`);
-        await page.waitForSelector('#ask-button >> text=4件');
+        const isToday = tab === 'todo';
+        await page.waitForSelector(
+          `${isToday ? '.ask-entry' : '#ask-button'} >> text=4件`,
+        );
+        // 同じ件数を、1つの画面に2つ出さない
+        assert.equal(
+          await page
+            .locator('#ask-button, .ask-entry')
+            .filter({visible: true})
+            .count(),
+          1,
+        );
       }
       await page.click('#ask-button');
       assert.equal(await page.innerText('#panel-title'), '1 / 4');
@@ -544,7 +555,7 @@ try {
       assert.equal(await title(), '4 / 4');
       await page.click('.ask-buttons >> text=違う');
       await close();
-      await page.waitForSelector('#ask-button >> text=1件');
+      await page.waitForSelector('#page .ask-entry >> text=1件');
       await until(
         async () =>
           !(await find('写真を撮り直す')) && !!(await find('旅券を更新する')),
@@ -567,7 +578,7 @@ try {
       );
       assert.ok(made.ok, made.text);
       await page.reload({waitUntil: 'domcontentloaded'});
-      await page.click('#ask-button');
+      await page.click('#page .ask-entry');
       await page.click('.ask-buttons >> text=あとで');
       await page.click('.ask-more >> text=同じ記録の3件');
       assert.deepEqual(
@@ -583,7 +594,7 @@ try {
       await page.click('.ask-more >> text=同じ記録の3件');
       await page.click('.ask-buttons >> text=全部違う');
       await close();
-      await page.waitForSelector('#ask-button >> text=1件');
+      await page.waitForSelector('#page .ask-entry >> text=1件');
     },
   );
   await check(
