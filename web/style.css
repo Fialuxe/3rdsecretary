@@ -1556,6 +1556,19 @@ body[data-map='river'] #person-button {
   left: 0;
   top: 0;
 }
+/* 滝つぼから、用事へ水を引く丸 */
+.river-names .port.is-spring {
+  /* 引いて見ると、すぐ下の水たまりと重なる。引ける方を上にする */
+  z-index: 6;
+  height: 44px;
+}
+.river-names .port.is-spring::after {
+  width: 20px;
+  height: 20px;
+}
+.river-names .port.is-shut {
+  visibility: hidden;
+}
 .river-names .port.is-quiet {
   opacity: 0;
   pointer-events: none;
@@ -1634,6 +1647,18 @@ body:not([data-map='river']) .flow-note {
   display: flex;
   gap: 8px;
   white-space: nowrap;
+}
+.sea-name.is-away {
+  visibility: hidden;
+}
+/* 離すと、この海に入る */
+.sea-name.is-landing [data-sea] {
+  text-decoration: underline 4px var(--gold);
+  text-underline-offset: 6px;
+}
+.flow-note .sea-side.is-landing {
+  outline: 4px solid var(--gold);
+  outline-offset: 2px;
 }
 .flow-note [data-sea]:not([data-sea='']),
 .sea-name [data-sea] {

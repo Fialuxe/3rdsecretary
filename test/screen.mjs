@@ -511,7 +511,7 @@ try {
       await page.click('#panel-close');
       // 足した背景も「戻す」で消え、Museの分は残る
       await page.click('#settings-button');
-      await page.click('#toast button');
+      await page.click('[data-action=undo-last]');
       await page.click('#panel-close');
       await until(
         async () => (await saved()).whys.get(node.id)?.length === 1,
@@ -547,7 +547,7 @@ try {
       );
       await page.click('#panel-close');
       await page.click('#settings-button');
-      await page.click('#toast button');
+      await page.click('[data-action=undo-last]');
       await page.click('#panel-close');
       await until(
         async () => !core.findItem(await saved(), id).note,
@@ -565,7 +565,7 @@ try {
         page.click('[data-action=export-json]'),
       ]);
       assert.match(download.suggestedFilename(), /\.json$/);
-      await page.click('#toast button');
+      await page.click('[data-action=undo-last]');
       await until(
         async () =>
           !(await saved()).nodes.some((n) => n.title === '圏外で置いた'),
@@ -1209,7 +1209,14 @@ try {
       assert.ok(!/棚を拭く/.test(await lost.innerText('#page')));
       await lost.reload({waitUntil: 'domcontentloaded'});
       await lost.waitForSelector('#page .item-row >> text=紙を捨てる');
-      assert.match(await lost.innerText('#toast'), /「棚を拭く」\s*消した/);
+      // 何もしていない時は、前の操作を読ませない。戻す所は、設定の一番上
+      assert.equal(await lost.innerText('#toast'), '');
+      await lost.click('#settings-button');
+      assert.match(
+        await lost.innerText('#panel-body'),
+        /最後にしたこと\s*「棚を拭く」\s*消した/,
+      );
+      await lost.click('#panel-close');
       await lost.fill('#find', '棚を');
       assert.match(await lost.innerText('#found'), /消したもの[\s\S]*棚を拭く/);
       await shot('drop-found');

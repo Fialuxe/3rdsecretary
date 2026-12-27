@@ -30,6 +30,7 @@ import {
   toSpotId,
 } from './people.js';
 import {readLine} from './quick.js';
+import {CLIFF} from './surface.js';
 import {startWires} from './wire.js';
 import {connectServer} from './remote.js';
 import {
@@ -40,6 +41,9 @@ import {
   countGates,
   EVERY_FLOW,
   findSeaAt,
+  isFallId,
+  LEAST_PLACE_Y,
+  toFallSource,
   listGates,
   listOpenedBy,
 } from './river.js';
@@ -147,6 +151,7 @@ function record(ops) {
   store.events = [...store.events, ...result.events];
   server.add({batch, ops, happened, events: result.events});
   refresh();
+  keepBand();
   clearMessage();
   return true;
 }
@@ -440,8 +445,8 @@ let hasFlowed = false;
 let flight = 0;
 /** 作ったばかりか、選んだだけの水たまり。紙を開かずに、つなぐ丸を出しておく。 */
 let riverFocus = '';
-/** これより上は崖なので、穴を掘れない。 */
-const SOIL_TOP = 40;
+/** これより上へ運んで離したら、海に入れたことにする。崖の足元の高さ。 */
+const SEA_REACH_Y = -20;
 const RIVER_ZOOM = {least: 0.09, most: 1.8, open: 0.72};
 const toRiverSpot = (id) => toSpotId('river', id);
 /**
@@ -568,7 +573,7 @@ function renderFlowNote() {
     ? river.seas
         .map(
           ({id, title, count, items}) =>
-            `<span class="sea-name" data-at="${escapeHtml(id)}"><button data-sea="${escapeHtml(id)}">${escapeHtml(title)}<small>${count ? `今、${count}つの流れ` : items ? `${items}件` : 'まだ空'}</small></button>${openedStops.has(`${EVERY_FLOW}:${id}`) ? less : ''}</span>`,
+            `<span class="sea-name" data-at="${escapeHtml(id)}"><button data-sea="${escapeHtml(id)}">${escapeHtml(title)}${count || items ? '' : '<small>まだ空</small>'}</button>${openedStops.has(`${EVERY_FLOW}:${id}`) ? less : ''}</span>`,
         )
         .join('') +
       '<button class="sea-side is-left"></button><button class="sea-side is-right"></button>'
@@ -584,7 +589,7 @@ function renderFlowNote() {
 }
 let noteHtml = '';
 /** 今見ている大きな流れ。次に開いた時も、ここから見せる。 */
-let seaId = localStore.get('sea') ?? '';
+let seaId = localStore.get('sea') ?? null;
 /** 海の名前を、見えている所に留める。画面の外の海は、端のボタンにする。 */
 function placeSeaNames() {
   const {seas} = river;
@@ -603,6 +608,11 @@ function placeSeaNames() {
     const end = toScreen(sea.right) - element.offsetWidth - 6;
     const x = Math.min(Math.max(toScreen(sea.left) + 12, 14), end);
     element.style.transform = `translateX(${Math.round(x)}px)`;
+    // 画面の端から出かけた名前は、隣の名前に重なるので、しまう
+    element.classList.toggle(
+      'is-away',
+      x < 8 || x + Math.min(60, element.offsetWidth) > wide,
+    );
   });
   const middle = findSeaAt(river, (wide / 2 - camera.x) / camera.z);
   const now = seas.indexOf(middle);
@@ -754,7 +764,7 @@ function findRiverView(wantsWhole) {
       ];
   const bottom = Math.max(300, ...boxes.map((b) => b.y + b.h)) + 40;
   // 海の名前と、隣の海へのボタンの分を、上に空ける
-  const top = seas.length ? -260 : -214;
+  const top = seas.length ? -292 : -248;
   const whole = Math.min(1, wide / (right - left), high / (bottom - top));
   const isWhole = wantsWhole || whole >= 0.5;
   const z = isWhole
@@ -777,7 +787,7 @@ function findRiverView(wantsWhole) {
     // 縦が余っても滝の上を広げず、上から始める
     y:
       (isWhole ? Math.min(60, Math.max(0, high - (bottom - top) * z) / 2) : 0) +
-      (seas.length ? Math.max(-top * z, 96 + 166 * z) : -top * z),
+      (seas.length ? Math.max(-top * z, 96 - CLIFF.shore * z) : -top * z),
   };
 }
 /** 答える前の水門の様子。答えて変わった時だけ、水を追いかける。 */
@@ -810,7 +820,7 @@ function renderRiverBar() {
   const theirs = countGates(river, state, view, (g) => g === 'other');
   const button = (kind, text, count) =>
     `<button data-river="${kind}" class="is-${kind}" ${count ? '' : 'disabled'}><i></i>${text}<b>${count}</b></button>`;
-  return `<div class="river-bar">${button('mine', 'あなたの番', mine)}${button('other', '相手の番', theirs)}<button data-river="all">全体</button><button data-river="help">使い方</button></div>`;
+  return `<div class="river-bar">${button('mine', 'あなたの番', mine)}${theirs ? button('other', '相手の番', theirs) : ''}<button data-river="all">全体</button></div>`;
 }
 /**
  * 次の水門へ動いて、開く。
@@ -870,7 +880,7 @@ function renderGate() {
   const waiting = core.getBlockers(state, node);
   const guess = view.asks.find((e) => e.item === node.id && e.kind !== 'make');
   const after = opened.length
-    ? `<p class="gate-after">開くと、${listNames(opened)}へ水が行く。${pool.behind > opened.length ? `その先も入れて${pool.behind}件が待っている。` : ''}</p>`
+    ? `<p class="gate-after">次は${listNames(opened)}${pool.behind > opened.length ? `。先で${pool.behind}件が待っている` : ''}</p>`
     : '';
   const who =
     node.kind === 'wait'
@@ -881,7 +891,7 @@ function renderGate() {
       view.statuses.get(node.id) === 'check'
         ? '中は全部終わっています。これも終わりにしますか？'
         : '終わりましたか？',
-      renderButton('done', '終わった。水を通す', 'primary'),
+      renderButton('done', '終わった', 'primary'),
       after,
     ],
     pick: () => [
@@ -901,7 +911,7 @@ function renderGate() {
       node.kind === 'wait'
         ? [
             `${escapeHtml(who)}から、返事は来ましたか？`,
-            renderButton('reply', '来た。水を通す', 'primary'),
+            renderButton('reply', '来た', 'primary'),
             `<p class="gate-after">待って${core.countWaitingDays(state, node, view.day)}日。</p>${after}`,
           ]
         : [
@@ -1394,6 +1404,7 @@ function liftItem() {
  */
 function resetDrag() {
   water.hold(null);
+  markSea(null);
   gesture?.el?.forEach((x) => {
     x.classList.remove('is-dragging');
     x.style.transform = '';
@@ -1441,6 +1452,7 @@ getElement('board').addEventListener('pointermove', (event) => {
   }
   if (gesture.type === 'carry' && mapMode === 'river') {
     water.hold(gesture.id, moveX / camera.z, moveY / camera.z);
+    markSea(findSeaUnder(event));
     return;
   }
   if (gesture.type === 'carry') {
@@ -1451,24 +1463,68 @@ getElement('board').addEventListener('pointermove', (event) => {
   }
 });
 /**
+ * 指の下にある海。海そのものと、隣の海へのボタンの上だけ。土の上なら null。
+ * @param {{clientX: number, clientY: number}} spot
+ * @return {?import('./river.js').Sea}
+ */
+function findSeaUnder({clientX, clientY}) {
+  const button = document
+    .elementsFromPoint(clientX, clientY)
+    .find((e) => e.matches('.sea-side'));
+  if (button) {
+    const {go} = /** @type {!HTMLElement} */ (button).dataset;
+    return river.seas.find((s) => s.id === go) ?? null;
+  }
+  const {x, y} = toMapPoint(clientX, clientY);
+  return y < SEA_REACH_Y ? findSeaAt(river, x) : null;
+}
+/**
+ * 離すと入る海の名前に、印を付ける。
+ * @param {?import('./river.js').Sea} sea
+ */
+function markSea(sea) {
+  for (const element of getElement('flow-note').querySelectorAll(
+    '.sea-name, .sea-side',
+  )) {
+    const {at, go} = /** @type {!HTMLElement} */ (element).dataset;
+    element.classList.toggle('is-landing', !!sea && (at ?? go) === sea.id);
+  }
+}
+/**
  * 水たまりを、置いた所に残す。水路は付いてくる。
  * @param {string} id
  * @param {number} moveX
  * @param {number} moveY
+ * @param {?import('./river.js').Sea} toSea 海の名前か、隣の海のボタンの上で離した時の、その海。
  */
-function movePool(id, moveX, moveY) {
+function movePool(id, moveX, moveY, toSea) {
   const pool = river.pools.get(id);
   const spotId = toRiverSpot(id);
   const before = store.places[spotId];
   if (!pool?.node) {
     return;
   }
-  const sea = findSeaAt(river, pool.x + moveX);
+  const sea = toSea ?? findSeaAt(river, pool.x + moveX);
   if (sea && sea.id !== pool.source) {
     assignFlow(id, sea.id);
     return;
   }
-  place(spotId, pool.x + moveX - (pool.origin ?? 0), pool.y + moveY);
+  if (toSea || pool.y + moveY < SEA_REACH_Y) {
+    // もう入っている海へ運んだ時は、滝の下の、水の来る所へ戻る
+    if (before) {
+      clearPlace(spotId);
+      noteMove(`「${pool.node.title}」 滝の下へ戻した`, () =>
+        place(spotId, before.x, before.y),
+      );
+    }
+    drawMap();
+    return;
+  }
+  place(
+    spotId,
+    pool.x + moveX - (pool.origin ?? 0),
+    Math.max(LEAST_PLACE_Y, pool.y + moveY),
+  );
   noteMove(`「${pool.node.title}」 動かした`, () =>
     before ? place(spotId, before.x, before.y) : clearPlace(spotId),
   );
@@ -1504,10 +1560,12 @@ function handlePointerUp(event) {
     return dropNear(ended, event.clientX - ended.x, event.clientY - ended.y);
   }
   if (ended.type === 'carry' && ended.moved && mapMode === 'river') {
+    const sea = findSeaUnder(event);
     movePool(
       ended.id,
       (event.clientX - ended.x) / camera.z,
       (event.clientY - ended.y) / camera.z,
+      sea,
     );
     return;
   }
@@ -1685,8 +1743,6 @@ getElement('map-bar').addEventListener('click', (event) => {
   if (button?.dataset.river === 'all') {
     closePanel();
     fitRiver(true);
-  } else if (button?.dataset.river === 'help') {
-    openPanel('help');
   } else if (button?.dataset.river) {
     visitGate(button.dataset.river);
   }
@@ -2382,10 +2438,20 @@ const wires = startWires(
   getElement('board').parentElement,
   document.querySelector('#wire path'),
   {
+    // 滝からは、別の海にある用事へだけ引ける。同じ海の用事には、もう水が来ている
     canLink: (from, to) =>
-      !state.links.some((link) => link.from === from && link.to === to) &&
-      !core.findCycle(state, {kind: 'link', item: from, data: {to}}),
+      isFallId(from)
+        ? river.seas.length > 0 &&
+          !isFallId(to) &&
+          river.pools.get(to)?.source !== toFallSource(from)
+        : !isFallId(to) &&
+          !state.links.some((link) => link.from === from && link.to === to) &&
+          !core.findCycle(state, {kind: 'link', item: from, data: {to}}),
     connect: ({from, to}, cut) => {
+      if (isFallId(from)) {
+        assignFlow(to, toFallSource(from));
+        return;
+      }
       const isDone = record([
         ...(cut ? [{kind: 'unlink', item: cut.from, data: {to: cut.to}}] : []),
         {kind: 'link', item: from, data: {to}},
@@ -2401,7 +2467,13 @@ const wires = startWires(
     },
     cut: ({from, to}) => record([{kind: 'unlink', item: from, data: {to}}]),
     create: (id, isAfter, x, y) => {
-      startDig(x, y, {near: id, isAfter});
+      startDig(
+        x,
+        y,
+        isFallId(id)
+          ? {near: '', isAfter, source: toFallSource(id)}
+          : {near: id, isAfter},
+      );
     },
     pan: (x, y) => {
       camera.x += x;
@@ -2440,7 +2512,7 @@ function leaveDig() {
  * 土に穴を掘り、その場で中身を決める紙を出す。
  * @param {number} clientX
  * @param {number} clientY
- * @param {{near: string, isAfter: boolean}=} link 水を引き伸ばして作る時の、つなぐ相手。
+ * @param {{near: string, isAfter: boolean, source?: string}=} link 水を引き伸ばして作る時の、つなぐ相手。source は、滝から引いた時の大きな流れ。
  */
 function startDig(clientX, clientY, link = {near: '', isAfter: true}) {
   if (panel) {
@@ -2450,7 +2522,7 @@ function startDig(clientX, clientY, link = {near: '', isAfter: true}) {
   const rect = board.getBoundingClientRect();
   const point = toMapPoint(clientX, clientY);
   // 崖より上には掘れない
-  const hole = {...link, x: point.x, y: Math.max(SOIL_TOP, point.y)};
+  const hole = {...link, x: point.x, y: Math.max(LEAST_PLACE_Y, point.y)};
   isNaming = true;
   riverFocus = '';
   water.dig(hole);
@@ -2482,7 +2554,8 @@ function finishDig(found) {
   const shift = findFreeShift([room], [...positions.values()]);
   const sea = partner
     ? river.seas.find((s) => s.id === river.pools.get(partner.id)?.source)
-    : findSeaAt(river, hole.x);
+    : (river.seas.find((s) => s.id === hole.source) ??
+      findSeaAt(river, hole.x));
   store.places[toRiverSpot(id)] = {
     x: Math.round(hole.x + shift.x - (sea?.origin ?? 0)),
     y: Math.round(hole.y + shift.y),
@@ -3621,10 +3694,10 @@ function renderThreeColumns(summary) {
   // どれを動かすと先が開くかを、行の中で比べられるようにする
   const addBehind = (node, text) => {
     const count = countWaitingBehind(node.id);
-    return count ? `${text}・先で${count}件が待つ` : text;
+    return [text, count && `先で${count}件が待つ`].filter(Boolean).join('・');
   };
   const describeWhy = (x) =>
-    addBehind(x.node, x.why === '日付も印もない' ? '日付なし' : x.why);
+    addBehind(x.node, x.why === '日付も印もない' ? '' : x.why);
   const row = (x) => renderItemRow(x.node, describeWhy(x));
   // 終えた行は動かさず、次のやることを下に足す。押す所がずれて、別の項目を終わらせないため
   const kept = held ? held.filter((id) => core.findItem(state, id)) : [];
@@ -4278,7 +4351,7 @@ function renderHelp() {
     `<div class="legend-row"><span class="node ${c}"></span><p>${t}</p></div>`;
   return [
     '使い方',
-    `${mapMode === 'river' ? '<p>上の滝が今。水はここから入り、下の大きい水たまり、つまり行き先へ向かいます。いちばん急ぐ流れが滝の真下です。流れが多い時は、急ぐ3つだけを出し、残りは「ほか〇つの流れ」にまとめます。終わった所まで水が流れています。黄色い水門はあなたの番、赤紫の水門は相手の番。乾いた川底は、まだ先です。</p><p>大学と個人のように頭の使い方が違うものは、「用途で分ける」か海の名前を押すと、別の海と滝に分けられます。名前も数も自由です。水たまりを長く押して隣の海へ運ぶと、流れごと移ります。</p><p>大きい水たまりほど、先で多くの用事が待っています。押すと、聞くことが1つ出ます。答えると、水が進みます。</p><p>土を2回続けて押すと、穴が掘れて、新しい用事になります。水たまりの上と下の丸を引くと、水が伸びます。土の上で離すと次の用事ができ、別の水たまりで離すとつながります。長く押すと動かせます。</p>' : ''}${mapMode === 'people' ? '<p>上の滝が今、下が先。水は、今その用事を持っている人へ落ち、水門で止まっています。乾いた川底は、水門が開いた後に行く所です。黄色い水門はあなたの番、赤紫は相手の番。</p><p>待っているタスクは相手の近く、自分の番のタスクは自分の近くにあります。人を押すと、その人のタスクが出ます。</p><p>長く押すと動かせます。別の人の近くに置くと、その人とのタスクになります。</p>' : ''}<p>2本の指で移動、つまんで拡大。${mapMode === 'river' ? '' : '空いている所を2回続けて押すと、そこに作れます。'}</p>${mapMode === 'river' ? '' : `<h3>札の色</h3>${renderLegendRow('ready', '下が黄色: 今できる')}${renderLegendRow('wait', '下が赤紫: 返事を待っている')}${renderLegendRow('theirs', '点線: ほかの人の番か、担当が決まっていない')}${renderLegendRow('rest', '細い枠: まだ先。前のものが終わると始められる')}${renderLegendRow('block', '破線: 使えない時間')}${renderLegendRow('is-stale ready', `灰色: ${core.LIMIT_DAYS.stale}日以上、動きがない`)}${renderLegendRow('rest is-top', '黄色い印: 最優先')}`}`,
+    `${mapMode === 'river' ? '<p>上の滝が今。水はここから入り、下の大きい水たまり、つまり行き先へ向かいます。いちばん急ぐ流れが滝の真下です。流れが多い時は、急ぐ3つだけを出し、残りは「ほか〇つの流れ」にまとめます。終わった所まで水が流れています。黄色い水門はあなたの番、赤紫の水門は相手の番。乾いた川底は、まだ先です。</p><p>大学と個人のように頭の使い方が違うものは、「用途で分ける」か海の名前を押すと、別の海と滝に分けられます。名前も数も自由です。水たまりを長く押して別の海へ運ぶか、滝つぼの丸から用事まで引くと、流れごと移ります。</p><p>大きい水たまりほど、先で多くの用事が待っています。押すと、聞くことが1つ出ます。答えると、水が進みます。</p><p>土を2回続けて押すと、穴が掘れて、新しい用事になります。滝つぼと水たまりの丸を引くと、水が伸びます。土の上で離すと次の用事ができ、別の水たまりで離すとつながります。長く押すと動かせます。</p>' : ''}${mapMode === 'people' ? '<p>上の滝が今、下が先。水は、今その用事を持っている人へ落ち、水門で止まっています。乾いた川底は、水門が開いた後に行く所です。黄色い水門はあなたの番、赤紫は相手の番。</p><p>待っているタスクは相手の近く、自分の番のタスクは自分の近くにあります。人を押すと、その人のタスクが出ます。</p><p>長く押すと動かせます。別の人の近くに置くと、その人とのタスクになります。</p>' : ''}<p>2本の指で移動、つまんで拡大。${mapMode === 'river' ? '' : '空いている所を2回続けて押すと、そこに作れます。'}</p>${mapMode === 'river' ? '' : `<h3>札の色</h3>${renderLegendRow('ready', '下が黄色: 今できる')}${renderLegendRow('wait', '下が赤紫: 返事を待っている')}${renderLegendRow('theirs', '点線: ほかの人の番か、担当が決まっていない')}${renderLegendRow('rest', '細い枠: まだ先。前のものが終わると始められる')}${renderLegendRow('block', '破線: 使えない時間')}${renderLegendRow('is-stale ready', `灰色: ${core.LIMIT_DAYS.stale}日以上、動きがない`)}${renderLegendRow('rest is-top', '黄色い印: 最優先')}`}`,
   ];
 }
 /**
@@ -4312,9 +4385,10 @@ function exportText() {
  */
 function renderSettings() {
   const dropped = core.listDropped(state);
+  const undo = core.findUndoTarget(state, 'me');
   return [
     '設定',
-    `<h3>調子が悪い時</h3><div class="button-row">${renderButton('care', '調子のメモを開く')}</div>
+    `${undo.ok ? `<h3>最後にしたこと</h3><p>${escapeHtml(describeLast(undo.last))}</p>` : ''}<div class="button-row">${undo.ok ? renderButton('undo-last', '戻す') : ''}${renderButton('guide-help', '使い方')}</div><h3>調子が悪い時</h3><div class="button-row">${renderButton('care', '調子のメモを開く')}</div>
   ${renderFold(
     'log',
     'これまでの出来事',
@@ -4535,6 +4609,11 @@ for (const id of ['panel-body', 'page', 'found', 'map-bar']) {
     } else if (actionName === 'clear-draft') {
       localStore.set('add', null);
       renderPanel();
+    } else if (actionName === 'undo-last') {
+      undoLast();
+      renderPanel();
+    } else if (actionName === 'guide-help') {
+      openPanel('help');
     } else if (actionName === 'care') {
       openPanel('care');
       care.sync();
@@ -5063,10 +5142,34 @@ let lastMove = null;
  */
 function noteMove(text, undo) {
   lastMove = {text, at: core.getTimestamp(), seq: store.events.length, undo};
+  keepBand();
   clearMessage();
 }
 /**
- * 直前に何をしたかと「戻す」を、いつも同じ所に出す。
+ * 最後にしたことを、項目の名前と一緒に言う。
+ * @param {!core.Event} event
+ * @return {string}
+ */
+function describeLast(event) {
+  const title = core.getTitle(state, event.item);
+  return `${title ? `「${title}」 ` : ''}${core.describeEvent(state, event)}`;
+}
+/** したことと「戻す」を出しておく長さ。手を止めている時に、前の操作を読ませ続けない。 */
+const BAND_MS = 12000;
+let bandUntil = 0;
+let bandTimer = 0;
+/** 何かした直後から、しばらくの間だけ「戻す」を出す。 */
+function keepBand() {
+  bandUntil = performance.now() + BAND_MS;
+  clearTimeout(bandTimer);
+  bandTimer = setTimeout(() => {
+    if (!getElement('toast').classList.contains('is-message')) {
+      renderBand();
+    }
+  }, BAND_MS + 50);
+}
+/**
+ * 直前に何をしたかと「戻す」を、いつも同じ所に出す。消えた後は「設定」から戻せる。
  */
 function renderBand() {
   const toast = getElement('toast');
@@ -5075,18 +5178,16 @@ function renderBand() {
     lastMove = null;
   }
   toast.classList.remove('is-message');
-  if (!lastMove && !target.ok) {
+  if ((!lastMove && !target.ok) || performance.now() > bandUntil) {
     toast.innerHTML = '<span></span>';
     return;
   }
   const happened = lastMove?.at ?? target.last.happened;
-  const title = !lastMove && core.getTitle(state, target.last.item);
   const when = `${happened.slice(0, 10) === view.day ? '' : `${core.formatMonthDay(happened)} `}${happened.slice(11)}`;
   toast.innerHTML = '<span><time></time><b></b></span><button>戻す</button>';
   toast.querySelector('time').textContent = when;
   toast.querySelector('b').textContent =
-    lastMove?.text ??
-    `${title ? `「${title}」 ` : ''}${core.describeEvent(state, target.last)}`;
+    lastMove?.text ?? describeLast(target.last);
   toast.lastChild.onclick = () => {
     if (!lastMove) {
       undoLast();

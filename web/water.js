@@ -120,6 +120,10 @@ export function createWater({
   let fineness = 1.5;
   let pace = 16;
   let ring = {x: 0, y: 0, start: -9};
+  /** 滝と、その滝つぼの丸。 */
+  let springs = [];
+  /** @type {!Array<!HTMLElement>} */
+  let springPorts = [];
   /** 持ち上げて動かしている水たまり。 */
   let held = null;
 
@@ -460,7 +464,7 @@ export function createWater({
           x,
           y: toLand(SPRING_Y),
           r: (half + 6) * tall,
-          wide: 1.25,
+          wide: 1.7,
         };
         addBlob(bed, {...spring, power: 0});
         addBlob(blobs, {...spring, power: 2});
@@ -471,7 +475,15 @@ export function createWater({
             x,
             y: toLand(y),
           })),
-          {half: half * tall, reach: 1, isTip: false, powerAt: () => 0.7, seed},
+          {
+            half: half * tall * 1.05,
+            reach: 1,
+            isTip: false,
+            // 海の中ほどから、少しずつ速くなる
+            powerAt: ({y}) =>
+              0.7 * clamp((y - toLand(CLIFF.shore - 30)) / (34 * tall)),
+            seed,
+          },
         );
         for (const kind of [0, 1]) {
           const corners = kind
@@ -737,10 +749,22 @@ export function createWater({
         }`;
       })
       .join('');
+    // 滝つぼの丸。ここから引くと、用事がその大きな流れに入る
+    springs = river.channels.filter((c) => c.isFall);
+    names.insertAdjacentHTML(
+      'beforeend',
+      springs
+        .map(
+          ({when}) =>
+            `<i class="port is-out is-spring" data-port="${escapeHtml(when)}" data-wire-card="${escapeHtml(when)}"></i>`,
+        )
+        .join(''),
+    );
+    springPorts = [...names.querySelectorAll('.port.is-spring')];
     for (const element of names.querySelectorAll('.pool')) {
       pools.get(element.dataset.nodeId).element = element;
     }
-    for (const element of names.querySelectorAll('.port')) {
+    for (const element of names.querySelectorAll('.port:not(.is-spring)')) {
       const now = pools.get(element.dataset.port);
       now[element.classList.contains('is-in') ? 'inPort' : 'outPort'] = element;
     }
@@ -774,6 +798,7 @@ export function createWater({
     placedAt = {...camera};
     names.style.transform = '';
     placeLakeName();
+    placeSprings();
     const rank = (pool) =>
       pool.id === selected
         ? 0
@@ -860,23 +885,33 @@ export function createWater({
         taken.push({x: chosen.x, y: chosen.y, w: box.w, h: box.h});
         element.firstChild.style.transform = `translate(${chosen.x - x + wide / 2}px,${chosen.y - y + touch / 2}px)`;
       }
-      // 端子は、寄った時だけ出す。引いた時は、水の形を隠さない
+      // 先へ伸ばす丸は、初めから見せる。手前の丸は、寄った時か押した時だけ。引いた時は、水の形を隠さない
       const reach = Math.max(radius, LEAST_TOUCH / 2);
-      const hasPorts = now.inPort && (camera.z >= 1.15 || pool.id === selected);
-      for (const [port, top] of [
-        [now.inPort, y - reach - 24],
+      const isChosen = pool.id === selected;
+      for (const [port, top, least] of [
+        [now.inPort, y - reach - 24, 1.15],
         [
           now.outPort,
           y + reach + (isYours(pool.gate) || pool.gate === 'other' ? 12 : 2),
+          0.6,
         ],
       ]) {
         if (port) {
-          port.classList.toggle('is-quiet', !hasPorts);
+          port.classList.toggle('is-quiet', camera.z < least && !isChosen);
           port.classList.toggle('is-shut', camera.z < 0.3);
           port.style.transform = `translate(${x - 28}px,${top}px)`;
         }
       }
     }
+  }
+
+  /** 滝つぼの丸を、川の始まりに置く。 */
+  function placeSprings() {
+    springs.forEach(({points}, index) => {
+      const {x, y} = points.at(-1);
+      const port = springPorts[index];
+      port.style.transform = `translate(${x * camera.z + camera.x - 28}px,${y * camera.z + camera.y - 22}px)`;
+    });
   }
 
   function draw() {

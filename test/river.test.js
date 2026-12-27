@@ -7,6 +7,7 @@ import {
   EVERY_FLOW,
   findSeaAt,
   getGate,
+  LEAST_PLACE_Y,
   listGates,
   listOpenedBy,
 } from '../web/river.js';
@@ -53,10 +54,10 @@ const wetOf = (river) =>
 
 test('水は、終わった所の先まで流れ、終わっていない水門で止まる', () => {
   const made = book();
-  assert.deepEqual(wetOf(flow(made.ev).river), ['→fig']);
+  assert.deepEqual(wetOf(flow(made.ev).river), ['→fig', '→book']);
   finish(made, 'done', 'fig');
   const {river} = flow(made.ev);
-  assert.deepEqual(wetOf(river), ['→fig', 'fig→draft']);
+  assert.deepEqual(wetOf(river), ['→fig', '→book', 'fig→draft']);
   assert.equal(river.pools.get('draft').fill, 1);
   assert.equal(river.pools.get('read').fill, 0);
 });
@@ -122,7 +123,7 @@ test('推測が付いた用事は、答えるまで「聞いている」水門�
   made.put([{kind: 'done', item: 'fig', data: {}}], {certainty: 'guess'});
   const {river} = flow(made.ev);
   assert.equal(river.pools.get('fig').gate, 'ask');
-  assert.deepEqual(wetOf(river), ['→fig']);
+  assert.deepEqual(wetOf(river), ['→fig', '→book']);
 });
 
 test('先で多く待っている水門ほど大きく、先に出る。ほかを待つ所は、開くとは言わない', () => {
@@ -419,4 +420,27 @@ test('大きな流れは、用事のように終えたり、つないだり、�
   }
   const view = core.buildView(made.s, TEST_DAY);
   assert.ok(!view.now.some((x) => core.isSource(x.node)));
+});
+
+test('つながりのない用事にも、滝から水が来る。縦に並ぶ用事は、1本の水から分ける', () => {
+  const made = createBook(Array.from({length: 7}, (_, i) => [`k${i}`]));
+  const {river} = flow(made.ev);
+  for (const id of river.pools.keys()) {
+    assert.equal(
+      river.channels.filter((c) => c.to === id && c.isWet).length,
+      1,
+    );
+  }
+  assert.equal(river.channels.filter((c) => c.isFall).length, 1);
+  // 滝1本、左右の枝2本、列の横を下りる水3本、用事へ7本
+  assert.equal(river.channels.length, 13);
+});
+
+test('海の上に置いた用事も、土の上に出る', () => {
+  const made = book();
+  for (const id of ['fig', 'book']) {
+    const {river} = flow(made.ev, new Set(), {[id]: {x: 100, y: -230}});
+    assert.equal(river.pools.get(id).y, LEAST_PLACE_Y);
+    assert.equal(river.pools.get(id).x, 100);
+  }
 });

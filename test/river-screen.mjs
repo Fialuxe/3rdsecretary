@@ -154,7 +154,7 @@ try {
     assert.equal(await phone.locator('.gate-ask').count(), 1);
     assert.match(
       await phone.locator('#panel-body').innerText(),
-      /「予稿の下書き」へ水が行く/,
+      /次は「予稿の下書き」/,
     );
     await phone.click('[data-action=done]');
     await until(async () => {
@@ -261,12 +261,14 @@ try {
         });
       };
       const rows = [];
-      for (let turn = 0; turn < 90; turn++) {
+      const times = [];
+      for (let turn = 0; turn < 150; turn++) {
         await new Promise(requestAnimationFrame);
         const now = read();
         // 描かなかったこまは、空か、前と同じ絵が返る
         if (now.some((v, row) => v > 0 && v !== rows.at(-1)?.[row])) {
           rows.push(now);
+          times.push(performance.now());
         }
       }
       // 岸のように動かないものを引き、動く筋だけを残す
@@ -274,22 +276,28 @@ try {
         (_, row) => rows.reduce((sum, one) => sum + one[row], 0) / rows.length,
       );
       const moving = rows.map((one) => one.map((v, row) => v - still[row]));
-      // 全部のこまを通して、ずらした時に合わない量。まん中の8が、動かさない時
+      // 流れは遅いので、0.07秒ほど離れたこま同士を比べる
+      const pairs = moving.flatMap((_, turn) => {
+        const later = times.findIndex((time) => time >= times[turn] + 70);
+        return later < 0 ? [] : [[moving[turn], moving[later]]];
+      });
+      // 全部の組を通して、ずらした時に合わない量。まん中の8が、動かさない時
       const gaps = Array.from({length: 17}, (_, index) => {
         const move = index - 8;
         let gap = 0;
-        for (let turn = 1; turn < moving.length; turn++) {
+        for (const [before, after] of pairs) {
           for (let row = 8; row < 38; row++) {
-            gap += (moving[turn][row] - moving[turn - 1][row - move]) ** 2;
+            gap += (after[row] - before[row - move]) ** 2;
           }
         }
         return gap;
       });
       // 下へずらした時の合い方が、上へずらした時より、どれだけ良いか
-      const sum = (list) => list.reduce((total, gap) => total + gap, 0);
-      return sum(gaps.slice(4, 8)) / sum(gaps.slice(9, 13));
+      return Math.min(...gaps.slice(0, 8)) / Math.min(...gaps.slice(9));
     }, pool);
-    assert.ok(shift > 1.5, `下への動きの強さ: ${shift}`);
+    console.log('     下への動きの強さ', shift.toFixed(2));
+    // 測った値: 動かなければ1.0、筋を逆に流すと0.7、今の速さで1.4〜1.6
+    assert.ok(shift > 1.25, `下への動きの強さ: ${shift}`);
   });
   await check(
     '土を2回押すと穴が掘れ、文から日を読み、決めると水が満ちる。書かずに外を押すと埋まる',

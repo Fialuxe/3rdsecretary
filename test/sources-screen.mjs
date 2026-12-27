@@ -133,7 +133,7 @@ try {
       await shot('sources-all');
       await page.evaluate(() => localStorage.setItem('sea', '""'));
       await page.reload({waitUntil: 'domcontentloaded'});
-      await page.waitForSelector('.sea-name');
+      await page.waitForSelector('.sea-name:not(.is-away)');
       const first = page.locator('.sea-name').first();
       const showing = (title) =>
         page.evaluate((name) => {
@@ -216,6 +216,100 @@ try {
       '戻らない',
     );
   });
+  /** 指で押さえて動かす。hold は、動かす前に待つ長さ。 */
+  const cdp = await context.newCDPSession(page);
+  const touch = (type, x, y) =>
+    cdp.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints: type === 'touchEnd' ? [] : [{x, y}],
+    });
+  const pull = async (from, to, hold = 0) => {
+    await touch('touchStart', from.x, from.y);
+    await page.waitForTimeout(hold);
+    for (let step = 1; step <= 10; step++) {
+      const along = step / 10;
+      await touch(
+        'touchMove',
+        from.x + (to.x - from.x) * along,
+        from.y + (to.y - from.y) * along,
+      );
+      await page.waitForTimeout(16);
+    }
+    await page.waitForTimeout(150);
+    await touch('touchEnd');
+    await page.waitForTimeout(500);
+  };
+  const middleOf = async (selector) => {
+    const box = await page.locator(selector).first().boundingBox();
+    return {x: box.x + box.width / 2, y: box.y + box.height / 2};
+  };
+  const poolOf = (id) => middleOf(`.pool[data-node-id=${id}]`);
+  await check(
+    '用事を海の上で離しても、消えない。前からその海のものなら滝の下へ戻り、また触れる',
+    async () => {
+      await page.click('.sea-side.is-right').catch(() => {});
+      await page.waitForTimeout(900);
+      const start = await poolOf('inn');
+      const shore = await page.locator('#board').boundingBox();
+      await pull(start, {x: start.x, y: shore.y + 60}, 600);
+      const back = await poolOf('inn');
+      assert.ok(Math.abs(back.y - start.y) < 3, `${back.y} ${start.y}`);
+      await page.touchscreen.tap(back.x, back.y);
+      await page.waitForSelector('.gate-card');
+      await page.click('#panel-close');
+    },
+  );
+  await check('隣の海のボタンの上で離すと、その海に入る', async () => {
+    await page.reload({waitUntil: 'domcontentloaded'});
+    await page.waitForSelector('.sea-side.is-left:not([hidden])');
+    await page.waitForTimeout(1200);
+    const button = page.locator('.sea-side:not([hidden])').first();
+    const name = (await button.innerText()).replace(/[‹›\s]/g, '');
+    const goal = await button.boundingBox();
+    await pull(
+      await poolOf('inn'),
+      {x: goal.x + goal.width / 2, y: goal.y + goal.height / 2},
+      600,
+    );
+    await until(
+      async () => (await sourceOf('宿を決める')) === name,
+      `「${name}」に入らない`,
+    );
+    await page.click('#toast >> text=戻す');
+    await until(
+      async () => (await sourceOf('宿を決める')) === '個人',
+      '戻らない',
+    );
+  });
+  await check(
+    '滝つぼの丸を引くと、別の海の用事がこの流れに入る。土の上で離すと、新しい用事ができる',
+    async () => {
+      await page.click('[data-river=all]');
+      await page.waitForTimeout(700);
+      const id = findByTitle(await readState(), '大学').id;
+      const port = `.port.is-spring[data-port="fall:${id}"]`;
+      await pull(await middleOf(port), await poolOf('shelf'));
+      await until(
+        async () => (await sourceOf('棚を拭く')) === '大学',
+        '線をつないでも、入らない',
+      );
+      await shot('sources-pulled');
+      await page.click('#toast >> text=戻す');
+      await until(
+        async () => (await sourceOf('棚を拭く')) === '個人',
+        '戻らない',
+      );
+      await page.waitForTimeout(600);
+      const from = await middleOf(port);
+      await pull(from, {x: from.x + 10, y: from.y + 330});
+      await page.fill('#dig input', '図書館へ行く');
+      await page.press('#dig input', 'Enter');
+      await until(
+        async () => (await sourceOf('図書館へ行く')) === '大学',
+        '引いて作った用事が、その流れに入らない',
+      );
+    },
+  );
   await check('水たまりを押して「いらない」の2手で消え、戻せる', async () => {
     await page.evaluate(() =>
       document.querySelector('.pool[data-node-id=shelf]').click(),

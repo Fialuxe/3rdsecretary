@@ -9,7 +9,7 @@ import {CLIFF} from './surface.js';
 
 /** 1画面の中では、川の画面より少し引いて崖を見せる。帯が低いほど引き、海の幅を残す。 */
 const MOST_SCALE = 0.6;
-const STRIP_LAND = 190;
+const STRIP_LAND = 224;
 /** 行の左端から、上から来る水路と、水たまりまで。CSSの余白と合わせる。 */
 const TRUNK_LEFT = 23;
 const POOL_LEFT = 13;

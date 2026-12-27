@@ -10,6 +10,7 @@ import {z} from 'zod';
 import * as core from '../web/core.js';
 import {add, look, change, undo, PARTS} from './muse.js';
 import {ABOUT} from './about.js';
+import {describeExamples} from './examples.js';
 import {ask} from './request.js';
 import page from './page.js';
 
@@ -455,7 +456,8 @@ function createMcpServer(env) {
     {
       title: '見る',
       description:
-        '今の状態を読む。引数なしで、本人が今できること（急ぐ順と理由）、ほかの人の番、担当が決まっていないもの、待ち（誰を何日）、予定と締切の重なり、分かれ目、ゴール、使えない時間、古い項目、確かめること、点検、最近の出来事をまとめて返す。時間の規模で見るなら part: "today"、"week"、"month"、"until"（いちばん遠い締切まで）。from と days で、来週などへずらせる。変える前に必ず呼び、1行目の seen の番号を change に付ける。',
+        '今の状態を読む。引数なしで、本人が今できること（急ぐ順と理由）、ほかの人の番、担当が決まっていないもの、待ち（誰を何日）、予定と締切の重なり、分かれ目、ゴール、使えない時間、古い項目、確かめること、点検、最近の出来事をまとめて返す。時間の規模で見るなら part: "today"、"week"、"month"、"until"（いちばん遠い締切まで）。from と days で、来週などへずらせる。変える前に必ず呼び、1行目の seen の番号を change に付ける。' +
+        describeExamples('look'),
       inputSchema: {
         part: z
           .enum(Object.keys(PARTS))
@@ -483,7 +485,8 @@ function createMcpServer(env) {
     {
       title: '足す',
       description:
-        '新しいタスクを足す。look を先に呼ばなくてよい。要るのは title だけ。担当は本人になる。何のためかが分かれば for に先のゴールを書くと、つながる。ゴール（いつまでに、どうなっているか）そのものは goal: true で足す。ゴールと手前の用事は、1回で一緒に足せる。1つを後から分ける時は、in に元の項目の名前を書いて、分けた分を並べる。すでにあるものを変える時は change。',
+        '新しいタスクを足す。look を先に呼ばなくてよい。要るのは title だけ。担当は本人になる。何のためかが分かれば for に先のゴールを書くと、つながる。ゴール（いつまでに、どうなっているか）そのものは goal: true で足す。ゴールと手前の用事は、1回で一緒に足せる。1つを後から分ける時は、in に元の項目の名前を書いて、分けた分を並べる。すでにあるものを変える時は change。' +
+        describeExamples('add'),
       inputSchema: {
         items: z
           .array(
@@ -559,7 +562,8 @@ function createMcpServer(env) {
     {
       title: '変える',
       description:
-        '起きたことを積んで、状態を変える。全部通るか、全部やめるかのどちらか。try: true なら保存せず、どうなるかだけを返す。',
+        '起きたことを積んで、状態を変える。全部通るか、全部やめるかのどちらか。try: true なら保存せず、どうなるかだけを返す。順は、look で seen を読む、change で積む、返った seen を次に使う。例の seen は、読んだ番号に変える。' +
+        describeExamples('change'),
       inputSchema: {
         events: z.array(EVENT_SCHEMA).min(1).max(80),
         source: z.object({

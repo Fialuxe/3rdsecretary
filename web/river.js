@@ -42,10 +42,27 @@ const LEAST_RADIUS = 16;
 const MOST_RADIUS = 34;
 /** つながりのない用事を、1段にいくつ置くか。 */
 const LOOSE_COLUMNS = 3;
+const LOOSE_PITCH = LEAST_RADIUS * 2 + NAME_ROOM + 10;
 /** 手前にこれだけの用事がある行き先を、海として大きく見せる。引いて作ったばかりの先は、小さいまま。 */
 const SEA_FEEDERS = 3;
 /** 岸からの用事の並びと、その下のゴールとの間。 */
 const GOAL_GAP = 60;
+/** これより上は崖と海。置いた用事がここへ入ると、見えず、触れなくなる。 */
+export const LEAST_PLACE_Y = 78;
+/** つながりのない用事の、列の横を下りる水と、水たまりの間。 */
+const RILL_GAP = 30;
+/** 滝の番号の頭。滝つぼの丸から線を引く時に使う。 */
+export const FALL_ID = 'fall';
+/**
+ * 滝の番号から、大きな流れの番号を取り出す。分けていなければ空。
+ * @param {string} id
+ */
+export const toFallSource = (id) => id.slice(FALL_ID.length + 1);
+/**
+ * 用事ではなく、滝の番号かどうか。
+ * @param {string} id
+ */
+export const isFallId = (id) => id === FALL_ID || id.startsWith(`${FALL_ID}:`);
 
 /**
  * 水門。だれの番で閉じているか。
@@ -274,14 +291,19 @@ const toLake = (pools) => {
  * @param {{state: !core.State, view: !core.View, morning: !core.State, morningView: !core.View}} days morning は、今日の朝の形。
  * @param {{goals: !Array<*>, alone: !Array<core.Node>, foldId: string, tag: string}} part foldId は、急がない流れをまとめた所の番号。tag は、ほかの滝と見分ける印。
  * @param {!Set<string>} opened
- * @param {function(string): ?{x: number, y: number}} findPlace
+ * @param {function(string): ?{x: number, y: number}} findSaved
  */
 function buildBasin(
   {state, view, morning, morningView},
   {goals, alone, foldId, tag},
   opened,
-  findPlace,
+  findSaved,
 ) {
+  // 前に海の上へ置いて触れなくなった用事も、土の上へ戻る
+  const findPlace = (id) => {
+    const placed = findSaved(id);
+    return placed && {x: placed.x, y: Math.max(LEAST_PLACE_Y, placed.y)};
+  };
   const isEvery = opened.has(EVERY_FLOW) || opened.has(foldId);
   const isTouched = (goal) =>
     goal.roots.some((id) =>
@@ -300,7 +322,7 @@ function buildBasin(
     (list, goal, order) => (order % 2 ? [goal, ...list] : [...list, goal]),
     [],
   );
-  /** @type {!Array<{key: string, heads: !Array<!Pool>, isMain: boolean}>} */
+  /** @type {!Array<{key: string, heads: !Array<!Pool>, isMain: boolean, isRill?: boolean}>} */
   const inlets = [];
   /** 流れごとの並び。滝の場所が決まってから、高さを決める。 */
   const laid = [];
@@ -468,25 +490,6 @@ function buildBasin(
     pools.set(pool.id, pool);
     inlets.push({key: pool.id, heads: [pool], isMain: false});
   }
-  channels.unshift(...joinInlets(inlets, tag));
-  if (tag && !inlets.length) {
-    // 名前を付けた流れは、つながった用事がまだなくても、滝がある
-    const x = LEAST_SEA / 2;
-    channels.push({
-      from: '',
-      to: '',
-      when: `fall${tag}`,
-      isWet: true,
-      isOff: false,
-      isFall: true,
-      half: 9,
-      points: [
-        {x, y: SPRING_Y},
-        {x, y: FORK_Y + 6},
-      ],
-    });
-  }
-
   const loose = alone.length ? {x: left, y: 0, count: alone.length} : null;
   // つながりのないゴールも、用事の下に置く
   const loners = alone.filter((n) => !core.isGoal(n));
@@ -502,20 +505,50 @@ function buildBasin(
     const placed = findPlace(node.id);
     pool.x =
       placed?.x ??
-      left +
-        LEAST_RADIUS +
-        (index % LOOSE_COLUMNS) * (LEAST_RADIUS * 2 + NAME_ROOM + 10);
+      left + LEAST_RADIUS + RILL_GAP + (index % LOOSE_COLUMNS) * LOOSE_PITCH;
     pool.y =
       placed?.y ??
       SHORE_GAP +
-        Math.floor(index / LOOSE_COLUMNS) * (ROW_PITCH * 0.62) +
+        Math.floor(index / LOOSE_COLUMNS) * (ROW_PITCH * 0.82) +
         (isEnd ? GOAL_GAP : 0);
     pools.set(pool.id, pool);
+    // ゴールへは、滝からでなく、手前の用事から水が行く
+    if (!isEnd) {
+      // 自分で置いた用事は、列から外れて、じかに水をもらう
+      const key = placed ? `rill:${node.id}` : `rill:${index % LOOSE_COLUMNS}`;
+      const rill = inlets.find((inlet) => inlet.key === key);
+      if (rill) {
+        rill.heads.push(pool);
+      } else {
+        inlets.push({key, heads: [pool], isMain: false, isRill: true});
+      }
+    }
   });
-  if (loose) {
-    left +=
-      Math.min(LOOSE_COLUMNS, alone.length) *
-      (LEAST_RADIUS * 2 + NAME_ROOM + 10);
+  if (!laid.length) {
+    // 順番のある流れがなければ、真ん中の列を滝の真下に置く
+    const rills = inlets.filter((inlet) => inlet.isRill);
+    const middle = rills[Math.floor((rills.length - 1) / 2)];
+    if (middle) {
+      middle.isMain = true;
+    }
+  }
+  channels.unshift(...joinInlets(inlets, tag));
+  if (tag && !inlets.length) {
+    // 名前を付けた流れは、用事がまだなくても、滝がある
+    const x = LEAST_SEA / 2;
+    channels.push({
+      from: '',
+      to: '',
+      when: `${FALL_ID}${tag}`,
+      isWet: true,
+      isOff: false,
+      isFall: true,
+      half: 9,
+      points: [
+        {x, y: SPRING_Y},
+        {x, y: FORK_Y + 6},
+      ],
+    });
   }
 
   const inputs = Map.groupBy(channels, (c) => c.to);
@@ -554,7 +587,7 @@ const toMiddle = (list) => list.reduce((t, x) => t + x, 0) / list.length;
 /**
  * 1本の滝から、水を分ける。急ぐ流れへはまっすぐ、ほかへは左右1本ずつの枝から下ろす。どこも上から下へ向ける。
  * 滝は、流れが多いほど太い。並行している量は、本数ではなく太さと言葉で伝える。
- * @param {!Array<{key: string, heads: !Array<!Pool>, isMain: boolean}>} inlets
+ * @param {!Array<{key: string, heads: !Array<!Pool>, isMain: boolean, isRill?: boolean}>} inlets isRill は、つながりのない用事の1列。
  * @param {string} tag ほかの滝と見分ける印。
  * @return {!Array<!Channel>}
  */
@@ -563,10 +596,15 @@ function joinInlets(inlets, tag) {
     return [];
   }
   const isWet = (pool) => pool.gate !== 'none' && pool.gate !== 'off';
-  const spots = inlets.map(({heads, isMain}) => ({
+  const spots = inlets.map(({key, heads, isMain, isRill}) => ({
+    key,
     heads,
     isMain,
-    x: toMiddle(heads.map((p) => p.x)),
+    isRow: !!isRill && heads.length > 1,
+    x:
+      isRill && heads.length > 1
+        ? heads[0].x - RILL_GAP
+        : toMiddle(heads.map((p) => p.x)),
     top: Math.min(...heads.map((p) => p.y - p.r)) - 26,
     isWet: heads.some(isWet),
   }));
@@ -584,7 +622,47 @@ function joinInlets(inlets, tag) {
     points,
     ...more,
   });
-  const pour = (heads, start, after) =>
+  // 縦に並んだ用事へは、列の横を下りる1本から、順に水を分ける
+  const pourRow = ({key, heads, x}, start, after) => {
+    const name = `${key}${tag}`;
+    const last = Math.max(...heads.map((p) => p.y)) - RILL_GAP;
+    const long = Math.max(1, last - start.y);
+    const isAnyWet = heads.some(isWet);
+    return [
+      toChannel(
+        '',
+        name,
+        [start, {x, y: last}],
+        5 + Math.min(3, heads.length / 3),
+        isAnyWet,
+        {after},
+      ),
+      ...heads.map((pool) => {
+        const y = pool.y - RILL_GAP;
+        return toChannel(
+          pool.id,
+          '',
+          [
+            {x, y},
+            {x: pool.x, y: pool.y},
+          ],
+          4,
+          isWet(pool),
+          {
+            after: {
+              key: `||${name}`,
+              part: Math.min(0.96, Math.max(0.05, (y - start.y) / long)),
+            },
+          },
+        );
+      }),
+    ];
+  };
+  const pour = (spot, start, after) =>
+    spot.isRow
+      ? pourRow(spot, start, after)
+      : pourEach(spot.heads, start, after);
+  const pourEach = (heads, start, after) =>
     heads.map((pool) =>
       toChannel(
         pool.id,
@@ -599,7 +677,7 @@ function joinInlets(inlets, tag) {
   const out = [
     toChannel(
       '',
-      `fall${tag}`,
+      `${FALL_ID}${tag}`,
       [
         {x: fork.x, y: SPRING_Y},
         {x: fork.x, y: fork.y + 6},
@@ -608,7 +686,7 @@ function joinInlets(inlets, tag) {
       wetCount > 0,
       {isFall: true},
     ),
-    ...pour(main.heads, fork, {key: `||fall${tag}`, part: 0.92}),
+    ...pour(main, fork, {key: `||${FALL_ID}${tag}`, part: 0.92}),
   ];
   for (const side of [-1, 1]) {
     const along = spots
@@ -638,7 +716,7 @@ function joinInlets(inlets, tag) {
         5 + Math.min(6, 1.4 * wet.length),
         wet.length > 0,
         {
-          after: {key: `||fall${tag}`, part: 0.92},
+          after: {key: `||${FALL_ID}${tag}`, part: 0.92},
           line: Array.from({length: count + 1}, (_, index) => {
             const {x, y} = toPoint((longest * index) / count);
             // 定規で引いた線に見えないように、少しだけうねらせる
@@ -646,10 +724,10 @@ function joinInlets(inlets, tag) {
           }),
         },
       ),
-      ...along.flatMap(({heads, far}) =>
-        pour(heads, toPoint(far), {
+      ...along.flatMap((spot) =>
+        pour(spot, toPoint(spot.far), {
           key: `||${name}`,
-          part: Math.min(0.96, far / longest),
+          part: Math.min(0.96, spot.far / longest),
         }),
       ),
     );

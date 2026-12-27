@@ -5,6 +5,7 @@ import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/st
 import {spawnSync} from 'node:child_process';
 import * as core from '../web/core.js';
 import {convertAiro, convertMap, toEvents} from '../scripts/convert.js';
+import {EXAMPLES} from '../worker/examples.js';
 import {startServer} from './boot.mjs';
 const {at: baseUrl, KEY, dir, stop, restart} = await startServer(8787);
 const bearer = {
@@ -130,6 +131,29 @@ try {
       body: JSON.stringify({jsonrpc: '2.0', id: 1, method: 'tools/list'}),
     });
     assert.equal((await result.json()).result.tools.length, 5);
+  });
+  await check('道具の説明にある例は、どれもそのまま通る', async () => {
+    const {tools} = await client.listTools();
+    for (const {when, tool, args} of EXAMPLES) {
+      const about = tools.find((t) => t.name === tool).description;
+      assert.ok(about.includes(JSON.stringify(args)), when);
+      const now = seen((await call(client, 'look')).text);
+      const result = await call(
+        client,
+        tool,
+        'seen' in args ? {...args, seen: now} : args,
+      );
+      assert.equal(result.error, false, `${when}\n${result.text}`);
+    }
+    const state = core.buildState((await api('/state')).events);
+    const find = (title) => state.nodes.find((n) => n.title === title);
+    assert.ok(find('申請書を書く').done && find('申請書を見てもらう').done);
+    assert.equal(core.getTitle(state, find('本を返す').in), '大学');
+    assert.ok(!find('牛乳を買う'));
+    assert.equal(state.links.length, 2);
+    // ほかの確かめに影響しないように、例で足したものを消す
+    const made = state.nodes.filter((n) => !/返事|待つもの/.test(n.title));
+    await tap(made.map((n) => ({kind: 'drop', item: n.id, data: {}})));
   });
   await check('Museが積み、試し、戻す', async () => {
     const events = [

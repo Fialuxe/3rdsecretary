@@ -128,11 +128,17 @@ try {
       await page.waitForSelector('.one');
       assert.match(await useTool('look'), /伝えるのは1件だけ/);
       // 見え方を切り替えても、「戻す」は直前の項目の変更を指したまま
-      const band = await page.innerText('#toast');
-      assert.match(band, /締切/);
+      const readLast = async () => {
+        await page.click('#settings-button');
+        const shown = await page.innerText('#panel-body');
+        await page.click('#panel-close');
+        return shown.match(/最後にしたこと\s*(.+)/)?.[1];
+      };
+      const last = await readLast();
+      assert.match(last, /締切/);
       await page.click('text=全部見る');
       await page.waitForSelector('.three-columns');
-      assert.equal(await page.innerText('#toast'), band);
+      assert.equal(await readLast(), last);
     },
   );
   await check(

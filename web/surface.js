@@ -4,7 +4,7 @@
  */
 
 /** 上の海の岸、崖の上の端、崖の足元。土の座標。 */
-export const CLIFF = {shore: -166, lip: -142, foot: -32};
+export const CLIFF = {shore: -200, lip: -178, foot: -32};
 /** 1つの点に入れる数。中心、外への向き、半幅、端からの位置、長さ、先端までの残り、流れの強さ。 */
 export const VERTEX_SIZE = 9;
 /** 1度に描ける岬の数。 */
@@ -142,21 +142,21 @@ const STREAK = `${SHAPE_IN}
 void main(){
   float grow=clamp(.75/uCam.z,1.,3.5);
   float side=vAcross*vHalf;
-  float one=texture(uNoise,vec2(side/46.,(vAlong-uTime*112.*grow)/(270.*grow))).r;
-  float two=texture(uNoise,vec2(side/30.+.5,(vAlong-uTime*168.*grow)/(390.*grow))).g;
+  float one=texture(uNoise,vec2(side/46.,(vAlong-uTime*52.*grow)/(270.*grow))).r;
+  float two=texture(uNoise,vec2(side/30.+.5,(vAlong-uTime*76.*grow)/(390.*grow))).g;
   float line=smoothstep(.55,.72,one)*.85+smoothstep(.6,.74,two)*.8;
   float shore=1.-smoothstep(.7,1.,abs(vAcross));
   float front=(1.-smoothstep(0.,16.,vRest))*step(vRest,900.);
   result=vec4(uLight,clamp(line*shore*vPower+front*.8*shore,0.,.94));
 }`;
-/** 水が注いだ所から、輪が広がる。 */
+/** 水が注いだ所から、輪が広がる。1つ広がるのに約4秒。速いと、急かされて見える。 */
 const RING = `${SHAPE_IN}
 void main(){
   if(vPower<=0.)discard;
   vec2 inlet=vec2(0.,vPower>1.5?-.35:-.86);
   float far=length((vOut-inlet)*vec2(1.,1.25))*vHalf;
-  float rough=texture(uNoise,vOut*vHalf/60.+vec2(0.,-uTime*.1)).r;
-  float wave=sin(far/2.7-uTime*6.+rough*3.);
+  float rough=texture(uNoise,vOut*vHalf/60.+vec2(0.,-uTime*.03)).r;
+  float wave=sin(far/2.7-uTime*1.7+rough*3.);
   float ring=smoothstep(.55,1.,wave)*exp(-far/(vHalf*.62))*.75;
   float burst=smoothstep(.35,.7,rough+.75-far/(vHalf*.42))*.9;
   float shore=1.-smoothstep(.72,.96,abs(vAcross));
@@ -170,43 +170,59 @@ out float vHalf,vSeed,vKind;
 void main(){
   vSpot=aFall.zw;vHalf=aFall.y;vSeed=aSeed.x;vKind=aSeed.y;
   vec2 w=vKind<.5
-    ?vec2(vSpot.x*vHalf*1.7,mix(${LIP}-9.,${FOOT}+6.,vSpot.y))
-    :vec2(vSpot.x*vHalf*2.1,${FOOT}+vSpot.y*25.);
+    ?vec2(vSpot.x*vHalf*2.6,mix(${LIP}-9.,${FOOT}+8.,vSpot.y))
+    :vec2(vSpot.x*vHalf*2.9,${FOOT}-4.+vSpot.y*34.);
   w=vec2(aFall.x,uCliff.y)+w*uCliff.z;
   vec2 px=w*uCam.z+uCam.xy;
   gl_Position=vec4((px/uView*2.-1.)*vec2(1.,-1.),0.,1.);
 }`;
-/** 滝。落ちる速さは下ほど上がり、縁は裂け、足元で白く砕ける。 */
+/**
+ * 滝。岩の棚で一度くだけて広がる、二段の幕。
+ * 細い筋の間に岩が透けると、管ではなく滝に見える。
+ * 大きな滝は、遠くからはゆっくり落ちて見える。速さは、急かさないように、それに合わせる。
+ */
 const FALL = `${HEAD}
 in vec2 vSpot;
 in float vHalf,vSeed,vKind;
 out vec4 result;
 void main(){
   if(vKind>.5){
-    /* しぶき。下から湧き上がる丸いかたまり */
-    float a=texture(uNoise,vSpot*vec2(.2,.17)+vec2(vSeed,uTime*.16)).r;
-    float b=texture(uNoise,vSpot*vec2(.38,.3)+vec2(vSeed+.4,uTime*.27)).g;
-    float body=a*.6+b*.4+.62-length(vSpot*vec2(1.,.95));
-    float soft=smoothstep(.36,.58,body);
-    result=vec4(uLight*mix(.88,1.,smoothstep(.45,.85,body-vSpot.y*.22)),soft*.95);
+    /* 足元に漂う霧。湧き続けるが、弾けない */
+    float a=texture(uNoise,vSpot*vec2(.17,.12)+vec2(vSeed+uTime*.006,uTime*.03)).r;
+    float b=texture(uNoise,vSpot*vec2(.33,.24)+vec2(vSeed+.4-uTime*.008,uTime*.05)).g;
+    float body=a*.6+b*.4+.5-length(vSpot*vec2(1.,.95));
+    result=vec4(uLight,smoothstep(.12,.78,body)*.92);
     return;
   }
   float v=vSpot.y;
-  float fell=sqrt(v+.03);
-  float x=vSpot.x*1.7*vHalf;
-  float one=texture(uNoise,vec2(x/52.+vSeed,fell*.46-uTime*.62)).r;
-  float two=texture(uNoise,vec2(x/29.+vSeed*3.,fell*.7-uTime*.95)).g;
-  float fold=texture(uNoise,vec2(x/110.+vSeed*2.,.5+uTime*.01)).r;
-  float strand=smoothstep(.4,.66,one*.62+two*.38+v*.07);
-  vec3 col=mix(uDeep,uShallow,smoothstep(.02,.3,v)*.8+.1);
-  col*=.8+.42*fold;
-  col=mix(col,uLight,clamp(strand*(.5+.5*smoothstep(0.,.2,v))+.24*v,0.,1.));
-  /* 落ち口で水が曲がる所は、つやが出る */
-  col=mix(col,uLight,smoothstep(.05,0.,abs(v-.115))*.55);
-  float wide=mix(1.,1.24,v*v);
-  float side=abs(vSpot.x)*1.7/wide+(two-.5)*mix(.1,.6,v);
-  float cover=(1.-smoothstep(.86,1.,side))*smoothstep(0.,.07,v);
-  result=vec4(col,cover*mix(1.,.9+.1*strand,v));
+  float x=vSpot.x*2.6*vHalf;
+  /* 棚は、岩なので高さがそろわない */
+  float shelf=.5+.3*(texture(uNoise,vec2(x/150.+vSeed,.6)).r-.5)+.08*(texture(uNoise,vec2(x/46.+vSeed,.3)).g-.5);
+  float low=smoothstep(shelf-.03,shelf+.08,v-.1*pow(min(1.,abs(x)/(vHalf*1.5)),2.));
+  float drop=low>.5?max(0.,v-shelf)/(1.-shelf):v/shelf;
+  float fell=sqrt(max(drop,0.)+.06);
+  /* 縁は、筋ごとに出入りする。まっすぐな線にしない */
+  float ragged=texture(uNoise,vec2(x/70.+vSeed,v*.55)).g-.5;
+  float wide=vHalf*(mix(.92+.6*v*v,1.3+.7*(v-shelf),low)+.6*ragged);
+  float one=texture(uNoise,vec2(x/44.+vSeed+low*.37,fell*.15-uTime*.075)).r;
+  float two=texture(uNoise,vec2(x/19.+vSeed*3.+low*.21,fell*.22-uTime*.11)).g;
+  float still=texture(uNoise,vec2(x/30.+vSeed*2.+low*.5,.5+v*.05)).r;
+  float strand=smoothstep(.34,.68,one*.5+two*.32+still*.18);
+  float across=abs(x)/wide;
+  /* 縁ほど筋がまばらになり、間に岩が見える */
+  float thin=smoothstep(.42,1.,across)*mix(.8,1.,low);
+  float cover=smoothstep(thin*.62-.06,thin*.62+.12,still*.72+two*.28)*(1.-smoothstep(.82,1.08,across));
+  cover*=smoothstep(0.,.06,v)*smoothstep(1.,.86,v);
+  vec3 col=mix(uDeep,uShallow,.35+.5*strand);
+  col=mix(col,uLight,clamp(strand*(.42+.4*drop)+.16*drop,0.,1.));
+  /* 落ち口の曲がりのつやと、棚でくだける白 */
+  col=mix(col,uLight,smoothstep(.045,0.,abs(v-.1))*.45);
+  float crash=exp(-pow((v-shelf-.03)/.07,2.))*smoothstep(.35,.6,still*.6+one*.4);
+  col=mix(col,uLight,crash*.6);
+  /* 水のすぐ脇の、ぬれて暗い岩 */
+  float damp=(1.-smoothstep(.95,1.5,across))*.42*smoothstep(.04,.14,v)*smoothstep(1.,.9,v);
+  float full=cover+(1.-cover)*damp;
+  result=vec4(mix(uRock*.22,col,cover/max(full,.001)),full);
 }`;
 
 /**
