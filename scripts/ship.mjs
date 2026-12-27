@@ -146,6 +146,8 @@ const tests = [
   'core.test.js',
   'convert.test.js',
   'request.test.js',
+  'river.test.js',
+  'relay.test.js',
   'worker.mjs',
   'screen.mjs',
   'care-screen.mjs',

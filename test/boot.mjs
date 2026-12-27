@@ -15,7 +15,7 @@ export async function startServer(port) {
   const dir = mkdtempSync(`${tmpdir()}/book-`);
   const KEY = 'test-key-for-local-only-0123456789';
   let dev;
-  const start = async (key) => {
+  const start = async (key, left = 2) => {
     let log = '';
     dev = spawn(
       'npx',
@@ -40,11 +40,21 @@ export async function startServer(port) {
     }
     for (let attempt = 0; ; attempt++) {
       try {
-        await fetch(`${url}/api/state`);
+        // つながったまま返事が来ないことがあるので、待ち続けない
+        await fetch(`${url}/api/state`, {signal: AbortSignal.timeout(4000)});
         return key;
-      } catch {
-        if (attempt > 200) {
-          throw new Error(`起動しない\n${log}`);
+      } catch (error) {
+        const isStuck = error.name === 'TimeoutError' && attempt > 2;
+        if (isStuck && left > 0) {
+          // 何本も同時に立てると、起動の途中で固まることがある。立て直す
+          const gone = new Promise((r) => dev.on('exit', r));
+          stop();
+          await gone;
+          await new Promise((r) => setTimeout(r, 800));
+          return start(key, left - 1);
+        }
+        if (attempt > 200 || isStuck) {
+          throw new Error(`起動しない\n${log}`, {cause: error});
         }
         await new Promise((r) => setTimeout(r, 200));
       }
