@@ -185,7 +185,7 @@ function undoLast() {
   if (!target.ok) {
     return showToast(target.message);
   }
-  const {title} = core.findItem(state, target.last.item) ?? {};
+  const title = core.getTitle(state, target.last.item);
   if (record([{kind: 'void', data: {ids: target.ids}}])) {
     showToast(
       `戻しました: ${title ? `「${title}」 ` : ''}${core.describeEvent(state, target.last)}`,
@@ -3289,6 +3289,7 @@ function openPanel(name, id) {
   if (name === 'item' || name === 'link' || name === 'gate') {
     selectedId = id;
   }
+  droppingId = '';
   addNear = name === 'add' ? (id ?? '') : '';
   isAddingTheirs = false;
   ignoredReads.clear();
@@ -3539,7 +3540,7 @@ function settleSeen() {
   }
 }
 /**
- * Museが終わりにしたか、やめたもの。一覧から消えて、行に印を付けられないもの。
+ * Museが終わりにしたか、消したもの。一覧から消えて、行に印を付けられないもの。
  * @return {!Array<!core.News>}
  */
 const getVanished = () =>
@@ -3822,8 +3823,41 @@ function renderItem() {
   ${node.on.length > 1 ? `<p class="muted">日は${escapeHtml(core.formatDates(node.on))}。上の欄で書き換えると1つになります。</p>` : ''}${node.maybe.length > 1 ? `<p class="muted">候補は${escapeHtml(node.maybe.map(core.formatDateRange).join('か'))}。上の欄で書き換えると1つになります。</p>` : ''}`,
   )}
   ${renderFold('past', `これまでの出来事 ${hist.length}件`, `<p class="muted">出典はMuseが書いたもので、照合はしていません。</p><div class="history">${hist.map((e) => `<div class="${state.dead.has(e.id) ? 'is-voided' : ''}"><time>${core.formatMonthDay(e.happened)}</time><span>${escapeHtml(core.describeEvent(state, e))}<small>${formatSource(e)}${state.dead.has(e.id) ? '・打ち消した' : state.late.has(e.id) ? '・後から届いた古い出来事なので、今の状態は変えていない' : ''}</small></span>${state.dead.has(e.id) || e.kind === 'make' ? '' : `<button data-action="void:${escapeHtml(e.id)}">打ち消す</button>`}</div>`).join('')}</div>`)}
-  ${renderFold('more', 'ほかの操作', `<div class="button-row">${renderButton('check', '今もこのままと確かめた')}${currentTab === 'map' ? '' : renderButton('show-on-map', '地図で見る')}${renderButton('top', node.top ? '最優先の印を外す' : '最優先の印を付ける')}${node.in ? renderButton('outside', '外に出す') : ''}${renderButton('drop', 'やめる')}</div>`)}`,
+  ${renderFold('more', 'ほかの操作', `<div class="button-row">${renderButton('check', '今もこのままと確かめた')}${currentTab === 'map' ? '' : renderButton('show-on-map', '地図で見る')}${renderButton('top', node.top ? '最優先の印を外す' : '最優先の印を付ける')}${node.in ? renderButton('outside', '外に出す') : ''}</div>`)}
+  ${renderDrop(node)}`,
   ];
+}
+/** 中身をどうするか聞いている、消しかけの項目。 */
+let droppingId = '';
+/**
+ * 項目を消す所。中に何かある時だけ、中身をどうするかを聞く。
+ * @param {!core.Node} node
+ * @return {string}
+ */
+function renderDrop(node) {
+  const {inside, before, after} = core.describeDrop(state, node.id);
+  const name = (ids) =>
+    `「${escapeHtml(core.getTitle(state, ids[0]))}」${ids.length > 1 ? `など${ids.length}件` : ''}`;
+  if (droppingId === node.id && inside) {
+    return `<div class="highlight drop" role="group" aria-label="消し方"><b>中に${inside}件あります</b><div class="button-row">${renderButton('drop-all', '中身も一緒に消す')}${renderButton('drop-only', '中身は残して外に出す')}${renderButton('drop-stop', '消さない')}</div></div>`;
+  }
+  return `<div class="drop"><div class="button-row">${renderButton('drop', '消す')}</div><p class="muted">間違って作ったものや、いらなくなったものに。終わった扱いにはならず、いつでも元に戻せます。${before.length && after.length ? `${name(before)}の次は、${name(after)}になります。` : ''}</p></div>`;
+}
+/**
+ * 開いている項目を消し、戻し方と一緒に知らせる。
+ * @param {boolean} deep 中身も消すか。
+ */
+function dropSelected(deep) {
+  const title = core.getTitle(state, selectedId);
+  const {inside} = core.describeDrop(state, selectedId);
+  if (record([{kind: 'drop', item: selectedId, data: deep ? {deep} : {}}])) {
+    droppingId = '';
+    closePanel();
+    showToast(
+      `「${title}」${deep && inside ? `と中の${inside}件` : ''}を消しました。終わった扱いにはしていません。`,
+      ['戻す', undoLast],
+    );
+  }
 }
 /**
  * 順番の線の画面を作る。
@@ -4175,6 +4209,12 @@ const renderFound = () => {
   const found = state.nodes.filter((n) =>
     unify(`${n.title} ${n.who} ${n.owner} ${n.note}`).includes(wanted),
   );
+  const dropped = core
+    .listDropped(state)
+    .filter(({node}) => unify(node.title).includes(wanted));
+  const gone = dropped.length
+    ? `<h3>消したもの</h3>${renderDropped(dropped.slice(0, 10))}`
+    : '';
   return found.length
     ? found
         .slice(0, 30)
@@ -4189,9 +4229,16 @@ const renderFound = () => {
               .join('・'),
           ),
         )
-        .join('')
-    : '<p class="muted">ありません</p>';
+        .join('') + gone
+    : gone || '<p class="muted">ありません</p>';
 };
+/**
+ * 消したものを、元に戻すボタンと一緒に並べる。
+ * @param {!Array<*>} dropped
+ * @return {string}
+ */
+const renderDropped = (dropped) =>
+  `<div class="history">${dropped.map(({node, event, ids, inside}) => `<div><time>${core.formatMonthDay(event.happened)}</time><span>${escapeHtml(node.title)}<small>${inside ? `中の${inside}件も。` : ''}${formatSource(event)}</small></span><button data-action="restore:${escapeHtml(ids.join(','))}">元に戻す</button></div>`).join('')}</div>`;
 getElement('find').addEventListener('input', () => {
   query = getElement('find').value.trim();
   const found = getElement('found');
@@ -4606,6 +4653,7 @@ function exportText() {
  * @return {!Array<string>} 題とHTML。
  */
 function renderSettings() {
+  const dropped = core.listDropped(state);
   return [
     '設定',
     `<h3>ほかの見かた</h3><div class="button-row">${renderButton('view:project', 'プロジェクトの一覧')}${renderButton('view:free', '全体の地図')}${renderButton('view:path', '順番の図')}</div>
@@ -4619,12 +4667,13 @@ function renderSettings() {
       .slice(0, 60)
       .map(
         (e) =>
-          `<div class="${state.dead.has(e.id) ? 'is-voided' : ''}"><time>${core.formatMonthDay(e.happened)}</time><span>${escapeHtml(core.findItem(state, e.item)?.title ?? '')} ${escapeHtml(core.describeEvent(state, e))}<small>${formatSource(e)}</small></span></div>`,
+          `<div class="${state.dead.has(e.id) ? 'is-voided' : ''}"><time>${core.formatMonthDay(e.happened)}</time><span>${escapeHtml(core.getTitle(state, e.item))} ${escapeHtml(core.describeEvent(state, e))}<small>${formatSource(e)}</small></span></div>`,
       )
       .join(
         '',
       )}</div>${state.all.length > 60 ? `<p class="muted">ほか${state.all.length - 60}件は、保存したファイルに入ります。</p>` : ''}`,
   )}
+  ${dropped.length ? renderFold('dropped', `消したもの ${dropped.length}件`, `${renderDropped(dropped.slice(0, 60))}${dropped.length > 60 ? `<p class="muted">ほか${dropped.length - 60}件は、上の「探す」で名前から見つかります。</p>` : ''}`) : ''}
   ${renderFold('name', '自分の名前', `<div class="two-columns"><label>見せる名前<input id="my-name" value="${escapeHtml(state.me.show)}" maxlength="20"></label><label>別の書き方<input id="my-aliases" value="${escapeHtml(state.me.names.join('、'))}" placeholder="、で区切る"></label></div><p class="muted">担当と題名に出る自分の名前が、見せる名前に揃います。</p>`)}
   ${renderFold('files', '全部をファイルに保存', `<div class="button-row">${renderButton('export-text', '文章で保存', 'primary')}${renderButton('export-json', 'JSONで保存')}${renderButton('export-copy', '文章を写す')}</div><p class="muted">調子のメモは入りません。控えの画面から写せます。</p>`)}
   ${renderFold('links', 'ほかの端末とMuse', `<p class="muted">リンクを知っている人は、中身を読んで変えられます。</p><div class="button-row">${renderButton('copy-screen-link', '別の端末で開くリンクを写す')}${renderButton('copy-muse-link', 'Museに渡すリンクを写す')}</div>`)}
@@ -4922,10 +4971,27 @@ for (const id of ['panel-body', 'page', 'path', 'found', 'map-bar']) {
     } else if (actionName === 'top') {
       recordSelected('top', {yes: !node.top});
     } else if (actionName === 'drop') {
-      const t = node.title;
-      if (recordSelected('drop', {})) {
-        closePanel();
-        showToast(`「${t}」をやめました。`, ['戻す', undoLast]);
+      if (core.describeDrop(state, selectedId).inside) {
+        droppingId = selectedId;
+        renderPanel();
+        const choice = getElement('panel-body').querySelector('.drop');
+        choice.scrollIntoView({block: 'center'});
+        choice.querySelector('button').focus({preventScroll: true});
+      } else {
+        dropSelected(false);
+      }
+    } else if (actionName === 'drop-all' || actionName === 'drop-only') {
+      dropSelected(actionName === 'drop-all');
+    } else if (actionName === 'drop-stop') {
+      droppingId = '';
+      renderPanel();
+    } else if (actionName === 'restore') {
+      const ids = argument.split(',');
+      const {item} = state.all.find((e) => ids.includes(e.id));
+      const title = core.getTitle(state, item);
+      if (record([{kind: 'void', item, data: {ids}}])) {
+        clearFind();
+        showToast(`「${title}」を元の場所に戻しました。`);
       }
     } else if (actionName === 'show-on-map') {
       const id = selectedId;
@@ -5260,7 +5326,7 @@ function renderBand() {
     return;
   }
   const happened = lastMove?.at ?? target.last.happened;
-  const title = !lastMove && core.findItem(state, target.last.item)?.title;
+  const title = !lastMove && core.getTitle(state, target.last.item);
   const when = `${happened.slice(0, 10) === view.day ? '' : `${core.formatMonthDay(happened)} `}${happened.slice(11)}`;
   toast.innerHTML = '<span><time></time><b></b></span><button>戻す</button>';
   toast.querySelector('time').textContent = when;

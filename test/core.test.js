@@ -15,7 +15,7 @@ import {
   readNames,
 } from '../web/people.js';
 import {readLine} from '../web/quick.js';
-import {look, change, undo} from '../worker/muse.js';
+import {add, look, change, undo} from '../worker/muse.js';
 import {
   TEST_NOW,
   TEST_DAY,
@@ -1079,6 +1079,94 @@ test('やめても前後の順番は残り、中身は外へ出る。中身ご�
   const later = createBook([['x'], ['k', {in: 'x'}]]);
   later.put([{kind: 'drop', item: 'x', data: {deep: true}}]);
   assert.equal(later.s.nodes.length, 0);
+});
+test('消した項目: 終わった数に入らず、だれがいつ消したかが残り、後からでも元の場所と前後に戻せる', () => {
+  const book = createBook(
+    [['box'], ['a', {in: 'box'}], ['x', {in: 'box'}], ['b', {in: 'box'}]],
+    [
+      ['a', 'x'],
+      ['x', 'b'],
+    ],
+  );
+  const before = book.s;
+  assert.deepEqual(core.describeDrop(before, 'x'), {
+    inside: 0,
+    before: ['a'],
+    after: ['b'],
+  });
+  book.put([{kind: 'drop', item: 'x'}], screen);
+  book.put([{kind: 'drop', item: 'box', data: {deep: true}}], screen);
+  book.put([{kind: 'make', item: 'z', data: {title: 'z'}}], screen);
+  assert.deepEqual(
+    book.s.nodes.map((n) => n.id),
+    ['z'],
+  );
+  const [box, x] = core.listDropped(book.s);
+  assert.deepEqual(
+    [box.node.title, box.inside, x.node.title, x.inside],
+    ['box', 2, 'x', 0],
+  );
+  assert.equal(x.event.by, '本人');
+  assert.equal(x.node.done, false);
+  // 間にほかの変更があっても、新しい順でなくても戻せる
+  for (const entry of [box, x]) {
+    book.put(
+      [{kind: 'void', item: entry.node.id, data: {ids: entry.ids}}],
+      screen,
+    );
+  }
+  const now = book.s;
+  assert.deepEqual(core.listDropped(now), []);
+  assert.equal(find(book, 'x').in, 'box');
+  assert.deepEqual(
+    now.links.map((l) => l.from + l.to),
+    before.links.map((l) => l.from + l.to),
+  );
+});
+test('消した項目を戻すと順番が輪になる時は、壊さずに断る', () => {
+  const book = createBook([['p'], ['a'], ['x', {in: 'p'}]], [['a', 'x']]);
+  book.put([{kind: 'drop', item: 'x'}]);
+  const [{ids}] = core.listDropped(book.s);
+  book.put([{kind: 'link', item: 'p', data: {to: 'a'}}]);
+  const result = core.addEvents(
+    book.ev,
+    [{kind: 'void', item: 'x', data: {ids}}],
+    screen,
+    {now: TEST_NOW},
+  );
+  assert.equal(result.ok, false);
+  assert.match(result.message, /輪/);
+});
+test('Museも消せて、中身と前後がどうなるかが返り、探すと消したものと分かる。本人が消したものは、足し直す前に気づける', () => {
+  const book = createBook(
+    [
+      ['box', {name: {title: '箱'}}],
+      ['doc', {in: 'box'}],
+      ['pre', {name: {title: '前'}}],
+      ['post', {name: {title: '後'}}],
+    ],
+    [
+      ['pre', 'box'],
+      ['box', 'post'],
+    ],
+  );
+  const result = said(book, {events: [{what: 'drop', item: '箱'}]});
+  assert.match(result.text, /箱: 消した/);
+  assert.match(result.text, /中の1件は残り、外に出た/);
+  assert.match(result.text, /「前」の次は「後」/);
+  const later = createBook([['old', {name: {title: '古い約束の確認'}}]]);
+  later.put([{kind: 'drop', item: 'old'}], screen);
+  const found = look(later.s, {find: '約束'}, TEST_NOW).text;
+  assert.match(found, /消したもの 1件/);
+  assert.match(found, /本人が画面で消した/);
+  assert.match(
+    add(later.ev, later.s, {items: [{title: '古い約束の確認'}]}, TEST_NOW).text,
+    /本人が.*消した/,
+  );
+  const byMuse = createBook([['draft', {name: {title: '下書き'}}]]);
+  byMuse.put([{kind: 'drop', item: 'draft'}]);
+  const [{ids}] = core.listDropped(byMuse.s);
+  assert.ok(look(byMuse.s, {find: '下書き'}, TEST_NOW).text.includes(ids[0]));
 });
 test('輪になる線や入れ子は断る', () => {
   const book = createBook([['a'], ['b', {in: 'a'}], ['c']], [['a', 'c']]);

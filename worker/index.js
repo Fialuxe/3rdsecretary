@@ -351,7 +351,7 @@ const EVENT_SCHEMA = z.object({
       'settle',
     ])
     .describe(
-      'make 作った / name 名前を変えた / move 入れ物を変えた / link この次に to / unlink 線を外した / drop やめた / by 締切 / on 決まった日 / maybe 候補 / top 最優先 / type 種類を変えた / owner 担当者 / size 所要の幅 / until 待ちを、いつまで待つか / weekly 使えない時間を、毎週いつか / me 本人の見せる名前 / person ほかの人の見せる名前 / done 終わった / reopen まだ終わっていなかった / ask 相手に渡した（待ちの始まり） / reply 返事が来た / decide 分かれ目が決まった / did 習慣を今日やった / check 今もこのままだと確かめた / void 間違った出来事を打ち消す / settle 推測が合っていたか',
+      'make 作った / name 名前を変えた / move 入れ物を変えた / link この次に to / unlink 線を外した / drop 消した（間違って作った、やらないことにした。終わったなら done） / by 締切 / on 決まった日 / maybe 候補 / top 最優先 / type 種類を変えた / owner 担当者 / size 所要の幅 / until 待ちを、いつまで待つか / weekly 使えない時間を、毎週いつか / me 本人の見せる名前 / person ほかの人の見せる名前 / done 終わった / reopen まだ終わっていなかった / ask 相手に渡した（待ちの始まり） / reply 返事が来た / decide 分かれ目が決まった / did 習慣を今日やった / check 今もこのままだと確かめた / void 間違った出来事を打ち消す / settle 推測が合っていたか',
     ),
   item: z
     .string()
@@ -412,7 +412,10 @@ const EVENT_SCHEMA = z.object({
     .describe('weekly の曜日。例: 土、月水金。空で外す'),
   time: z.string().optional().describe('weekly の時刻。10:00-12:00'),
   result: z.string().optional().describe('decide の結果'),
-  deep: z.boolean().optional().describe('drop で中身ごとやめるなら true'),
+  deep: z
+    .boolean()
+    .optional()
+    .describe('drop で中身ごと消すなら true。なければ中身は残り、外に出る'),
   ids: z.array(z.string()).optional().describe('void する出来事の番号'),
   of: z.string().optional().describe('settle する推測の番号'),
   ok: z.boolean().optional().describe('settle で、推測が合っていたか'),

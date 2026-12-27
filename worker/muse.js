@@ -96,15 +96,68 @@ const formatUntil = (n) =>
 const makeOf = (s, id) =>
   s.all.find((x) => x.kind === 'make' && x.item === id)?.data.title;
 /**
- * 出来事の対象の名前を返す。やめた項目や、まだ推測の項目でも探す。
+ * 出来事の対象の名前を返す。消した項目や、まだ推測の項目でも探す。
  * @param {!core.State} s
  * @param {*} e
  * @return {string}
  */
 const getTitle = (s, e) =>
-  find(s, e.item)?.title ||
+  core.getTitle(s, e.item) ||
   (makeOf(s, e.item) && core.unifyNames(s.names, makeOf(s, e.item))) ||
   (['me', 'person', 'ease'].includes(e.kind) ? '設定' : '項目');
+/**
+ * 名前の合う、消したものを並べる。だれが消したかで、戻し方が違う。
+ * @param {!core.State} state
+ * @param {string} query
+ * @return {!Array<string>}
+ */
+function listDroppedLines(state, query) {
+  const dropped = core
+    .listDropped(state)
+    .filter(({node}) => node.title.toLowerCase().includes(query));
+  return dropped.length
+    ? [
+        `■消したもの ${dropped.length}件（終わったのではない）`,
+        ...truncateList(
+          dropped.map(
+            ({node, event, ids, inside}) =>
+              `- ${node.title}${inside ? `と中の${inside}件` : ''}: ${event.happened} ${event.source.type === 'screen' ? '本人が画面で消した。戻せるのは本人だけ（設定の「消したもの」）' : `${event.by}（${formatSource(event)}）。戻すなら void で ids: ${JSON.stringify(ids)}`}`,
+          ),
+          20,
+        ),
+      ]
+    : [];
+}
+/**
+ * 消した時に、中身と前後がどうなったかを知らせる。
+ * @param {!core.State} state 消す前の状態。
+ * @param {!Array<!core.LedgerEvent>} events
+ * @return {!Array<string>}
+ */
+function listDropEffects(state, events) {
+  const dropped = events.filter(
+    (e) => e.kind === 'drop' && e.certainty !== 'guess',
+  );
+  const names = (ids) =>
+    ids.map((id) => `「${core.getTitle(state, id)}」`).join('、');
+  return dropped.flatMap((event) => {
+    if (!find(state, event.item)) {
+      return [];
+    }
+    const {before, after} = core.describeDrop(state, event.item);
+    const left = core
+      .getChildren(state, event.item)
+      .filter((n) => !dropped.some((d) => d.item === n.id)).length;
+    return [
+      left && `中の${left}件は残り、外に出た`,
+      before.length &&
+        after.length &&
+        `${names(before)}の次は${names(after)}になる`,
+    ]
+      .filter(Boolean)
+      .map((text) => `- ${getTitle(state, event)}を消した: ${text}`);
+  });
+}
 /** 本人が「1つずつ見る」を選んでいる間、look の頭に付ける文。 */
 const EASE_NOTE =
   '本人は今、画面を「1つずつ見る」にしている。伝えるのは1件だけ。';
@@ -594,6 +647,7 @@ export function look(state, request = {}, now = Date.now()) {
           ),
           40,
         ),
+        ...listDroppedLines(state, query),
       ].join('\n'),
     };
   }
@@ -1129,6 +1183,7 @@ export function change(events, state, request, now = Date.now()) {
     ...(moved.length
       ? ['状態が変わる項目', ...truncateList(moved, 30)]
       : ['状態が変わる項目はありません。']),
+    ...listDropEffects(state, got.events),
     ...listHints(nextState, got.events),
     ...listQuoteGaps(nextState, got.events),
     `seen ${request.try ? state.seq : nextState.seq}`,
@@ -1167,6 +1222,9 @@ export function add(events, state, request, now = Date.now()) {
         (e) => /** @type {const} */ ([toTitleKey(e.data.title), e.data.title]),
       ),
   ]);
+  const dropped = core
+    .listDropped(state)
+    .filter(({event}) => event.source.type === 'screen');
   const skipped = [];
   const notes = [];
   const list = [];
@@ -1187,6 +1245,12 @@ export function add(events, state, request, now = Date.now()) {
     if (close) {
       notes.push(
         `- 「${title}」は、前からある「${close[1]}」と似ています。同じものなら undo してください。`,
+      );
+    }
+    const old = dropped.find(({node}) => toTitleKey(node.title) === key);
+    if (old) {
+      notes.push(
+        `- 「${title}」は、本人が${core.formatMonthDay(old.event.happened)}に消したものと同じ名前です。本人が今また言ったのでなければ undo してください。`,
       );
     }
     known.set(key, title);

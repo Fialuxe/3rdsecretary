@@ -655,6 +655,9 @@ aside.is-open {
   gap: 8px;
   margin: 10px 0;
 }
+.drop {
+  margin-top: 28px;
+}
 .history {
   border-top: 2px solid var(--ai);
 }
@@ -685,6 +688,9 @@ aside.is-open {
   padding: 0 8px;
   border: 0;
   color: var(--ai);
+}
+.history [data-action^='restore'] {
+  min-height: 44px;
 }
 .item-row {
   display: block;

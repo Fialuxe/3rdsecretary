@@ -55,6 +55,7 @@
  *   checked: ?LedgerEvent,
  *   since: string,
  *   gone: boolean,
+ *   goneBy?: !LedgerEvent,
  *   made: !LedgerEvent,
  *   last: !LedgerEvent,
  * }} Node
@@ -71,10 +72,11 @@
  */
 
 /**
- * 今の状態。dead は打ち消された出来事、late は後から届いた古い出来事の番号。
+ * 今の状態。gone は消した項目、dead は打ち消された出来事、late は後から届いた古い出来事の番号。
  * @typedef {{
  *   nodes: !Array<!Node>,
  *   byId: !Map<string, !Node>,
+ *   gone: !Array<!Node>,
  *   links: !Array<!Link>,
  *   all: !Array<!LedgerEvent>,
  *   dead: !Set<string>,
@@ -325,7 +327,7 @@ export const EVENT_LABELS = {
   move: '移した',
   link: 'つないだ',
   unlink: '線を外した',
-  drop: 'やめた',
+  drop: '消した',
   by: '締切',
   on: '決まった日',
   maybe: '候補',
@@ -516,6 +518,7 @@ export function buildState(events) {
       }
       case 'drop':
         node.gone = true;
+        node.goneBy = event;
         break;
       case 'by':
         node.by = data.day ?? '';
@@ -601,7 +604,7 @@ export function buildState(events) {
         break;
     }
   }
-  // やめたものを挟んでいた順番は、前後をつなぎ直して残す
+  // 消したものを挟んでいた順番は、前後をつなぎ直して残す
   for (const node of nodes) {
     if (node.gone) {
       const pre = links.filter((l) => l.to === node.id);
@@ -647,6 +650,7 @@ export function buildState(events) {
   const state = /** @type {!State} */ ({
     nodes: out,
     byId: new Map(out.map((n) => [n.id, n])),
+    gone: nodes.filter((n) => n.gone),
     links: links.filter((l) => has.has(l.from) && has.has(l.to)),
     all,
     dead,
@@ -672,6 +676,52 @@ export function buildState(events) {
   );
   return state;
 }
+/**
+ * 項目の題を返す。消した項目でも分かる。
+ * @param {!State} state
+ * @param {?string} id
+ * @return {string} 見つからなければ空。
+ */
+export const getTitle = (state, id) =>
+  (findItem(state, id) ?? state.gone.find((n) => n.id === id))?.title ?? '';
+/**
+ * 消した項目を、新しい順に返す。中身ごと消したものは1つにまとめる。
+ * ids を打ち消すと、元の場所に戻る。
+ * @param {!State} state
+ * @return {!Array<{node: !Node, event: !LedgerEvent, ids: !Array<string>, inside: number}>}
+ */
+export function listDropped(state) {
+  const byId = new Map(state.gone.map((n) => [n.id, n]));
+  // 一緒に消した入れ物があれば、いちばん外のものにまとめる
+  const findRoot = (node) => {
+    const box = byId.get(node.in ?? '');
+    return box && box.goneBy.batch === node.goneBy.batch ? findRoot(box) : node;
+  };
+  const groups = new Map();
+  for (const node of state.gone) {
+    const root = findRoot(node);
+    groups.set(root, [...(groups.get(root) ?? []), node.goneBy.id]);
+  }
+  return [...groups]
+    .map(([node, ids]) => ({
+      node,
+      event: node.goneBy,
+      ids,
+      inside: ids.length - 1,
+    }))
+    .sort((a, b) => b.event.seq - a.event.seq);
+}
+/**
+ * 消すと、中身と前後がどうなるかを調べる。inside は中にある数、before と after は、じかにつながる前と後。
+ * @param {!State} state
+ * @param {string} id
+ * @return {{inside: number, before: !Array<string>, after: !Array<string>}}
+ */
+export const describeDrop = (state, id) => ({
+  inside: getDescendants(state, id).length,
+  before: state.links.filter((l) => l.to === id).map((l) => l.from),
+  after: state.links.filter((l) => l.from === id).map((l) => l.to),
+});
 /**
  * 全角半角と大文字小文字の違いを無視して比べる。
  * @param {string} a
@@ -1816,8 +1866,8 @@ export const describeEvent = (s, e) => unifyNames(s.names, describeRaw(s, e));
 function describeRaw(state, event) {
   const data = event.data ?? {};
   const titleOf = (id) =>
-    findItem(state, id)?.title ??
-    state.all.find((x) => x.kind === 'make' && x.item === id)?.data.title ??
+    getTitle(state, id) ||
+    state.all.find((x) => x.kind === 'make' && x.item === id)?.data.title ||
     '不明';
   switch (event.kind) {
     case 'make':
@@ -2083,7 +2133,7 @@ function findProblem(state, operation, certainty, now) {
   }
   if (operation.kind === 'void') {
     return data.ids.every((id) => state.all.some((e) => e.id === id))
-      ? ''
+      ? findReturnCycle(state, operation)
       : '打ち消す出来事が見つかりません。';
   }
   if (operation.kind === 'settle' && certainty === 'guess') {
@@ -2397,6 +2447,29 @@ export function findCycle(state, operation) {
     : '';
 }
 /**
+ * 消した項目を戻すと、消した後に引いた線と合わせて輪になるなら、理由を返す。
+ * @param {!State} state
+ * @param {*} operation 打ち消す出来事。
+ * @return {string}
+ */
+function findReturnCycle(state, operation) {
+  const back = state.gone.filter((n) =>
+    operation.data.ids.includes(n.goneBy.id),
+  );
+  if (!back.length) {
+    return '';
+  }
+  const next = buildState([
+    ...state.all,
+    {...back[0].goneBy, ...operation, id: createId(), seq: state.seq + 1},
+  ]);
+  return next.links.some((l) =>
+    findCycle(next, {kind: 'link', item: l.from, data: {to: l.to}}),
+  )
+    ? '戻すと、消した後に決めた順番と合わせて輪になります。先に、その順番の線を外してください。'
+    : '';
+}
+/**
  * Museが読んだ後に、本人が画面で同じ所を変えた出来事を返す。
  * @param {!State} state
  * @param {!Array<*>} ops
@@ -2491,7 +2564,7 @@ export function findUndoTarget(state, who) {
  * @type {!Object<string, !Array<*>>}
  */
 const NEWS_SLOTS = {
-  gone: ['やめた', (s, n) => (n.gone ? 'やめた' : 'ある')],
+  gone: ['消した', (s, n) => (n.gone ? '消した' : 'ある')],
   state: [
     '進み',
     (s, n) =>
@@ -2718,7 +2791,7 @@ export function listNews(state, isSeen) {
   );
   const out = [];
   for (const id of new Set([...past.byId.keys(), ...state.byId.keys()])) {
-    // やめた項目は状態から外れるので、「ない」ことを「やめた」と読む
+    // 消した項目は状態から外れるので、「ない」ことを「消した」と読む
     const [was, now] = [past, state].map(
       (s, i) =>
         s.byId.get(id) ?? {...(i ? past : state).byId.get(id), gone: true},

@@ -1191,6 +1191,71 @@ try {
     },
   );
   await check(
+    '間違って作った時: 紙の一番下の「消す」で消え、終わった扱いにならない。開き直した後でも、探すか設定から元の場所に戻せる',
+    async () => {
+      const shot = async (name) =>
+        process.env.SHOTS &&
+        lost.screenshot({path: `${process.env.SHOTS}/${name}.png`});
+      const has = async (title) =>
+        core
+          .buildState((await api('/state')).events)
+          .nodes.find((n) => n.title === title);
+      await lost.click('#page .item-row >> text=棚を拭く');
+      const button = lost.locator('#panel-body [data-action=drop]');
+      assert.ok(await button.isVisible(), '折りたたみの中に隠れている');
+      await button.scrollIntoViewIfNeeded();
+      await shot('drop');
+      await button.click();
+      assert.match(
+        await lost.innerText('#toast'),
+        /「棚を拭く」を消しました。終わった扱いにはしていません/,
+      );
+      await until(async () => !(await has('棚を拭く')), '消えない');
+      assert.ok(!/棚を拭く/.test(await lost.innerText('#page')));
+      await lost.reload({waitUntil: 'domcontentloaded'});
+      await lost.waitForSelector('#page .item-row >> text=紙を捨てる');
+      assert.match(await lost.innerText('#toast'), /「棚を拭く」\s*消した/);
+      await lost.fill('#find', '棚を');
+      assert.match(await lost.innerText('#found'), /消したもの[\s\S]*棚を拭く/);
+      await shot('drop-found');
+      await lost.click('#found >> text=元に戻す');
+      await until(
+        async () => (await has('棚を拭く'))?.in === 'tidy',
+        '元の場所に戻らない',
+      );
+      assert.equal((await has('棚を拭く')).done, false);
+      // 中身がある時だけ、どうするかを聞く
+      await lost.click('nav [data-tab=todo]');
+      await lost.fill('#find', '片付け');
+      await lost.click('#found .item-row >> text=片付け');
+      await lost.click('#panel-body [data-action=drop]');
+      assert.match(await lost.innerText('#panel-body'), /中に3件あります/);
+      await shot('drop-inside');
+      await lost.click('text=消さない');
+      assert.ok(await has('片付け'));
+      await lost.click('#panel-body [data-action=drop]');
+      await lost.click('text=中身も一緒に消す');
+      await until(
+        async () => !(await has('片付け')) && !(await has('床を掃く')),
+        '中身が残っている',
+      );
+      await lost.click('#settings-button');
+      await lost.click('[data-fold=dropped] summary');
+      assert.match(
+        await lost.innerText('[data-fold=dropped]'),
+        /片付け[\s\S]*中の3件も/,
+      );
+      await shot('drop-settings');
+      await lost.click('[data-fold=dropped] >> text=元に戻す');
+      await until(
+        async () => (await has('床を掃く'))?.in === 'tidy',
+        '中身が戻らない',
+      );
+      await lost.click('#panel-close');
+      await lost.waitForSelector('#page .item-row >> text=紙を捨てる');
+    },
+  );
+  await check(
     '注意が逸れた時: メモが保存されたか、直前に何をいつしたかが、言葉で分かる',
     async () => {
       await lost.click('#page .item-row >> text=紙を捨てる');
