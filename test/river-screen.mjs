@@ -700,6 +700,58 @@ try {
       await seen.context().close();
     },
   );
+  await check(
+    '流れが多い時: 滝は1本で、いくつ並行しているかが言葉で分かる。残りは1つにまとまり、押すと出て、1手で戻る。番の数は変わらない',
+    async () => {
+      const ids = ['p', 'q', 'r', 's', 't', 'u'];
+      const got = await fetch(`${baseUrl}/api/add`, {
+        method: 'POST',
+        headers: {authorization: `Bearer ${KEY}`},
+        body: JSON.stringify({
+          batch: 'river-many',
+          happened: core.getTimestamp(),
+          ops: ids.flatMap((id) => [
+            make(`${id}1`, `${id}を始める`),
+            make(`${id}2`, `${id}を終える`),
+            link(`${id}1`, `${id}2`),
+          ]),
+        }),
+      });
+      const answer = await got.json();
+      assert.ok(answer.ok, JSON.stringify(answer));
+      const page = await open({viewport: {width: 360, height: 780}});
+      const fold = '.pool[data-node-id="flows:more"]';
+      await page.waitForSelector(fold, {state: 'attached'});
+      const note = () => page.innerText('#flow-note');
+      const turns = () => page.innerText('[data-river=mine] b');
+      const all = Number((await note()).match(/^(\d+)つの流れ/)[1]);
+      assert.ok(all >= 6);
+      assert.match(await note(), /うち急ぐ3つ/);
+      const before = await turns();
+      await page.click('[data-river=all]');
+      await page.waitForTimeout(500);
+      const [box, view] = await Promise.all([
+        page.locator(fold).boundingBox(),
+        page.locator('#board').boundingBox(),
+      ]);
+      assert.ok(
+        box.x > 0 && box.x < 360 && box.y > view.y,
+        'まとめた所が見えない',
+      );
+      await page.evaluate((x) => document.querySelector(x).click(), fold);
+      await page.waitForSelector('[data-flows=less]');
+      assert.equal(await page.locator(fold).count(), 0);
+      assert.equal(await turns(), before);
+      await page.click('[data-flows=less]');
+      await page.waitForSelector(fold, {state: 'attached'});
+      assert.equal(await turns(), before);
+      assert.equal(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+        360,
+      );
+      await page.close();
+    },
+  );
   await check('画面の誤りがない', async () => assert.deepEqual(errors, []));
 } finally {
   await browser.close();

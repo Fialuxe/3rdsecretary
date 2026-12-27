@@ -78,7 +78,15 @@ const isCut = (first, second) =>
  *   escapeHtml: function(*): string,
  * }} parts
  */
-export function createWater({area, water, gates, names, describe, escapeHtml}) {
+export function createWater({
+  area,
+  water,
+  gates,
+  names,
+  note,
+  describe,
+  escapeHtml,
+}) {
   /** 今いる場面。変わったら、前の場面の水は捨てる。 */
   let scene = '';
   const surface = createSurface(water);
@@ -261,9 +269,9 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
         [
           from
             ? {x: from.x, y: from.y + from.r * 0.6}
-            : {x: to.x, y: toLand(SPRING_Y)},
+            : (channel.points[0] ?? {x: to.x, y: toLand(SPRING_Y)}),
           ...mid,
-          {x: to.x, y: to.y - to.r * 0.4},
+          to ? {x: to.x, y: to.y - to.r * 0.4} : channel.points.at(-1),
         ],
         keyOf(channel),
       );
@@ -446,7 +454,7 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
         springs.add(mouth);
         const tall = river.tall ?? 1;
         const half = channel.half + 13;
-        const {x} = channel.line ? channel.line[0] : to;
+        const {x} = now.line[0];
         const spring = {
           id: mouth,
           x,
@@ -570,7 +578,7 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
     for (const channel of river.channels.filter(
       (x) => !x.from && x.isWet && x.isFall !== false,
     )) {
-      const {x} = channel.line ? channel.line[0] : pools.get(channel.to);
+      const {x} = trace(channel).line[0];
       plain.fillRect(
         x - channel.half - 9,
         toLand(CLIFF.shore),
@@ -733,6 +741,8 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
     const shore = camera.y + toLand(CLIFF.shore) * camera.z;
     lakeName.hidden = shore < 20 || !river.pools.size;
     lakeName.style.transform = `translateY(${Math.max(2, shore - 42)}px)`;
+    note.hidden = lakeName.hidden || !note.textContent;
+    note.style.transform = lakeName.style.transform;
   };
   /** 名前を置く。文字の大きさは変えず、重なる時は大事でない方をしまう。 */
   function placeNames() {
@@ -751,7 +761,7 @@ export function createWater({area, water, gates, names, describe, escapeHtml}) {
     const rank = (pool) =>
       pool.id === selected
         ? 0
-        : pool.isSea
+        : pool.isSea || pool.flows
           ? 1
           : isYours(pool.gate)
             ? 2 - pool.behind / 1000

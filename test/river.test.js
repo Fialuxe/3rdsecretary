@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as core from '../web/core.js';
-import {buildRiver, getGate, listGates, listOpenedBy} from '../web/river.js';
+import {
+  buildRiver,
+  countGates,
+  EVERY_FLOW,
+  getGate,
+  listGates,
+  listOpenedBy,
+} from '../web/river.js';
 import {
   createBook,
   createLargeBook,
@@ -41,7 +48,7 @@ const book = () =>
 const finish = (made, kind, item, data = {}) =>
   made.put([{kind, item, data}], {happened: core.getTimestamp(TEST_NOW)});
 const wetOf = (river) =>
-  river.channels.filter((c) => c.isWet).map((c) => `${c.from}→${c.to}`);
+  river.channels.filter((c) => c.isWet && c.to).map((c) => `${c.from}→${c.to}`);
 
 test('水は、終わった所の先まで流れ、終わっていない水門で止まる', () => {
   const made = book();
@@ -214,4 +221,95 @@ test('ゴールは、どの用事よりも下に置く。着いた日は水が�
       () => null,
     ).pools.has('goal'),
   );
+});
+
+/**
+ * 始まりが2つずつある流れを、いくつか作る。締切は後のものほど近い。
+ * @param {number} count
+ * @param {number=} starts
+ */
+const createFlows = (count, starts = 2) => {
+  const items = [];
+  const links = [];
+  for (let flowIndex = 0; flowIndex < count; flowIndex++) {
+    const name = `f${flowIndex}`;
+    for (let index = 0; index < starts; index++) {
+      items.push([`${name}s${index}`], [`${name}m${index}`]);
+      links.push(
+        [`${name}s${index}`, `${name}m${index}`],
+        [`${name}m${index}`, `${name}end`],
+      );
+    }
+    items.push([
+      `${name}end`,
+      {by: {day: core.addDays(TEST_DAY, 40 - flowIndex)}},
+    ]);
+  }
+  return createBook(items, links);
+};
+const listFalls = (river) => river.channels.filter((c) => !c.from && c.isFall);
+
+test('入ってくる水は、流れがいくつあっても滝1本。いちばん急ぐ流れの上に落ち、どこも上から下へ分かれる', () => {
+  for (const count of [1, 3, 7]) {
+    for (const opened of [new Set(), new Set([EVERY_FLOW])]) {
+      const {river} = flow(createFlows(count).ev, opened);
+      const falls = listFalls(river);
+      assert.equal(falls.length, 1, `${count}つの流れで滝が${falls.length}本`);
+      const urgent = [0, 1].map(
+        (index) => river.pools.get(`f${count - 1}s${index}`).x,
+      );
+      assert.ok(
+        Math.abs(falls[0].points[0].x - (urgent[0] + urgent[1]) / 2) < 1,
+      );
+      for (const {from, points, line} of river.channels) {
+        (line ?? points).slice(1).forEach((point, index) => {
+          assert.ok(
+            point.y > (line ?? points)[index].y,
+            `${from}から上へ流れる`,
+          );
+        });
+        // 横へ広がる枝も、はっきり下る
+        const [first, last] = [points[0], points.at(-1)];
+        assert.ok(
+          from || last.y - first.y > Math.abs(last.x - first.x) * 0.25,
+          '枝が水平に見える',
+        );
+      }
+      // 横へ渡る水は左右1本ずつまでで、ほかの用事の水たまりを横切らない
+      const arms = river.channels.filter((c) => c.line);
+      assert.ok(arms.length <= 2);
+      for (const spot of arms.flatMap((c) => c.line)) {
+        for (const pool of river.pools.values()) {
+          assert.ok(
+            Math.hypot(spot.x - pool.x, spot.y - pool.y) > pool.r + 8,
+            `枝が${pool.id}を横切る`,
+          );
+        }
+      }
+      // 滝から分かれる枝は、滝のすぐ下から、どの始まりにも届く
+      const heads = [...river.pools.values()].filter((p) => /s\d$/.test(p.id));
+      heads.forEach((p) =>
+        assert.ok(river.channels.some((c) => !c.from && c.to === p.id)),
+      );
+    }
+  }
+});
+test('流れが多い時は、急ぐ3つだけを見せ、残りは1つにまとめる。件数は、まとめても開いても変わらない', () => {
+  const events = createFlows(7).ev;
+  const {river, state, view} = flow(events);
+  assert.deepEqual(river.flows, {all: 7, shown: 3});
+  const fold = river.pools.get(EVERY_FLOW);
+  assert.equal(fold.flows, 4);
+  assert.equal(fold.gate, 'mine');
+  for (const id of ['f6end', 'f5end', 'f4end']) {
+    assert.ok(river.pools.has(id), id);
+  }
+  const whole = flow(events, new Set([EVERY_FLOW])).river;
+  assert.deepEqual(whole.flows, {all: 7, shown: 7});
+  assert.equal(countGates(river, state, view), 14);
+  assert.equal(countGates(whole, state, view), 14);
+  // 触っている流れは、急がなくても見せる
+  assert.ok(flow(events, new Set(['f0m1'])).river.pools.has('f0end'));
+  // 残りが1つなら、まとめても減らない
+  assert.equal(flow(createFlows(4).ev).river.flows.shown, 4);
 });

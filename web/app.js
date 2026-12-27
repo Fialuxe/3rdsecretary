@@ -46,6 +46,8 @@ import {
   buildRiver,
   getGate,
   isYours,
+  countGates,
+  EVERY_FLOW,
   listGates,
   listOpenedBy,
 } from './river.js';
@@ -815,6 +817,7 @@ let river = {
   channels: [],
   lake: {left: 0, right: 0, top: 0},
   loose: null,
+  flows: {all: 0, shown: 0},
 };
 /** 開いてから1度だけ、滝から水を流して見せる。 */
 let hasFlowed = false;
@@ -832,8 +835,18 @@ const toRiverSpot = (id) => toSpotId('river', id);
  */
 function describePool(pool) {
   if (!pool.node) {
-    const title = `ほか${pool.more.length}件`;
-    return {title, sub: '', label: `${title}。押すと、分かれて出ます`};
+    const mine = pool.more.filter((n) =>
+      isYours(getGate(state, view, n)),
+    ).length;
+    const title = pool.flows
+      ? `ほか${pool.flows}つの流れ`
+      : `ほか${pool.more.length}件`;
+    const sub = pool.flows && mine ? `あなたの番 ${mine}` : '';
+    return {
+      title,
+      sub,
+      label: `${title}。${sub && `${sub}。`}押すと、分かれて出ます`,
+    };
   }
   const {node} = pool;
   if (core.isGoal(node)) {
@@ -889,6 +902,7 @@ const water = createWater({
   water: /** @type {!HTMLCanvasElement} */ (getElement('water')),
   gates: /** @type {!HTMLCanvasElement} */ (getElement('gates')),
   names: getElement('river-names'),
+  note: getElement('flow-note'),
   describe: describePool,
   escapeHtml,
 });
@@ -925,8 +939,20 @@ function drawRiver() {
     host: getElement('board'),
   });
   hasFlowed ||= hasPools;
+  renderFlowNote();
   renderMapBar();
   applyCamera();
+}
+/** 並行している流れの数を、滝の上で静かに言う。全部を見ている時は、初めの形に戻せる。 */
+function renderFlowNote() {
+  const {all, shown} = river.flows;
+  const isWide = openedStops.has(EVERY_FLOW) && all > 0;
+  const html = all
+    ? `<span>${all}つの流れ${shown < all ? `<small>うち急ぐ${shown}つ</small>` : ''}</span>${isWide ? '<button data-flows="less">急ぐものだけ</button>' : ''}`
+    : '';
+  if (getElement('flow-note').innerHTML !== html) {
+    getElement('flow-note').innerHTML = html;
+  }
 }
 /** 地図の見える範囲。下の紙が開いている時は、その上だけ。 */
 function getOpenArea() {
@@ -986,7 +1012,7 @@ function flyToPool(id) {
   });
 }
 /**
- * 全体が入る大きさにする。入りきらない時は、いちばん先が動く水門から見せる。
+ * 全体が入る大きさにする。入りきらない時は、滝と、いちばん急ぐ流れから見せる。
  * @param {boolean=} wantsWhole 小さくなっても、全体を入れるかどうか。
  */
 function fitRiver(wantsWhole = false) {
@@ -1006,17 +1032,16 @@ function fitRiver(wantsWhole = false) {
   const z = isWhole
     ? Math.max(RIVER_ZOOM.least, whole)
     : Math.min(RIVER_ZOOM.open, wide / 520);
-  const first = listGates(river, state, view.day).toSorted(
-    (a, b) => b.behind - a.behind,
-  )[0];
+  // 滝と、その真下のいちばん急ぐ流れを、真ん中に置く
+  const start = river.channels.find((c) => c.isFall)?.points[0];
   camera = {
     z,
     // 左端より外の、何もない土は見せない
     x:
-      isWhole || !first
+      isWhole || !start
         ? (wide - (right - left) * z) / 2 - left * z
         : Math.max(
-            Math.min(-(left - 40) * z, wide / 2 - (first.x + 40) * z),
+            Math.min(-(left - 40) * z, wide / 2 - (start.x + 40) * z),
             wide - (right + 40) * z,
           ),
     // 縦が余っても滝の上を広げず、上から始める
@@ -1052,11 +1077,11 @@ function followWater() {
 }
 /** 上の帯に、だれの番の水門がいくつあるかを出す。押すと、順に回る。 */
 function renderRiverBar() {
-  const mine = listGates(river, state, view.day);
-  const theirs = listGates(river, state, view.day, (g) => g === 'other');
+  const mine = countGates(river, state, view);
+  const theirs = countGates(river, state, view, (g) => g === 'other');
   const button = (kind, text, count) =>
     `<button data-river="${kind}" class="is-${kind}" ${count ? '' : 'disabled'}><i></i>${text}<b>${count}</b></button>`;
-  return `<div class="river-bar">${button('mine', 'あなたの番', mine.length)}${button('other', '相手の番', theirs.length)}<button data-river="all">全体</button><button data-river="help">使い方</button></div>`;
+  return `<div class="river-bar">${button('mine', 'あなたの番', mine)}${button('other', '相手の番', theirs)}<button data-river="all">全体</button><button data-river="help">使い方</button></div>`;
 }
 /**
  * 次の水門へ動いて、開く。
@@ -1084,9 +1109,15 @@ function openPool(id) {
   if (pool && !pool.node) {
     openedStops.add(id);
     closePanel();
+    if (pool.flows) {
+      fitRiver();
+      return;
+    }
     flyToPool(pool.more[0].id);
     return;
   }
+  // 触った流れは、急ぐ順から外れても、まとめずに見せ続ける
+  openedStops.add(id);
   riverFocus = '';
   openPanel('gate', id);
   flyToPool(id);
@@ -1348,7 +1379,7 @@ let flow = {state: null, day: '', behind: new Map(), river: null};
  */
 function countWaitingBehind(id) {
   if (flow.state !== state || flow.day !== view.day) {
-    const whole = buildRiver(state, view, new Set(), () => null);
+    const whole = buildRiver(state, view, new Set([EVERY_FLOW]), () => null);
     const {pools} = whole;
     flow = {
       river: whole,
@@ -1777,10 +1808,7 @@ const highlightTarget = (id) => {
   }
 };
 getElement('board').addEventListener('pointerdown', (event) => {
-  if (
-    event.button ||
-    event.target.closest('#dig,#naming-form,[data-open-place]')
-  ) {
+  if (event.button || !isMapEvent(event)) {
     return;
   }
   if (naming) {
@@ -2086,7 +2114,7 @@ for (const t of ['pointerup', 'pointercancel']) {
  * @return {boolean}
  */
 const isMapEvent = (e) =>
-  !e.target.closest('#dig,#naming-form,[data-open-place]');
+  !e.target.closest('#dig,#naming-form,[data-open-place],.flow-note button');
 getElement('board').addEventListener(
   'touchend',
   (e) => {
@@ -2243,6 +2271,14 @@ getElement('map-bar').addEventListener('click', (event) => {
     visitGate(button.dataset.river);
   } else if (button?.dataset.go) {
     follow(button.dataset.go);
+  }
+});
+getElement('flow-note').addEventListener('click', (event) => {
+  if (event.target.closest('button')) {
+    openedStops.clear();
+    closePanel();
+    drawMap();
+    fitRiver();
   }
 });
 getElement('river-names').addEventListener('click', (event) => {
@@ -3187,6 +3223,7 @@ function finishDig(found) {
     y: Math.round(hole.y + shift.y),
   };
   riverFocus = id;
+  openedStops.add(id);
   const isMade = record([
     {
       kind: 'make',
@@ -4705,7 +4742,7 @@ function renderHelp() {
     `<div class="legend-row"><span class="node ${c}"></span><p>${t}</p></div>`;
   return [
     '使い方',
-    `${mapMode === 'river' ? '<p>上の滝が今、下の大きい水たまりが行き先。終わった所まで水が流れています。黄色い水門はあなたの番、赤紫の水門は相手の番。乾いた川底は、まだ先です。</p><p>大きい水たまりほど、先で多くの用事が待っています。押すと、聞くことが1つ出ます。答えると、水が進みます。</p><p>土を2回続けて押すと、穴が掘れて、新しい用事になります。水たまりの上と下の丸を引くと、水が伸びます。土の上で離すと次の用事ができ、別の水たまりで離すとつながります。長く押すと動かせます。</p>' : ''}${mapMode === 'people' ? '<p>上の滝が今、下が先。水は、今その用事を持っている人へ落ち、水門で止まっています。乾いた川底は、水門が開いた後に行く所です。黄色い水門はあなたの番、赤紫は相手の番。</p><p>待っているタスクは相手の近く、自分の番のタスクは自分の近くにあります。人を押すと、その人のタスクが出ます。</p><p>長く押すと動かせます。別の人の近くに置くと、その人とのタスクになります。</p>' : ''}${mapMode === 'free' ? '<p>つまむと、締切、次にやること、項目の順に近づきます。山は締切で、高い所ほど同じ日に重なっています。</p><p>長く押すと動かせます。別の項目に重ねるとその中に入り、上に出ている名前に重ねるとそこへ出ます。</p><p>札の下の丸から線を引いて、次の札につなぎます。何もない所で離すと、次の札ができます。線の先をつかんで捨てると、外れます。</p>' : ''}${mapMode === 'path' ? '<p>上が今、下が行き先。矢印の元が終わると、先へ進めます。項目を押すと、その前と先だけが残ります。金色の帯は、決める所。矢印の上の言葉は、その道に進む条件です。</p><p>札の下の丸から線を引いて、次の札につなぎます。何もない所で離すと、次の札ができます。線の先をつかんで捨てると、外れます。</p>' : `<p>2本の指で移動、つまんで拡大。${mapMode === 'river' ? '' : '空いている所を2回続けて押すと、そこに作れます。'}</p>`}${mapMode === 'river' ? '' : `<h3>札の色</h3>${renderLegendRow('ready', `${mapMode === 'people' ? '下が黄色' : '塗りつぶし'}: 今できる`)}${renderLegendRow('wait', `${mapMode === 'people' ? '下が赤紫' : '太い枠'}: 返事を待っている`)}${renderLegendRow('theirs', '点線: ほかの人の番か、担当が決まっていない')}${renderLegendRow('rest', '細い枠: まだ先。前のものが終わると始められる')}${renderLegendRow('block', '破線: 使えない時間')}${renderLegendRow('is-stale ready', `灰色: ${core.LIMIT_DAYS.stale}日以上、動きがない`)}${renderLegendRow('rest is-top', '黄色い印: 最優先')}`}`,
+    `${mapMode === 'river' ? '<p>上の滝が今。水はここから入り、下の大きい水たまり、つまり行き先へ向かいます。いちばん急ぐ流れが滝の真下です。流れが多い時は、急ぐ3つだけを出し、残りは「ほか〇つの流れ」にまとめます。終わった所まで水が流れています。黄色い水門はあなたの番、赤紫の水門は相手の番。乾いた川底は、まだ先です。</p><p>大きい水たまりほど、先で多くの用事が待っています。押すと、聞くことが1つ出ます。答えると、水が進みます。</p><p>土を2回続けて押すと、穴が掘れて、新しい用事になります。水たまりの上と下の丸を引くと、水が伸びます。土の上で離すと次の用事ができ、別の水たまりで離すとつながります。長く押すと動かせます。</p>' : ''}${mapMode === 'people' ? '<p>上の滝が今、下が先。水は、今その用事を持っている人へ落ち、水門で止まっています。乾いた川底は、水門が開いた後に行く所です。黄色い水門はあなたの番、赤紫は相手の番。</p><p>待っているタスクは相手の近く、自分の番のタスクは自分の近くにあります。人を押すと、その人のタスクが出ます。</p><p>長く押すと動かせます。別の人の近くに置くと、その人とのタスクになります。</p>' : ''}${mapMode === 'free' ? '<p>つまむと、締切、次にやること、項目の順に近づきます。山は締切で、高い所ほど同じ日に重なっています。</p><p>長く押すと動かせます。別の項目に重ねるとその中に入り、上に出ている名前に重ねるとそこへ出ます。</p><p>札の下の丸から線を引いて、次の札につなぎます。何もない所で離すと、次の札ができます。線の先をつかんで捨てると、外れます。</p>' : ''}${mapMode === 'path' ? '<p>上が今、下が行き先。矢印の元が終わると、先へ進めます。項目を押すと、その前と先だけが残ります。金色の帯は、決める所。矢印の上の言葉は、その道に進む条件です。</p><p>札の下の丸から線を引いて、次の札につなぎます。何もない所で離すと、次の札ができます。線の先をつかんで捨てると、外れます。</p>' : `<p>2本の指で移動、つまんで拡大。${mapMode === 'river' ? '' : '空いている所を2回続けて押すと、そこに作れます。'}</p>`}${mapMode === 'river' ? '' : `<h3>札の色</h3>${renderLegendRow('ready', `${mapMode === 'people' ? '下が黄色' : '塗りつぶし'}: 今できる`)}${renderLegendRow('wait', `${mapMode === 'people' ? '下が赤紫' : '太い枠'}: 返事を待っている`)}${renderLegendRow('theirs', '点線: ほかの人の番か、担当が決まっていない')}${renderLegendRow('rest', '細い枠: まだ先。前のものが終わると始められる')}${renderLegendRow('block', '破線: 使えない時間')}${renderLegendRow('is-stale ready', `灰色: ${core.LIMIT_DAYS.stale}日以上、動きがない`)}${renderLegendRow('rest is-top', '黄色い印: 最優先')}`}`,
   ];
 }
 /**

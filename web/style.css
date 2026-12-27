@@ -1812,6 +1812,40 @@ body[data-map='river'] #person-button {
     0 0 8px var(--deep);
   pointer-events: none;
 }
+.flow-note {
+  position: absolute;
+  left: 52px;
+  top: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  line-height: 34px;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+  text-shadow:
+    0 0 4px var(--deep),
+    0 0 4px var(--deep),
+    0 0 8px var(--deep);
+  pointer-events: none;
+}
+.flow-note[hidden],
+body:not([data-map='river']) .flow-note {
+  display: none;
+}
+.flow-note small {
+  margin-left: 8px;
+  font-size: 13px;
+}
+.flow-note button {
+  min-height: 44px;
+  padding: 0 14px;
+  background: var(--bg);
+  color: var(--ai);
+  text-shadow: none;
+  font-size: 14px;
+  pointer-events: auto;
+}
 .river-names .port::after {
   border-color: var(--post);
   background: var(--foam);
@@ -1843,6 +1877,12 @@ body[data-map='river'] #person-button {
 }
 .river-bar b {
   font-size: 17px;
+}
+@media (width < 380px) {
+  .map-bar .river-bar button {
+    padding: 0 7px;
+    font-size: 14px;
+  }
 }
 .river-bar .is-other + button {
   margin-left: auto;
