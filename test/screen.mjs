@@ -907,8 +907,8 @@ try {
     async () => {
       const before = await rows();
       const mark = phone.locator('.check').nth(1);
-      await mark.click();
-      await mark.click();
+      // 別々に2回押すと、込み合った時に間が空き、戻す操作になる
+      await mark.dblclick();
       await wait(200);
       const after = await rows();
       assert.deepEqual(after.slice(0, 3), [
