@@ -13,7 +13,6 @@ const FILES = [
   '/wire.js',
   '/quick.js',
   '/people.js',
-  '/overview.js',
   '/remote.js',
   '/river.js',
   '/style.css',

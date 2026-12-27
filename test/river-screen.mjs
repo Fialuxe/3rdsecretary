@@ -365,7 +365,7 @@ try {
       await desktop.mouse.move(x, y);
       await desktop.mouse.down();
       await desktop.mouse.move(x + 30, y + 90, {steps: 8});
-      assert.ok(await desktop.locator('.wire path.is-water').isVisible());
+      assert.ok(await desktop.locator('.wire path').isVisible());
       await desktop.mouse.up();
       await desktop.keyboard.type('予約の返事');
       await desktop.click('[data-dig="turn:wait"]');
@@ -443,6 +443,83 @@ try {
     assert.equal(last.kind, 'link');
     assert.deepEqual([last.item, last.data.to], ['book', 'slide']);
   });
+  await check(
+    'つないだ水路に条件を書き、端をつかんで捨てると外れる。引かずに2回押しても、つながる。輪になる相手は選べない',
+    async () => {
+      const read = async () => core.buildState(await readEvents());
+      const hasLink = async (from, to) =>
+        (await read()).links.some((l) => l.from === from && l.to === to);
+      const center = async (selector) => {
+        const box = await desktop.locator(selector).boundingBox();
+        return [box.x + box.width / 2, box.y + box.height / 2];
+      };
+      await desktop.click('#toast button');
+      await desktop.click('[data-action="condition:続ける"]');
+      await until(
+        async () =>
+          (await read()).links.find((l) => l.from === 'book').when === '続ける',
+        '条件がない',
+      );
+      await desktop.click('#panel-close');
+      // 後からでも、項目の紙から条件を書き直せる
+      await desktop.fill('#find', '本を返す');
+      await desktop.click('#found .item-row');
+      await desktop.click('details[data-fold=edit] summary');
+      await desktop.click('[data-action="link:book|slide"]');
+      await desktop.click('[data-action="condition:"]');
+      await until(
+        async () =>
+          (await read()).links.find((l) => l.from === 'book').when === '',
+        '条件が残る',
+      );
+      await desktop.click('[data-action=unlink]');
+      await until(async () => !(await hasLink('book', 'slide')), '外れない');
+
+      // 押して、押す
+      await desktop.click('[data-river=all]');
+      await desktop.waitForTimeout(400);
+      await desktop.locator('.pool[data-node-id=book]').hover();
+      await desktop.mouse.click(
+        ...(await center('.port.is-out[data-port=book]')),
+      );
+      await desktop.waitForSelector('.is-wiring');
+      await desktop.mouse.click(...(await center('.pool[data-node-id=slide]')));
+      await until(() => hasLink('book', 'slide'), '2回押してもつながらない');
+      assert.ok(!(await desktop.isVisible('#panel.is-open')), '紙が開く');
+      await desktop.waitForTimeout(600);
+      await desktop.locator('.pool[data-node-id=slide]').hover();
+      await desktop.mouse.click(
+        ...(await center('.port.is-out[data-port=slide]')),
+      );
+      await desktop.waitForSelector('.is-wiring');
+      assert.ok(
+        await desktop
+          .locator('.pool[data-node-id=book]')
+          .evaluate((e) => e.classList.contains('is-unfit')),
+        '輪になる相手が選べる',
+      );
+      await desktop.mouse.click(...(await center('.pool[data-node-id=book]')));
+      assert.ok(!(await hasLink('slide', 'book')));
+
+      // 先をつかんで、空いた所へ捨てる
+      const reply = desktop.locator('.pool', {hasText: '予約の返事'});
+      const id = await reply.getAttribute('data-node-id');
+      const joined = (await read()).links.find((l) => l.to === id).from;
+      await desktop.waitForTimeout(500);
+      await reply.hover();
+      const [x, y] = await center(`.port.is-in[data-port="${id}"]`);
+      const board = await desktop.locator('#board').boundingBox();
+      await desktop.mouse.move(x, y);
+      await desktop.mouse.down();
+      await desktop.mouse.move(board.x + 60, board.y + board.height - 60, {
+        steps: 12,
+      });
+      await desktop.mouse.up();
+      await until(async () => !(await hasLink(joined, id)), '捨てても外れない');
+      await desktop.click('#toast button');
+      await until(() => hasLink(joined, id), '戻らない');
+    },
+  );
   await check(
     'キーボードで選べる。動きを減らす設定でも、結果が出る',
     async () => {

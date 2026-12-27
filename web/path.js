@@ -7,9 +7,6 @@ import * as core from './core.js';
 
 /** 同じ所から来て同じ所へ行く項目を、いくつまで並べるか。残りは1つにまとめる。 */
 const SHOWN_ALIKE = 3;
-const ROW_GAP = 46;
-const COLUMN_GAP = 14;
-const LANE_WIDTH = 14;
 /**
  * @typedef {{
  *   id: string,
@@ -18,7 +15,7 @@ const LANE_WIDTH = 14;
  *   status: string,
  *   isGoal: boolean,
  * }} Stop 道すじの1つの点。more は、1つにまとめた項目。
- * @typedef {{from: string, to: string, when: string, isMain: boolean}} Step
+ * @typedef {{from: string, to: string, when: string}} Step
  * @typedef {{stops: !Map<string, !Stop>, steps: !Array<!Step>, done: number}} Path
  */
 /**
@@ -158,10 +155,9 @@ export function buildPath(state, view, roots, opened = new Set()) {
     ]),
   );
   raw = foldAlike(state, view, stops, raw, opened);
-  const main = findLongest([...stops.keys()], raw);
   return {
     stops,
-    steps: raw.map((e) => ({...e, isMain: main.has(`${e.from}|${e.to}`)})),
+    steps: raw,
     done: all.filter(
       (n) =>
         n.done &&
@@ -285,144 +281,6 @@ function foldAlike(state, view, stops, edges, opened) {
 const hasKids = (state, stop) =>
   core.getChildren(state, stop.id).some((n) => isOnPath(state, n));
 /**
- * 残りの段がいちばん多い道を選ぶ。かかる日数は記録にないので、段の数で比べる。
- * @param {!Array<string>} ids
- * @param {!Array<*>} edges
- * @return {!Set<string>} 「元|先」の集まり。
- */
-function findLongest(ids, edges) {
-  const next = Map.groupBy(edges, (e) => e.from);
-  const depth = new Map();
-  const measure = (id) => {
-    if (!depth.has(id)) {
-      depth.set(
-        id,
-        Math.max(0, ...(next.get(id) ?? []).map((e) => measure(e.to) + 1)),
-      );
-    }
-    return depth.get(id);
-  };
-  let current = ids.toSorted((a, b) => measure(b) - measure(a))[0];
-  const out = new Set();
-  while (next.has(current)) {
-    const step = next
-      .get(current)
-      .toSorted((a, b) => measure(b.to) - measure(a.to))[0];
-    out.add(`${current}|${step.to}`);
-    current = step.to;
-  }
-  // 1段だけの道を太くしても、選んだ意味がない
-  return out.size > 1 ? out : new Set();
-}
-/**
- * ある点の、前と先を全部集める。
- * @param {!Path} path
- * @param {string} id
- * @return {!Set<string>}
- */
-export function traceStop(path, id) {
-  const out = new Set([id]);
-  const walk = (at, side, other) => {
-    for (const e of path.steps) {
-      if (e[side] === at && !out.has(e[other])) {
-        out.add(e[other]);
-        walk(e[other], side, other);
-      }
-    }
-  };
-  walk(id, 'from', 'to');
-  walk(id, 'to', 'from');
-  return out;
-}
-/**
- * 点の置き場所と、線の形を決める。横幅に必ず収め、縦にだけ伸ばす。
- * @param {!Path} path
- * @param {number} width
- * @param {function(!Stop, number): number} measure 点と幅から、高さを返す。
- * @return {{
- *   spots: !Map<string, {x: number, y: number, w: number, h: number}>,
- *   lines: !Array<*>,
- *   height: number,
- *   crossings: number,
- * }}
- */
-export function layoutPath(path, width, measure) {
-  const columns = Math.max(2, Math.min(4, Math.floor(width / 230)));
-  const rowOf = assignRows(path, columns);
-  const last = Math.max(0, ...rowOf.values());
-  // 段をまたぐ線は、行き先が同じなら1本の通り道にまとめる
-  /** @type {!Array<!Array<string>>} */
-  const rows = Array.from({length: last + 1}, () => []);
-  for (const [id, row] of rowOf) {
-    rows[row].push(id);
-  }
-  const links = new Set();
-  const chains = path.steps.map((step) => {
-    const chain = [step.from];
-    for (let r = rowOf.get(step.from) + 1; r < rowOf.get(step.to); r++) {
-      const lane = `lane:${r}:${step.to}`;
-      if (!rows[r].includes(lane)) {
-        rows[r].push(lane);
-      }
-      chain.push(lane);
-    }
-    chain.push(step.to);
-    chain.slice(1).forEach((to, i) => links.add(`${chain[i]}\n${to}`));
-    return {step, chain};
-  });
-  const pairs = [...links].map((x) => x.split('\n'));
-  const crossings = orderRows(rows, pairs);
-  const spots = placeRows(path, rows, pairs, width, columns, measure);
-  const lines = [];
-  const drawn = new Set();
-  for (const {step, chain} of chains) {
-    chain.slice(1).forEach((to, index) => {
-      const from = chain[index];
-      const key = `${from}\n${to}`;
-      const isMain = chains.some(
-        (c) =>
-          c.step.isMain &&
-          c.chain.some((x, k) => x === from && c.chain[k + 1] === to),
-      );
-      const isEnd = index === chain.length - 2;
-      if (drawn.has(key) && !step.when) {
-        return;
-      }
-      drawn.add(key);
-      const source = spots.get(from);
-      const target = spots.get(to);
-      const [startX, endX] = findPorts(source, target);
-      const endY = target.y - (isEnd ? 9 : 0);
-      lines.push({
-        step: {...step, isMain},
-        from,
-        to,
-        isEnd,
-        d: drawRibbon(
-          startX,
-          source.y + source.h,
-          endX,
-          endY,
-          index ? 4 : isMain ? 13 : 9,
-          isMain ? 5 : 4,
-        ),
-        passing: index ? `M${startX} ${source.y}V${source.y + source.h}` : '',
-        tipX: endX,
-        tipY: target.y - 1,
-        labelX: endX,
-        labelY: endY - 14,
-      });
-    });
-  }
-  const bottom = Math.max(0, ...[...spots.values()].map((s) => s.y + s.h));
-  return {
-    spots,
-    lines,
-    height: bottom,
-    crossings,
-  };
-}
-/**
  * その先へ進まないゴールを、どの用事よりも下の段へ送る。
  * @param {!Map<string, number>} depth 番号ごとの段。書き換える。
  * @param {!Map<string, !Stop>} stops
@@ -439,54 +297,6 @@ export function sinkGoals(depth, stops) {
   for (const id of ids.filter(isEnd)) {
     depth.set(id, Math.max(bottom, depth.get(id)));
   }
-}
-/**
- * 何段目に置くかを決める。今、手を付けられるものを上にそろえ、行き先を一番下にする。
- * 1段に入る数を限り、入らない分は次の段へ送る。
- * @param {!Path} path
- * @param {number} columns
- * @return {!Map<string, number>}
- */
-function assignRows(path, columns) {
-  const before = Map.groupBy(path.steps, (e) => e.to);
-  const after = Map.groupBy(path.steps, (e) => e.from);
-  const depth = new Map();
-  const measure = (id) => {
-    if (!depth.has(id)) {
-      depth.set(
-        id,
-        Math.max(-1, ...(before.get(id) ?? []).map((e) => measure(e.from))) + 1,
-      );
-    }
-    return depth.get(id);
-  };
-  [...path.stops.keys()].forEach(measure);
-  sinkGoals(depth, path.stops);
-  const rowOf = new Map();
-  let row = 0;
-  const deepest = Math.max(0, ...depth.values());
-  for (let level = 0; level <= deepest; level++) {
-    const here = [...path.stops.values()].filter(
-      (s) => depth.get(s.id) === level,
-    );
-    // 行き先が同じものを隣に置く。手を付ける順に、近い先へ進むものを後の段にして線を短くする
-    const nearest = (s) =>
-      Math.min(99, ...(after.get(s.id) ?? []).map((e) => depth.get(e.to)));
-    here.sort(
-      (a, b) =>
-        +a.isGoal - +b.isGoal ||
-        nearest(b) - nearest(a) ||
-        (after.get(a.id)?.[0].to ?? '').localeCompare(
-          after.get(b.id)?.[0].to ?? '',
-        ) ||
-        +!!a.more.length - +!!b.more.length,
-    );
-    for (let i = 0; i < here.length; i += columns) {
-      here.slice(i, i + columns).forEach((s) => rowOf.set(s.id, row));
-      row++;
-    }
-  }
-  return rowOf;
 }
 /**
  * 線の交差が少なくなるように、段の中の並びを決める。
@@ -541,183 +351,4 @@ export function orderRows(rows, pairs) {
     rows[i] = r;
   });
   return fewest;
-}
-/**
- * 段ごとに、横の位置と高さを決める。前後の点の真上か真下に寄せて、道をまっすぐにする。
- * @param {!Path} path
- * @param {!Array<!Array<string>>} rows
- * @param {!Array<!Array<string>>} pairs
- * @param {number} width
- * @param {number} columns
- * @param {function(!Stop, number): number} measure
- * @return {!Map<string, {x: number, y: number, w: number, h: number}>}
- */
-function placeRows(path, rows, pairs, width, columns, measure) {
-  const spots = new Map();
-  const isLane = (id) => !path.stops.has(id);
-  for (const row of rows) {
-    const lanes = row.filter(isLane).length;
-    const cards = row.length - lanes;
-    const room = width - lanes * LANE_WIDTH - (row.length - 1) * COLUMN_GAP;
-    const cardWidth = Math.min(260, room / Math.max(1, cards));
-    let x = 0;
-    for (const id of row) {
-      const isWide = path.stops.get(id)?.isGoal;
-      const own = isLane(id)
-        ? LANE_WIDTH
-        : isWide
-          ? Math.min(420, room / cards)
-          : cardWidth;
-      spots.set(id, {x, y: 0, w: own, h: 0});
-      x += own + COLUMN_GAP;
-    }
-    const spare = (width - x + COLUMN_GAP) / 2;
-    row.forEach((id) => (spots.get(id).x += spare));
-  }
-  for (let turn = 0; turn < 8; turn++) {
-    const order = turn % 2 ? rows : rows.toReversed();
-    for (const row of order) {
-      const wanted = row.map((id) => {
-        const near = pairs.flatMap(([a, b]) =>
-          a === id ? [b] : b === id ? [a] : [],
-        );
-        const spot = spots.get(id);
-        return near.length
-          ? near.reduce((t, k) => t + spots.get(k).x + spots.get(k).w / 2, 0) /
-              near.length -
-              spot.w / 2
-          : spot.x;
-      });
-      // 重ならない所まで左から押し、はみ出す分を右から戻す
-      let edge = 0;
-      row.forEach((id, i) => {
-        const spot = spots.get(id);
-        spot.x = Math.max(edge, wanted[i]);
-        edge = spot.x + spot.w + COLUMN_GAP;
-      });
-      edge = width;
-      row.toReversed().forEach((id) => {
-        const spot = spots.get(id);
-        spot.x = Math.min(spot.x, edge - spot.w);
-        edge = spot.x - COLUMN_GAP;
-      });
-    }
-  }
-  // いちばん長い道の札は、空いている限り同じ縦の線にそろえる
-  const onMain = new Set(
-    path.steps.filter((e) => e.isMain).flatMap((e) => [e.from, e.to]),
-  );
-  const middles = [...onMain].map(
-    (id) => spots.get(id).x + spots.get(id).w / 2,
-  );
-  for (const row of rows) {
-    row.forEach((id, place) => {
-      if (!onMain.has(id)) {
-        return;
-      }
-      const spot = spots.get(id);
-      const before = spots.get(row[place - 1]);
-      const after = spots.get(row[place + 1]);
-      const low = before ? before.x + before.w + COLUMN_GAP : 0;
-      const high = (after ? after.x - COLUMN_GAP : width) - spot.w;
-      spot.x = Math.max(low, Math.min(high, Math.min(...middles) - spot.w / 2));
-    });
-  }
-  // 同じ行き先へ向かう通り道は、間が空いている限り同じ縦の線にそろえる
-  const runs = Map.groupBy(
-    rows.flatMap((row) =>
-      row.filter(isLane).map((id) => ({id, row, place: row.indexOf(id)})),
-    ),
-    (lane) => lane.id.split(':').slice(2).join(':'),
-  );
-  for (const run of runs.values()) {
-    const low = Math.max(
-      0,
-      ...run.map(({row, place}) => {
-        const near = spots.get(row[place - 1]);
-        return near ? near.x + near.w + COLUMN_GAP / 2 : 0;
-      }),
-    );
-    const high = Math.min(
-      width - LANE_WIDTH,
-      ...run.map(({row, place}) => {
-        const near = spots.get(row[place + 1]);
-        return near ? near.x - LANE_WIDTH - COLUMN_GAP / 2 : width;
-      }),
-    );
-    if (low <= high) {
-      const middle =
-        run.reduce((sum, {id}) => sum + spots.get(id).x, 0) / run.length;
-      run.forEach(({id}) => {
-        spots.get(id).x = Math.max(low, Math.min(high, middle));
-      });
-    }
-  }
-  // 見出しの左端とそろえる
-  const edge = Math.min(...[...spots.values()].map((spot) => spot.x));
-  spots.forEach((spot) => {
-    spot.x -= edge;
-  });
-  let y = 0;
-  for (const row of rows) {
-    const tall = Math.max(
-      ...row.map((id) =>
-        isLane(id) ? 0 : measure(path.stops.get(id), spots.get(id).w),
-      ),
-    );
-    for (const id of row) {
-      Object.assign(spots.get(id), {y, h: tall});
-    }
-    y += tall + ROW_GAP;
-  }
-  return spots;
-}
-/**
- * 線を出し入れする横の位置。札の端子は真ん中にあるので、線もそこへそろえる。
- * @param {*} upper
- * @param {*} lower
- * @return {!Array<number>} 出る位置と、入る位置。
- */
-const findPorts = (upper, lower) => [
-  upper.x + upper.w / 2,
-  lower.x + lower.w / 2,
-];
-/**
- * 元が太く、先が細い線を描く。太さだけでも向きが分かる。
- * 曲がる所で痩せないように、線の向きに直角な幅を取る。
- * @param {number} startX
- * @param {number} startY
- * @param {number} endX
- * @param {number} endY
- * @param {number} startWidth
- * @param {number} endWidth
- * @return {string}
- */
-function drawRibbon(startX, startY, endX, endY, startWidth, endWidth) {
-  const middle = (startY + endY) / 2;
-  const left = [];
-  const right = [];
-  const count = startX === endX ? 1 : 16;
-  for (let index = 0; index <= count; index++) {
-    const along = index / count;
-    const before = 1 - along;
-    const x =
-      startX * (before ** 3 + 3 * before * before * along) +
-      endX * (3 * before * along * along + along ** 3);
-    const y =
-      startY * before ** 3 +
-      3 * middle * (before * before * along + before * along * along) +
-      endY * along ** 3;
-    const slopeX = 6 * before * along * (endX - startX);
-    const slopeY =
-      3 * before * before * (middle - startY) +
-        3 * along * along * (endY - middle) || 1;
-    const half =
-      (startWidth * before + endWidth * along) / 2 / Math.hypot(slopeX, slopeY);
-    const point = (side) =>
-      `${(x + side * slopeY * half).toFixed(1)} ${(y - side * slopeX * half).toFixed(1)}`;
-    left.push(point(-1));
-    right.unshift(point(1));
-  }
-  return `M${[...left, ...right].join('L')}Z`;
 }

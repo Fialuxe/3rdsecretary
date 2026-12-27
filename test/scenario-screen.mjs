@@ -4,7 +4,7 @@ import {createRequire} from 'node:module';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import * as core from '../web/core.js';
-import {openView, startServer} from './boot.mjs';
+import {startServer} from './boot.mjs';
 const {chromium} = createRequire(import.meta.url)('playwright');
 const shots = process.env.SHOTS;
 const {at: baseUrl, KEY, stop} = await startServer(8796);
@@ -31,9 +31,6 @@ try {
   const page = await context.newPage();
   page.setDefaultTimeout(4000);
   page.on('pageerror', (e) => errors.push(e.message));
-  const cdp = await context.newCDPSession(page);
-  const touch = (type, ...touchPoints) =>
-    cdp.send('Input.dispatchTouchEvent', {type, touchPoints});
   const saved = async () =>
     core.buildState(
       (
@@ -74,43 +71,12 @@ try {
     await page.click(`#found .item-row >> text=${title}`);
     await page.waitForSelector('#panel.is-open');
   };
-  const goBoard = async (mode, level) => {
-    await close();
-    if (mode === 'people') {
-      await page.click('[data-tab=people]');
-    } else {
-      await openView(page, mode);
-    }
-    if (level) {
-      await page.click(`.levels >> text=${level}`);
-    }
-  };
   const centerOf = async (selector) => {
     let box = null;
     for (let turn = 0; !box && turn < 9; turn++) {
       box = await page.locator(selector).first().boundingBox();
     }
     return {x: box.x + box.width / 2, y: box.y + box.height / 2};
-  };
-  const carry = async (from, to) => {
-    await touch('touchStart', from);
-    await page.waitForSelector('.is-dragging');
-    await touch('touchMove', {x: (from.x + to.x) / 2, y: (from.y + to.y) / 2});
-    await touch('touchMove', to);
-    await touch('touchEnd');
-    await page.waitForTimeout(100);
-  };
-  const pinch = async (from, to) => {
-    const fingers = (gap) => [
-      {x: 180 - gap, y: 360, id: 0},
-      {x: 180 + gap, y: 360, id: 1},
-    ];
-    await touch('touchStart', ...fingers(from));
-    for (let step = 1; step <= 6; step++) {
-      await touch('touchMove', ...fingers(from + ((to - from) * step) / 6));
-    }
-    await touch('touchEnd');
-    await page.waitForTimeout(120);
   };
   const snap = async (name) => {
     if (shots) {
@@ -183,7 +149,8 @@ try {
         {what: 'make', title: '予定の返事', kind: 'wait', who: '甲'},
       ]);
       await page.reload({waitUntil: 'domcontentloaded'});
-      await goBoard('people');
+      await close();
+      await page.click('nav [data-tab=people]');
       await until(
         async () => (await page.locator('.person').count()) > 3,
         '人が出ない',
@@ -597,207 +564,6 @@ try {
       await page.waitForSelector('#page .ask-entry >> text=1件');
     },
   );
-  await check(
-    '全体を見る: 締切、次にやること、項目と、つまむと1段ずつ寄る。文字は縮まない',
-    async () => {
-      await openItem('保険の更新');
-      await goBoard('free', '締切');
-      const level = () => page.evaluate(() => document.body.dataset.level);
-      const smallest = () =>
-        page.evaluate(() => {
-          const scale = new DOMMatrix(
-            getComputedStyle(document.querySelector('#world')).transform,
-          ).a;
-          return Math.min(
-            ...[...document.querySelectorAll('#world :is(b, small, span)')]
-              .filter((e) => e.textContent.trim() && e.offsetParent)
-              .map((e) => parseFloat(getComputedStyle(e).fontSize) * scale),
-          );
-        });
-      await snap('s-far');
-      assert.ok((await smallest()) >= 12);
-      await pinch(50, 130);
-      assert.equal(await level(), 'middle');
-      await snap('s-middle');
-      assert.ok((await smallest()) >= 12);
-      await pinch(50, 130);
-      assert.equal(await level(), 'near');
-      await pinch(130, 40);
-      assert.equal(await level(), 'middle');
-      await pinch(130, 40);
-      assert.equal(await level(), 'far');
-    },
-  );
-  await check(
-    '中断: 中へ入って画面を閉じても、同じ場所に戻る。上の名前を押すと親へ戻れる',
-    async () => {
-      await goBoard('free', '項目');
-      if (await page.isVisible('.way')) {
-        await page.click('.way >> text=全体');
-        await page.click('.levels >> text=項目');
-      }
-      await page.locator('.node:has-text("保険の更新") .enter').click();
-      await page.waitForSelector('.node >> text=保険を比べる');
-      assert.match(await page.innerText('.way'), /全体[\s\S]*保険の更新/);
-      await snap('s-inside');
-      await page.waitForTimeout(250);
-      await page.reload({waitUntil: 'domcontentloaded'});
-      await page.waitForSelector('.node >> text=保険を比べる');
-      assert.match(await page.innerText('.way'), /保険の更新/);
-      const other = await context.newPage();
-      await other.goto(baseUrl, {waitUntil: 'domcontentloaded'});
-      await openView(other, 'free');
-      await other.waitForSelector('.node >> text=保険を比べる');
-      await other.close();
-    },
-  );
-  await check(
-    '並べ替え: 上の名前に重ねると外に出る。別の項目に重ねると中に入る。どちらも戻せる',
-    async () => {
-      const outer = (await find('保険の更新')).id;
-      const inner = await find('書類を探す');
-      await carry(
-        await centerOf(`.node[data-node-id="${inner.id}"]`),
-        await centerOf('.way [data-drop=""]'),
-      );
-      await until(
-        async () => (await find('書類を探す')).in === null,
-        '外に出ない',
-      );
-      await page.click('#toast button');
-      await until(
-        async () => (await find('書類を探す')).in === outer,
-        '戻らない',
-      );
-      const target = await find('保険を比べる');
-      await carry(
-        await centerOf(`.node[data-node-id="${inner.id}"]`),
-        await centerOf(`.node[data-node-id="${target.id}"]`),
-      );
-      await until(
-        async () => (await find('書類を探す')).in === target.id,
-        '中に入らない',
-      );
-      await page.click('#toast button');
-      await until(
-        async () => (await find('書類を探す')).in === outer,
-        '戻らない',
-      );
-    },
-  );
-  const wirePull = async (from, to, name) => {
-    await touch('touchStart', from);
-    for (let step = 1; step <= 5; step++) {
-      await touch('touchMove', {
-        x: from.x + ((to.x - from.x) * step) / 5,
-        y: from.y + ((to.y - from.y) * step) / 5,
-      });
-    }
-    if (name) {
-      await snap(name);
-    }
-    await touch('touchEnd');
-    await page.waitForTimeout(100);
-  };
-  const port = (id, side) =>
-    centerOf(`.port.is-${side}[data-port="${id}"]:visible`);
-  const card = (id) => centerOf(`[data-wire-card="${id}"]:visible`);
-  const hasLink = async (from, to) =>
-    (await saved()).links.some((l) => l.from === from && l.to === to);
-  for (const mode of ['free', 'path']) {
-    await check(
-      `線でつなぐ（${mode === 'free' ? '全体' : '順番'}）: 端子から引くとつながり、何もない所で離すと次の札ができ、先をつかんで捨てると外れる。引かずに2回押してもよい`,
-      async () => {
-        const words = [`布${mode}を切る`, `布${mode}を縫う`, `服${mode}を着る`];
-        await addLine(`服${mode}を作る`);
-        await exists(`服${mode}を作る`);
-        const whole = await find(`服${mode}を作る`);
-        await change(
-          words.map((title) => ({what: 'make', title, in: whole.id})),
-        );
-        await page.reload({waitUntil: 'domcontentloaded'});
-        await openItem(`服${mode}を作る`);
-        await page.click('#panel-body [data-action=enter]');
-        await close();
-        const [cut, sew, wear] = await Promise.all(
-          words.map(async (title) => (await find(title)).id),
-        );
-        if (mode === 'path') {
-          await goBoard('path');
-          await page.click(`[data-goal="${whole.id}"]`).catch(() => {});
-        }
-        await page.waitForSelector(`[data-wire-card="${cut}"]:visible`);
-        await snap(`w-${mode}-0`);
-        // 札の真ん中を狙わず、縁の近くで離しても吸い付く
-        await wirePull(await port(cut, 'out'), await card(sew), `w-${mode}-1`);
-        await until(() => hasLink(cut, sew), 'つながらない');
-        await snap(`w-${mode}-2`);
-
-        // 押して、押す
-        const tapAt = await port(sew, 'out');
-        await page.touchscreen.tap(tapAt.x, tapAt.y);
-        await page.waitForSelector('.is-wiring');
-        assert.ok(
-          await page
-            .locator(`[data-wire-card="${cut}"]:visible`)
-            .evaluate((e) => e.classList.contains('is-unfit')),
-          '輪になる相手が選べる',
-        );
-        const next = await card(wear);
-        await page.touchscreen.tap(next.x, next.y);
-        await until(() => hasLink(sew, wear), '2回押してもつながらない');
-        assert.ok(
-          !(await page.isVisible('#panel.is-open')),
-          '詳しい画面が開く',
-        );
-
-        // 先をつかんで、空いた所へ捨てる
-        const board = await page.locator('main').boundingBox();
-        const empty = {x: 14, y: board.y + board.height - 60};
-        await wirePull(await port(wear, 'in'), empty);
-        await until(async () => !(await hasLink(sew, wear)), '外れない');
-        await page.click('#toast button');
-        await until(() => hasLink(sew, wear), '戻らない');
-
-        // 何もない所で離すと、つながった札ができる
-        await page.waitForTimeout(150);
-        await wirePull(await port(sew, 'out'), empty);
-        await page.waitForSelector('#sprout:not([hidden])');
-        await page.keyboard.type(`服${mode}を写す`);
-        await snap(`w-${mode}-3`);
-        await page.keyboard.press('Enter');
-        await exists(`服${mode}を写す`);
-        const made = await find(`服${mode}を写す`);
-        assert.equal(made.in, whole.id);
-        assert.ok(await hasLink(sew, made.id));
-        const {y} = await card(made.id);
-        assert.ok(
-          y > board.y && y < board.y + board.height,
-          '作った札が見えない',
-        );
-        const ports = await page.locator('.port:visible').evaluateAll((all) =>
-          all.map((e) => {
-            const box = e.getBoundingClientRect();
-            return [box.x + box.width / 2, box.y + box.height / 2];
-          }),
-        );
-        assert.ok(
-          ports.every(([x, top], index) =>
-            ports
-              .slice(index + 1)
-              .every(([left, low]) => Math.hypot(x - left, top - low) > 20),
-          ),
-          '端子が重なる',
-        );
-        await snap(`w-${mode}-4`);
-        await page.click('#toast button');
-        await until(
-          async () => !(await find(`服${mode}を写す`)),
-          '1回で戻らない',
-        );
-      },
-    );
-  }
   await check(
     '戻す: 何をいつしたかが、どの画面でも同じ所に出ていて、カードを覆わない。続けて戻せる',
     async () => {

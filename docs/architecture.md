@@ -59,12 +59,11 @@ The app draws from its local copy first, then asks the server only for newer eve
 | `web/app.js`, `web/welcome.js` | Screens, and the first-run guide |
 | `web/care.js` | Personal notes for low days |
 | `web/people.js` | People as places: which person each task sits near, and which spellings are the same person |
-| `web/overview.js` | The whole map: deadline ridges, next steps per project |
 | `web/quick.js` | Reads a due date and a person from one typed line |
-| `web/wire.js` | Pulling wires between card ports: connect, sprout, cut |
+| `web/wire.js` | Pulling water between pools: connect, add, cut |
 | `web/river.js` | Waterway: pools, channels and gates derived from the state |
 | `web/water.js` | Waterway: water surface (WebGL), gates, names |
-| `web/path.js` | Directed graph from now to the goal: model and layout |
+| `web/path.js` | Which steps lead to which goal, and their order from top to bottom |
 | `web/remote.js`, `web/sw.js` | Sync, the offline queue, and opening offline |
 | `worker/index.js` | Routes and storage |
 | `worker/muse.js`, `worker/about.js` | The MCP tools, and what the assistant is told about them |

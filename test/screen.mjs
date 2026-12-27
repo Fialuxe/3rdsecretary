@@ -4,7 +4,7 @@ import {createRequire} from 'node:module';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import * as core from '../web/core.js';
-import {openView, startServer} from './boot.mjs';
+import {startServer} from './boot.mjs';
 const {chromium, devices} = createRequire(import.meta.url)('playwright');
 const shots = process.env.SHOTS;
 const {at: baseUrl, KEY, stop} = await startServer(8788);
@@ -16,10 +16,6 @@ const api = async (p) =>
       headers: {authorization: `Bearer ${KEY}`},
     })
   ).json();
-const openFreeMap = async (target) => {
-  await openView(target, 'free');
-  await target.click('.levels >> text=項目');
-};
 const check = async (name, fn) => {
   try {
     await fn();
@@ -67,17 +63,17 @@ try {
     }
     return {x: b.x + b.width / 2, y: b.y + b.height / 2};
   };
-  const pull = async (from, to, hold = 0) => {
-    await sendTouch('touchStart', from);
-    await wait(hold);
-    for (let i = 1; i <= 6; i++) {
-      await sendTouch('touchMove', {
-        x: from.x + ((to.x - from.x) * i) / 6,
-        y: from.y + ((to.y - from.y) * i) / 6,
-      });
-    }
-    await sendTouch('touchEnd');
-    await wait(100);
+  // 名前で探した一覧に、その項目が出ているか
+  const isFound = async (title) => {
+    await page.fill('#find', title);
+    const text = await page.textContent('#found');
+    await page.fill('#find', '');
+    return text.includes(title);
+  };
+  const openItem = async (title) => {
+    await page.fill('#find', title);
+    await page.click(`#found .item-row >> text=${title}`);
+    await page.waitForSelector('#panel.is-open');
   };
   const until = async (f, what) => {
     for (let i = 0; i < 30; i++) {
@@ -185,7 +181,7 @@ try {
         '打ち消せない',
       );
       await page.reload({waitUntil: 'domcontentloaded'});
-      await openFreeMap(page);
+      await page.click('nav [data-tab=people]');
     },
   );
   await check('ダブルタップした場所に項目が生え、名前を書ける', async () => {
@@ -217,34 +213,38 @@ try {
     );
   });
   await check(
-    '丸から線を引くと順番、線に条件、長押しで重ねると中に入る',
+    '次にやることを選ぶと順番になり、後からでも条件を書ける。入れ先も選べて、外に出せる',
     async () => {
-      const id = (await saved()).nodes.find((n) => n.title === '一つ目').id;
-      await pull(
-        await spot(`.port.is-out[data-port="${id}"]`),
-        await spot('.node', '二つ目'),
-      );
-      await page.click('#toast button');
+      const find = async (title) =>
+        (await saved()).nodes.find((n) => n.title === title);
+      const first = await find('一つ目');
+      const second = await find('二つ目');
+      await openItem('一つ目');
+      await page.click('details[data-fold=edit] summary');
+      await page.selectOption('#item-next', {label: '二つ目'});
+      await page.click(`[data-action="link:${first.id}|${second.id}"]`);
       await page.click('[data-action="condition:続ける"]');
       await until(
         async () => (await saved()).links[0]?.when === '続ける',
         '条件がない',
       );
       await page.click('#panel-close');
-      await wait(400);
-      await pull(
-        await spot('.node', '三つ目'),
-        await spot('.node', '二つ目'),
-        450,
+      await openItem('三つ目');
+      const choose = () => page.selectOption('#item-parent', {label: '二つ目'});
+      await choose();
+      await until(
+        async () => (await find('三つ目')).in === second.id,
+        '中に入らない',
       );
-      await until(async () => {
-        const s = await saved();
-        return (
-          s.nodes.find((n) => n.title === '三つ目').in ===
-          s.nodes.find((n) => n.title === '二つ目').id
-        );
-      }, '中に入らない');
-      await snap(page, 'map');
+      await page.click('details[data-fold=more] summary');
+      await page.click('[data-action=outside]');
+      await until(async () => (await find('三つ目')).in === null, '外に出ない');
+      await choose();
+      await until(
+        async () => (await find('三つ目')).in === second.id,
+        'もう一度入らない',
+      );
+      await page.click('#panel-close');
     },
   );
   const client = new Client({name: 't', version: '1'});
@@ -284,11 +284,9 @@ try {
         await page.evaluate(() =>
           document.dispatchEvent(new Event('visibilitychange')),
         );
-        return /12\/28まで/.test(await page.textContent('#world'));
+        return /12\/28/.test(await page.textContent('#world'));
       }, '届かない');
-      const spotPoint = await spot('.node', '一つ目');
-      await tap(spotPoint.x, spotPoint.y);
-      await wait(100);
+      await openItem('一つ目');
       const text = await page.textContent('#panel-body');
       assert.match(text, /締切を12\/28にした/);
       assert.match(text, /メール[\s\S]*試験のメール「日程」/);
@@ -308,7 +306,7 @@ try {
     'つながらない間に置いたものは、つながったら送られ、開き直しても残る',
     async () => {
       await page.context().setOffline(true);
-      await twice(300, 195);
+      await page.click('#add-button');
       await page.keyboard.type('圏外で置いた');
       await page.keyboard.press('Enter');
       await until(
@@ -327,8 +325,6 @@ try {
       await page.reload({waitUntil: 'domcontentloaded'});
       await page.click('[data-tab=todo]');
       await page.waitForSelector('#page .item-row >> text=圏外で置いた');
-      await openFreeMap(page);
-      await page.waitForSelector('.node >> text=圏外で置いた');
     },
   );
   await check(
@@ -351,7 +347,7 @@ try {
         await page.evaluate(() =>
           document.dispatchEvent(new Event('visibilitychange')),
         );
-        return /休憩/.test(await page.textContent('#world'));
+        return isFound('休憩');
       }, '届かない');
       await page.click('[data-tab=plan]');
       assert.match(
@@ -387,7 +383,7 @@ try {
         await until(async () => (await saved()).seq > s.seq, '戻らない');
       }
       await page.reload({waitUntil: 'domcontentloaded'});
-      await openFreeMap(page);
+      await page.click('nav [data-tab=people]');
       await page.waitForSelector('.node');
     },
   );
@@ -407,7 +403,7 @@ try {
         await page.evaluate(() =>
           document.dispatchEvent(new Event('visibilitychange')),
         );
-        return /遠い締切/.test(await page.textContent('#world'));
+        return isFound('遠い締切');
       }, '届かない');
       await page.click('[data-tab=todo]');
       assert.ok(
@@ -450,22 +446,14 @@ try {
       await page.click('#toast button');
       await until(async () => (await saved()).seq > state.seq, '戻らない');
       await page.click('#panel-close');
-      await openFreeMap(page);
+      await page.click('nav [data-tab=people]');
     },
   );
   await check(
     '項目を開いた時、何に効くか分からない「別の日に起きたなら」の日付欄が出ない。終わったは今日で積まれる',
     async () => {
       const id = (await saved()).nodes.find((n) => n.title === '動画').id;
-      await page.evaluate(
-        (i) =>
-          document
-            .querySelector(`.node[data-node-id="${i}"]`)
-            .dispatchEvent(
-              new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}),
-            ),
-        id,
-      );
+      await openItem('動画');
       await page.waitForSelector('[data-action=done]');
       assert.ok(!/別の日に起きた/.test(await page.textContent('#panel-body')));
       await page.click('[data-action=done]');
@@ -494,16 +482,8 @@ try {
         },
       ]);
       await page.reload({waitUntil: 'domcontentloaded'});
-      await openFreeMap(page);
-      await page.evaluate(
-        (i) =>
-          document
-            .querySelector(`.node[data-node-id="${i}"]`)
-            .dispatchEvent(
-              new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}),
-            ),
-        node.id,
-      );
+      await page.click('nav [data-tab=people]');
+      await openItem('動画');
       await page.waitForSelector('.background');
       await page.click('text=背景を足す');
       await page.fill('#why-text', 'マイクが届いた');
@@ -544,15 +524,7 @@ try {
     async () => {
       const id = (await saved()).nodes.find((n) => n.title === '動画').id;
       const show = async () => {
-        await page.evaluate(
-          (i) =>
-            document
-              .querySelector(`.node[data-node-id="${i}"]`)
-              .dispatchEvent(
-                new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}),
-              ),
-          id,
-        );
+        await openItem('動画');
         await page.waitForSelector('#item-note');
       };
       await show();
@@ -566,7 +538,7 @@ try {
         '残らない',
       );
       await page.reload({waitUntil: 'domcontentloaded'});
-      await openFreeMap(page);
+      await page.click('nav [data-tab=people]');
       await page.waitForSelector('.node');
       await show();
       assert.equal(
@@ -627,7 +599,8 @@ try {
       await snap(desktop, 'wide');
       await desktop.click('[data-tab=plan]');
       await snap(desktop, 'wide-plan');
-      await openFreeMap(desktop);
+      await desktop.click('nav [data-tab=people]');
+      await desktop.waitForTimeout(500);
       await desktop.waitForSelector('.node');
       const cam = () =>
         desktop.evaluate(
@@ -638,11 +611,12 @@ try {
       await desktop.mouse.move(500, 400);
       await desktop.mouse.wheel(30, 60);
       await until(
-        async () => nums(await cam())[1] === first[1] - 60,
+        async () => Math.abs(nums(await cam())[1] - first[1] + 60) < 0.1,
         '2本指で動かない',
       );
       const second = nums(await cam());
-      assert.deepEqual([second[0], second[2]], [first[0] - 30, first[2]]);
+      assert.ok(Math.abs(second[0] - first[0] + 30) < 0.1);
+      assert.equal(second[2], first[2]);
       await desktop.keyboard.down('Control');
       await desktop.mouse.wheel(0, -40);
       await desktop.keyboard.up('Control');
@@ -773,28 +747,29 @@ try {
     },
   );
   await check(
-    'プロジェクトは、どの段でも同じ3つの欄で見え、中へ1段ずつ入って戻れる',
+    '古い見かたは、設定にも画面にもない。前にそこを見ていた端末でも、川が開く',
     async () => {
-      await openView(page, 'project');
-      await snap(page, 'project');
-      await page.click('.card >> text=学会の発表');
-      assert.deepEqual(
-        await page.locator('.three-columns h3').allTextContents(),
-        ['今日やること', '待っていること'],
-      );
-      await snap(page, 'project1');
-      await page.click('.card >> text=予稿');
-      assert.equal(await page.locator('.three-columns h3').count(), 2);
-      assert.match(
-        await page.textContent('.breadcrumbs'),
-        /プロジェクト›学会の発表/,
-      );
-      await page.click('.breadcrumbs >> text=学会の発表');
-      assert.match(await page.textContent('#page h2'), /学会の発表/);
+      await page.click('#settings-button');
+      assert.doesNotMatch(await page.innerText('#panel-body'), /ほかの見かた/);
+      await page.click('#panel-close');
+      for (const mode of ['free', 'path']) {
+        await page.evaluate((value) => {
+          localStorage.setItem('map-view', JSON.stringify(value));
+          sessionStorage.setItem('tab', 'project');
+        }, mode);
+        await page.reload({waitUntil: 'domcontentloaded'});
+        await page.waitForSelector('.three-columns');
+        await page.click('nav [data-tab=map]');
+        await page.waitForSelector('.pool');
+        assert.equal(
+          await page.evaluate(() => document.body.dataset.map),
+          'river',
+        );
+      }
     },
   );
   await check(
-    '言葉を推測できない時: 押す所は言葉で書かれ、地図には見かたがある。押し間違える時: 縦44px以上',
+    '言葉を推測できない時: 押す所は言葉で書かれ、地図には使い方がある。押し間違える時: 縦44px以上',
     async () => {
       const words = async () =>
         (
@@ -804,12 +779,8 @@ try {
             )
             .allTextContents()
         ).map((t) => t.trim());
-      for (const text of ['todo', 'project', 'plan']) {
-        if (text === 'project') {
-          await openView(page, text);
-        } else {
-          await page.click(`[data-tab=${text}]`);
-        }
+      for (const text of ['todo', 'plan']) {
+        await page.click(`[data-tab=${text}]`);
         assert.ok(!/枠|見る前に/.test(await page.textContent('#page')), text);
         assert.deepEqual(
           await page.evaluate(() =>
@@ -824,17 +795,15 @@ try {
           text,
         );
       }
-      await openFreeMap(page);
+      await page.click('nav [data-tab=people]');
       assert.deepEqual(
         (await words()).sort(),
         [
           '設定',
           '使い方',
           '人',
-          '順番',
           '人を足す',
           '確かめること6件',
-          '全体',
           '今日',
           '予定',
           '川',
@@ -863,26 +832,10 @@ try {
         [true, []],
         '字か、ボタンが重なる',
       );
-      await page.click('.levels >> text=次にやること');
-      await wait(100);
-      await snap(page, 'far');
-      assert.ok(
-        await page.evaluate(() =>
-          [...document.querySelectorAll('.group b, .group span')].every(
-            (e) =>
-              parseFloat(getComputedStyle(e).fontSize) *
-                new DOMMatrix(
-                  getComputedStyle(document.querySelector('#world')).transform,
-                ).a >=
-              9.9,
-          ),
-        ),
-        '読めない',
-      );
       await page.click('#legend-button');
       assert.match(
         await page.textContent('#panel-body'),
-        /線を引いて、次の札.*点線: ほかの人の番/s,
+        /水は、今その用事を持っている人へ.*点線: ほかの人の番/s,
       );
       await snap(page, 'help');
       await page.click('#panel-close');
@@ -1066,23 +1019,19 @@ try {
     },
   );
   await check('戻るボタンは1段ずつ戻り、途中でアプリの外へ出ない', async () => {
-    await openView(phone, 'project');
-    await phone.click('.card >> text=学会の発表');
+    await phone.click('nav [data-tab=map]');
+    await phone.click('[data-tab=plan]');
     await phone.click('#page [data-item]');
     assert.ok(await isPanelOpen());
     const seen = [];
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 2; i++) {
       await phone.goBack();
       await wait(200);
       seen.push(
-        `${await phone.evaluate(() => document.body.dataset.tab)} ${await phone.locator('.three-columns').count()} ${await isPanelOpen()}`,
+        `${await phone.evaluate(() => document.body.dataset.tab)} ${await isPanelOpen()}`,
       );
     }
-    assert.deepEqual(seen, [
-      'project 1 false',
-      'project 0 false',
-      'todo 1 false',
-    ]);
+    assert.deepEqual(seen, ['plan false', 'todo false']);
   });
   await check(
     '今日は無理な時は「明日にする」、始められない時は「中に足す」、思いつきが多い時は「続けて追加」',
@@ -1121,7 +1070,6 @@ try {
   await check(
     'どこにあるか忘れた時は探せる。引っぱらなくても、次にやることと入れ先を選べる',
     async () => {
-      await openView(phone, 'project');
       await phone.fill('#find', '面談');
       await phone.click('#found .item-row');
       await phone.click('details[data-fold=edit] summary');
@@ -1188,29 +1136,17 @@ try {
     },
   );
   await check(
-    '注意が逸れた時: 予定が空でも、今できることが3件あると言う。プロジェクトの札は、中の件数と締切を隠さない',
+    '注意が逸れた時: 予定が空でも、今できることが3件あると言う。入れ物の紙を開けば、中の件数と、それぞれの締切が見える',
     async () => {
       await lost.click('[data-tab=plan]');
       await lost.click('[data-action="span:1"]');
       assert.match(await read(), /なし・今できる 3件/);
-      await openView(lost, 'project');
-      const card = (name) =>
-        lost.innerText(`.card >> text=${name} >> xpath=..`);
-      assert.match(await card('企画'), /中に2件/);
-      assert.match(await card('企画'), /締切なし/);
-      assert.match(await card('片付け'), /紙を捨てる/);
-      await lost.click('.card >> text=企画');
-      assert.match(await read(), /締切なし/);
-    },
-  );
-  await check(
-    '注意が逸れた時: ほかの画面を見て戻っても、見ていたプロジェクトのまま。もう一度押すと一覧に戻る',
-    async () => {
-      await lost.click('[data-tab=todo]');
-      await openView(lost, 'project');
-      assert.equal(await lost.innerText('#page h2'), '企画');
-      await openView(lost, 'project');
-      assert.equal(await lost.innerText('#page h2'), 'プロジェクト');
+      await lost.fill('#find', '片付け');
+      await lost.click('#found .item-row');
+      const paper = await lost.innerText('#panel-body');
+      assert.match(paper, /中 3件/);
+      assert.match(paper, /紙を捨てる[\s\S]*まで/);
+      await lost.click('#panel-close');
     },
   );
   await check(

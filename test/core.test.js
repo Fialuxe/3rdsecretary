@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as core from '../web/core.js';
 import {createCare, isUnusual, linkPhones} from '../web/care.js';
-import {buildPath, layoutPath, listGoals, traceStop} from '../web/path.js';
+import {buildPath, listGoals} from '../web/path.js';
 import {
   CARD,
   PERSON,
@@ -1592,13 +1592,12 @@ test('調子の控え: 2台で書いても新しい方が残り、つながら�
   );
 });
 
-const flat = () => 60;
 const pathOf = (book) => {
   const view = core.buildView(book.s, TEST_DAY);
   const {goals} = listGoals(book.s, view);
   return buildPath(book.s, view, goals[0].roots);
 };
-test('道すじ: 前のものは必ず上の段にあり、分かりきった線は引かず、終わったものは消える', () => {
+test('道すじ: 分かりきった線は引かず、終わったものは消える', () => {
   const book = createBook(
     [
       ['goal'],
@@ -1620,15 +1619,6 @@ test('道すじ: 前のものは必ず上の段にあり、分かりきった線
     ['s1→s2', 's2→s3', 's3→goal'],
   );
   assert.equal(path.done, 1);
-  const {spots, crossings} = layoutPath(path, 328, flat);
-  for (const e of path.steps) {
-    assert.ok(spots.get(e.from).y + 60 < spots.get(e.to).y);
-  }
-  assert.equal(crossings, 0);
-  assert.deepEqual(
-    [...traceStop(path, 's2')].sort(),
-    [...path.stops.keys()].sort(),
-  );
 });
 test('道すじ: 入れ物へ入る線は、中で最初にやるものへ届く。回る線があっても止まらない', () => {
   const book = createBook(
@@ -1642,20 +1632,6 @@ test('道すじ: 入れ物へ入る線は、中で最初にやるものへ届く
     pathOf(book).steps.map((e) => `${e.from}→${e.to}`),
     ['pre→first', 'first→next', 'next→box'],
   );
-});
-test('道すじ: 200件あっても、幅に収まり、1つの行き先に出る札は多すぎない', () => {
-  const state = core.buildState(createLargeBook(200));
-  const view = core.buildView(state, TEST_DAY);
-  const {goals} = listGoals(state, view);
-  const began = performance.now();
-  for (const goal of goals) {
-    const path = buildPath(state, view, goal.roots);
-    const {spots} = layoutPath(path, 328, flat);
-    for (const spot of spots.values()) {
-      assert.ok(spot.x >= -0.5 && spot.x + spot.w <= 328.5, goal.title);
-    }
-  }
-  assert.ok(performance.now() - began < 1500);
 });
 test('人の地図: 置いた所、待つ相手、担当者、題の名前の順で、だれの近くかが決まる', () => {
   const book = [

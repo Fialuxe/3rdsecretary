@@ -18,7 +18,7 @@ It is not for getting more done. It is for putting down what nags at you, so you
 |---|---|
 | Did they ever reply? | **待っていること** (Waiting) shows who, and for how many days |
 | So what do I do next? | **今日やること** (Today) shows only what you can do now. Tasks blocked by an earlier one stay out |
-| What was this for? | Once linked, **順番** (Order) traces today's task to where it leads |
+| What was this for? | Once linked, **川** (River) follows today's task down to where it leads |
 | I think it was the 16th | It stays **a guess** until you answer yes |
 | Did the AI change something? | Every change keeps who wrote it, when, and from what. Any change can be undone |
 
@@ -96,8 +96,6 @@ Scan the QR code. The welcome screen asks for your name and your first task, the
 | 川 (River) | Water falls from today and runs as far as things are done. Each closed gate is someone's turn; your answer opens yours. Double-tap the ground to dig a new task, or pull water out of a pool to make the next one |
 | 予定 (Schedule) | One day, a week, a month, or everything up to the last deadline. The water has reached today |
 | 人 (People) | A pond for each person. The water sits with whoever holds the task now, and flows on to the next person when it is done |
-
-Settings also opens three other views: the project list, a map of everything, and the order of steps down to a goal.
 
 **1つずつ見る** (One at a time) on the Today tab hides everything but one task. **調子のメモ** (Notes for low days), in Settings, keeps your own plan and phone numbers; the assistant's tools do not show it.
 

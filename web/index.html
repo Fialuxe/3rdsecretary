@@ -33,9 +33,7 @@
     <div id="news-slot" class="news-slot"></div>
     <div id="found" class="found" hidden></div>
     <div id="map-tools" class="map-tools">
-      <button data-map-mode="free">全体</button
-      ><button data-map-mode="path">順番</button
-      ><button id="person-button">人を足す</button
+      <button id="person-button">人を足す</button
       ><button id="legend-button">使い方</button>
     </div>
     <div id="map-bar" class="map-bar"></div>
@@ -45,7 +43,6 @@
         <div id="page-ground" class="page-ground" aria-hidden="true"></div>
         <div id="page-body" class="page-body"></div>
       </div>
-      <div id="path" class="path"></div>
       <div id="board" class="board">
         <canvas id="water" class="water" aria-hidden="true"></canvas>
         <canvas id="gates" class="water" aria-hidden="true"></canvas>
@@ -123,15 +120,5 @@
     </nav>
     <script type="module" src="app.js"></script>
     <svg id="wire" class="wire" aria-hidden="true"><path /></svg>
-    <form id="sprout" class="sprout" hidden>
-      <input
-        id="sprout-name"
-        maxlength="80"
-        autocomplete="off"
-        enterkeyhint="done"
-        placeholder="名前"
-        aria-label="つながった札の名前"
-      />
-    </form>
   </body>
 </html>

@@ -1,7 +1,6 @@
 /**
- * @fileoverview 札の端子から線を引いて、つなぐ、増やす、外す。
- * ノードを使う道具の標準に合わせる。「順番」と「全体」の地図で同じものを使うので、
- * 地図の座標ではなく、画面の座標だけで動く。
+ * @fileoverview 水たまりの端子から水を引いて、つなぐ、増やす、外す。
+ * ノードを使う道具の標準に合わせ、画面の座標だけで動く。
  */
 
 /** これより動かなければ、引いたのではなく押した。 */
@@ -23,21 +22,8 @@ const EDGE_WAIT_MS = 400;
  *   pan: function(number, number): void,
  *   setBusy: function(boolean): void,
  *   say: function(string): void,
- *   isWater: function(): boolean,
  * }} WireActions
  */
-
-/**
- * 札の上と下に付ける端子を作る。上から入り、下から出る。
- * @param {string} id HTMLに入れてよい形にした番号。
- * @param {{x: number, y: number, w: number, h: number}} box 札の場所。
- * @param {string=} source 上の端子に来ている線の元。つかむと、その線を外せる。
- * @return {string}
- */
-export function renderPorts(id, box, source = '') {
-  const left = box.x + box.w / 2 - 28;
-  return `<i class="port is-in ${source ? 'is-linked' : ''}" data-port="${id}" data-source="${source}" style="left:${left}px;top:${box.y - 24}px"></i><i class="port is-out" data-port="${id}" style="left:${left}px;top:${box.y + box.h - 8}px"></i>`;
-}
 
 /**
  * 引き伸ばした水の形。元は太く、伸びるほど真ん中が細くなり、先に小さい水たまりができる。
@@ -200,17 +186,7 @@ export function startWires(area, line, actions) {
     const end = wire.target
       ? middleOf(findPort(wire.target, !wire.isOut))
       : {x: wire.x, y: wire.y};
-    line.classList.toggle('is-water', actions.isWater());
-    if (actions.isWater()) {
-      pullStrand(start, end);
-      return;
-    }
-    const bend =
-      Math.max(28, Math.abs(end.y - start.y) / 2) * (wire.isOut ? 1 : -1);
-    line.setAttribute(
-      'd',
-      `M${start.x} ${start.y}C${start.x} ${start.y + bend} ${end.x} ${end.y - bend} ${end.x} ${end.y}`,
-    );
+    pullStrand(start, end);
   };
 
   /** 端まで引いたら地図を送る。画面の外の札にも、離さずに届く。 */
@@ -230,7 +206,7 @@ export function startWires(area, line, actions) {
     if ((x || y) && performance.now() - wire.edgeSince > EDGE_WAIT_MS) {
       actions.pan(x, y);
       draw();
-    } else if (actions.isWater()) {
+    } else {
       draw();
     }
     frame = requestAnimationFrame(step);
@@ -309,9 +285,6 @@ export function startWires(area, line, actions) {
       begin();
     }
     // 水は、毎こまの方で描く。指の知らせの数で、伸び方が変わらない
-    if (!actions.isWater()) {
-      draw();
-    }
   });
   document.addEventListener('pointerup', (event) => {
     if (!wire || wire.isArmed || event.pointerId !== wire.pointer) {
