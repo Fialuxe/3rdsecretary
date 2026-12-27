@@ -22,6 +22,8 @@ const FORK_Y = 30;
 const SLOPE = 0.42;
 /** 初めに見せる流れの数。急ぐ順。残りは1つにまとめる。 */
 const SHOWN_FLOWS = 3;
+/** 1つの流れに始まりが多い時、そのまま見せる数。残りは1つにまとめる。 */
+const SHOWN_STARTS = 2;
 /** まとめた流れの番号。これを開くと、どこもまとめない。 */
 export const EVERY_FLOW = 'flows:more';
 const LEAST_RADIUS = 16;
@@ -198,6 +200,9 @@ export function buildRiver(state, view, opened, findPlace) {
 
   for (const goal of inOrder) {
     const path = buildPath(morning, morningView, goal.roots, opened);
+    if (!isEvery && !opened.has(`starts:${goal.id}`)) {
+      foldStarts(path, `starts:${goal.id}`, morning, morningView);
+    }
     const next = Map.groupBy(path.steps, (e) => e.from);
     const before = Map.groupBy(path.steps, (e) => e.to);
     const feeders = new Set();
@@ -498,6 +503,48 @@ function joinInlets(inlets) {
     );
   }
   return out;
+}
+/**
+ * 1つの流れに始まりが多い時、急ぐ順の初めだけを残し、残りを1つにまとめる。先への線は残す。
+ * 道を選ぶ所は、選ぶと先が変わるので、まとめない。
+ * @param {!import('./path.js').Path} path 書き換える。
+ * @param {string} id まとめた所の番号。
+ * @param {!core.State} state
+ * @param {!core.View} view
+ */
+function foldStarts(path, id, state, view) {
+  const {stops, steps} = path;
+  const reached = new Set(steps.map((e) => e.to));
+  const forks = new Set(steps.filter((e) => e.when).map((e) => e.from));
+  const starts = [...stops.values()].filter(
+    (s) => !reached.has(s.id) && !(s.node && core.isGoal(s.node)),
+  );
+  const plain = starts.filter((s) => s.node && !forks.has(s.id));
+  const kept = Math.max(0, SHOWN_STARTS - (starts.length - plain.length));
+  if (starts.length <= SHOWN_STARTS + 1 || plain.length - kept < 2) {
+    return;
+  }
+  const weigh = ({node}) =>
+    (node.top ? -1e6 : 0) +
+    (isYours(getGate(state, view, node)) ? 0 : 1e5) +
+    (core.findNearestDue(state, node, view.day)?.left ?? 1e4);
+  const rest = plain.toSorted((a, b) => weigh(a) - weigh(b)).slice(kept);
+  const gone = new Set(rest.map((s) => s.id));
+  stops.set(id, {
+    id,
+    node: null,
+    more: rest.map((s) => s.node),
+    status: 'more',
+    isGoal: false,
+  });
+  gone.forEach((x) => stops.delete(x));
+  const drawn = new Set();
+  path.steps = steps
+    .map((e) => (gone.has(e.from) ? {...e, from: id} : e))
+    .filter((e) => {
+      const key = `${e.from}|${e.to}|${e.when}`;
+      return !drawn.has(key) && drawn.add(key);
+    });
 }
 const toHalf = (behind) => 4 + Math.min(7, 1.5 * Math.sqrt(behind));
 

@@ -313,3 +313,15 @@ test('流れが多い時は、急ぐ3つだけを見せ、残りは1つにまと
   // 残りが1つなら、まとめても減らない
   assert.equal(flow(createFlows(4).ev).river.flows.shown, 4);
 });
+test('1つの流れに始まりが多い時は、初めの2つと、残りの1つにまとめる。先への線は消えない', () => {
+  const events = createFlows(1, 6).ev;
+  const {river, state, view} = flow(events);
+  const starts = river.channels.filter((c) => !c.from && c.to);
+  assert.equal(starts.length, 3);
+  const fold = river.pools.get('starts:f0end');
+  assert.equal(fold.more.length, 4);
+  assert.equal(river.channels.filter((c) => c.from === fold.id).length, 4);
+  assert.equal(countGates(river, state, view), 6);
+  const opened = flow(events, new Set(['starts:f0end'])).river;
+  assert.ok(opened.pools.has('f0s5') && !opened.pools.has('starts:f0end'));
+});
