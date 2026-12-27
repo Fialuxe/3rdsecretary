@@ -142,6 +142,8 @@ if (problems.length) {
     2,
   );
 }
+/** 同時に動かす試験の数。 */
+const MOST_AT_ONCE = 3;
 const tests = [
   'core.test.js',
   'convert.test.js',
@@ -156,8 +158,15 @@ const tests = [
   'river-screen.mjs',
   'sources-screen.mjs',
 ].map((f) => `test/${f}`);
-const results = await Promise.all(
-  tests.map((f) => runNode('.', getTestArguments(f))),
+// 一斉に起こすと、込み合って、直したことと関係なく落ちる。同時に動かす数を抑える
+const results = [];
+const waiting = tests.map((f, index) => ({f, index}));
+await Promise.all(
+  Array.from({length: MOST_AT_ONCE}, async () => {
+    for (let next = waiting.shift(); next; next = waiting.shift()) {
+      results[next.index] = await runNode('.', getTestArguments(next.f));
+    }
+  }),
 );
 const failedIndex = results.findIndex((r) => !r.ok);
 if (failedIndex >= 0) {
